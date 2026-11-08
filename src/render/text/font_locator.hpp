@@ -19,4 +19,9 @@ struct FontFile {
 // Лучшее совпадение для запроса ("monospace", "JetBrains Mono:bold", ...).
 std::optional<FontFile> find_font(std::string_view query);
 
+// Шрифт, в котором ЕСТЬ символ cp, — ближайший по стилю к query. nullopt, если такого
+// шрифта в системе нет (fontconfig в этом случае всё равно предлагает «лучший» шрифт —
+// мы проверяем фактическое покрытие).
+std::optional<FontFile> find_fallback_font(std::string_view query, char32_t cp);
+
 }  // namespace b3ed::render

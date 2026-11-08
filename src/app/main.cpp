@@ -2,7 +2,6 @@
 // Copyright (C) 2026 The b3ed Authors
 
 #include <charconv>
-#include <cstdlib>
 #include <cstdio>
 #include <span>
 #include <string_view>
@@ -19,6 +18,7 @@ constexpr std::string_view kUsage =
     "usage: b3ed [file] [options]\n"
     "  --font <name|path>     font family (fontconfig query) or font file\n"
     "  --font-size <px>       font size in logical pixels (default 15)\n"
+    "  --text-contrast <k>    thicken light text on dark themes, 0..1 (default 0.35)\n"
     "  --screenshot <file>    render one frame to PNG and exit\n"
     "  --scroll <lines>       initial scroll position (with --screenshot)\n"
     "  --exec <command>       run a command before the first frame (repeatable;\n"
@@ -27,18 +27,6 @@ constexpr std::string_view kUsage =
     "\n"
     "environment: B3ED_LOG=trace|debug|info|warn|error  log level\n";
 
-// Уровень лога из B3ED_LOG (без пересборки: B3ED_LOG=debug b3ed file).
-void apply_log_level_from_env() {
-    const char* env = std::getenv("B3ED_LOG");  // NOLINT(concurrency-mt-unsafe): до запуска потоков
-    if (!env) return;
-    using b3ed::log::Level;
-    const std::string_view v(env);
-    if (v == "trace") b3ed::log::set_level(Level::Trace);
-    else if (v == "debug") b3ed::log::set_level(Level::Debug);
-    else if (v == "info") b3ed::log::set_level(Level::Info);
-    else if (v == "warn") b3ed::log::set_level(Level::Warn);
-    else if (v == "error") b3ed::log::set_level(Level::Error);
-}
 
 void print(std::FILE* f, std::string_view s) { std::fwrite(s.data(), 1, s.size(), f); }
 
@@ -50,7 +38,7 @@ void print(std::FILE* f, std::string_view s) { std::fwrite(s.data(), 1, s.size()
 }  // namespace
 
 int main(int argc, char** argv) {
-    apply_log_level_from_env();
+    b3ed::log::apply_level_from_env();
     const std::span<char*> args(argv, static_cast<std::size_t>(argc));
 #ifdef B3ED_HAS_GUI
     b3ed::app::GuiOptions options;
@@ -72,6 +60,11 @@ int main(int argc, char** argv) {
         } else if (a == "--font-size" && has_value) {
             if (!parse_float(args[++i], options.font_size) || options.font_size < 4 || options.font_size > 200) {
                 std::fputs("b3ed: invalid --font-size\n", stderr);
+                return 2;
+            }
+        } else if (a == "--text-contrast" && has_value) {
+            if (!parse_float(args[++i], options.text_contrast) || options.text_contrast < 0 || options.text_contrast > 1) {
+                std::fputs("b3ed: invalid --text-contrast (0..1)\n", stderr);
                 return 2;
             }
         } else if (a == "--screenshot" && has_value) {

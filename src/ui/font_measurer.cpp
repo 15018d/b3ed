@@ -4,6 +4,7 @@
 #include "ui/font_measurer.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 #include "core/utf8.hpp"
 
@@ -16,8 +17,14 @@ constexpr std::size_t kMaxCachedLines = 16384;
 
 }  // namespace
 
-void FontMeasurer::set_font(const render::Font& font) {
-    font_ = &font;
+bool joins_previous(char32_t cp) noexcept {
+    return (cp >= 0x0300 && cp <= 0x036F) || (cp >= 0x1AB0 && cp <= 0x1AFF) || (cp >= 0x1DC0 && cp <= 0x1DFF) ||
+           (cp >= 0x20D0 && cp <= 0x20FF) || (cp >= 0xFE00 && cp <= 0xFE0F) || (cp >= 0xFE20 && cp <= 0xFE2F) ||
+           cp == 0x200C || cp == 0x200D || (cp >= 0x1F3FB && cp <= 0x1F3FF) || (cp >= 0xE0100 && cp <= 0xE01EF);
+}
+
+void FontMeasurer::set_fonts(render::FontSet& fonts) {
+    fonts_ = &fonts;
     cache_.clear();
 }
 
@@ -36,6 +43,48 @@ const LineLayout& FontMeasurer::layout(std::string_view line) {
     return cache_.emplace(key_, std::move(l)).first->second;
 }
 
+void FontMeasurer::shape_run(std::string_view line, std::size_t base, std::size_t end,
+                             render::FontSet::Index font_index, float& pen, LineLayout& out) {
+    const std::string_view seg = line.substr(base, end - base);
+    const render::Font& font = fonts_->font(font_index);
+    bool rtl = false;
+    font.shape(seg, shaped_, &rtl);
+    out.has_rtl = out.has_rtl || rtl;
+
+    // Начала кластеров по возрастанию — чтобы найти конец каждого кластера при любом
+    // направлении (в RTL-прогоне глифы идут с убывающими кластерами).
+    cluster_starts_.clear();
+    for (const auto& g : shaped_) cluster_starts_.push_back(g.cluster);
+    std::ranges::sort(cluster_starts_);
+    const auto [dup_begin, dup_end] = std::ranges::unique(cluster_starts_);
+    cluster_starts_.erase(dup_begin, dup_end);
+
+    std::size_t g = 0;
+    while (g < shaped_.size()) {
+        const std::uint32_t cluster = shaped_[g].cluster;
+        const float cluster_x = pen;
+        std::size_t h = g;
+        while (h < shaped_.size() && shaped_[h].cluster == cluster) {
+            out.glyphs.push_back({shaped_[h].glyph, pen + shaped_[h].x_offset, shaped_[h].y_offset, font_index});
+            pen += shaped_[h].x_advance;
+            ++h;
+        }
+        const auto next = std::ranges::upper_bound(cluster_starts_, cluster);
+        const std::size_t cluster_end = next != cluster_starts_.end() ? *next : seg.size();
+        // Каретки внутри кластера — равномерно по кодовым точкам (лигатуры "->", "!=");
+        // в RTL первая кодовая точка кластера — у правого края.
+        std::size_t points = 0;
+        for (std::size_t i = cluster; i < cluster_end; i += utf8::decode(seg, i).len) ++points;
+        std::size_t k = 0;
+        for (std::size_t i = cluster; i < cluster_end; i += utf8::decode(seg, i).len, ++k) {
+            float t = points > 0 ? static_cast<float>(k) / static_cast<float>(points) : 0;
+            if (rtl) t = 1.0F - t;
+            out.carets.push_back({static_cast<std::uint32_t>(base + i), cluster_x + ((pen - cluster_x) * t)});
+        }
+        g = h;
+    }
+}
+
 void FontMeasurer::build(std::string_view line, LineLayout& out) {
     out.truncated = line.size() > kMaxLayoutBytes;
     if (out.truncated) {
@@ -43,44 +92,37 @@ void FontMeasurer::build(std::string_view line, LineLayout& out) {
         while (cut > 0 && utf8::is_continuation(static_cast<unsigned char>(line[cut]))) --cut;
         line = line.substr(0, cut);
     }
-    const float cell = font_->metrics().cell_width;
+    const float cell = font().metrics().cell_width;
     float pen = 0;
-    std::size_t base = 0;  // байтовое смещение текущего сегмента (между табами)
-    while (base <= line.size()) {
-        const std::size_t tab = line.find('\t', base);
-        const std::string_view seg = line.substr(base, tab == std::string_view::npos ? std::string_view::npos : tab - base);
-        if (!seg.empty()) {
-            font_->shape(seg, shaped_);
-            // Позиции кластеров: x начала каждого кластера.
-            std::size_t g = 0;
-            while (g < shaped_.size()) {
-                const std::uint32_t cluster = shaped_[g].cluster;
-                const float cluster_x = pen;
-                std::size_t h = g;
-                while (h < shaped_.size() && shaped_[h].cluster == cluster) {
-                    out.glyphs.push_back({shaped_[h].glyph, pen + shaped_[h].x_offset, shaped_[h].y_offset});
-                    pen += shaped_[h].x_advance;
-                    ++h;
-                }
-                const std::size_t cluster_end = h < shaped_.size() ? shaped_[h].cluster : seg.size();
-                // Каретки внутри кластера — равномерно по кодовым точкам (лигатуры).
-                std::size_t points = 0;
-                for (std::size_t i = cluster; i < cluster_end; i += utf8::decode(seg, i).len) ++points;
-                std::size_t k = 0;
-                for (std::size_t i = cluster; i < cluster_end; i += utf8::decode(seg, i).len, ++k) {
-                    const float t = points > 0 ? static_cast<float>(k) / static_cast<float>(points) : 0;
-                    out.carets.push_back({static_cast<std::uint32_t>(base + i), cluster_x + ((pen - cluster_x) * t)});
-                }
-                g = h;
-            }
+    std::size_t run_start = 0;
+    render::FontSet::Index run_font = 0;
+    for (std::size_t i = 0; i < line.size();) {
+        const utf8::Decoded d = utf8::decode(line, i);
+        if (d.cp == U'\t') {
+            if (i > run_start) shape_run(line, run_start, i, run_font, pen, out);
+            out.carets.push_back({static_cast<std::uint32_t>(i), pen});
+            pen = next_tab_stop(pen, cell, tab_width_);
+            i += d.len;
+            run_start = i;
+            run_font = 0;
+            continue;
         }
-        if (tab == std::string_view::npos) break;
-        out.carets.push_back({static_cast<std::uint32_t>(tab), pen});
-        pen = next_tab_stop(pen, cell, tab_width_);
-        base = tab + 1;
+        // Смена шрифта начинает новый прогон (знаки и ZWJ остаются с базовым символом).
+        if (!joins_previous(d.cp)) {
+            const render::FontSet::Index f = fonts_->font_for(d.cp);
+            if (f != run_font && i > run_start) {
+                shape_run(line, run_start, i, run_font, pen, out);
+                run_start = i;
+            }
+            run_font = f;
+        }
+        i += d.len;
     }
+    if (line.size() > run_start) shape_run(line, run_start, line.size(), run_font, pen, out);
     out.carets.push_back({static_cast<std::uint32_t>(line.size()), pen});
     out.width = pen;
+    // Инвариант LineLayout: каретки отсортированы по byte (RTL-прогоны дают их вразнобой).
+    if (out.has_rtl) std::ranges::stable_sort(out.carets, {}, &LineLayout::Caret::byte);
 }
 
 }  // namespace b3ed::ui

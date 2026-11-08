@@ -65,7 +65,7 @@ jobs:
         run: |
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
             xvfb xauth libgl1-mesa-dri libxtst6 python3
-          B3ED_E2E_STARTUP=4 xvfb-run -a -s "-screen 0 1600x1000x24" tools/e2e/run.sh build/debug/src/app/b3ed
+          B3ED_E2E_STARTUP=4 tools/e2e/run.sh build/debug/src/app/b3ed  # сам запускается под xvfb-run
 
   linux-min:
     name: linux-gcc13 (minimum supported compiler)

@@ -31,4 +31,34 @@ std::optional<FontFile> find_font(std::string_view query) {
     return FontFile{reinterpret_cast<const char*>(file), index};
 }
 
+std::optional<FontFile> find_fallback_font(std::string_view query, char32_t cp) {
+    if (!FcInit()) return std::nullopt;
+    const std::string q(query);
+    const std::unique_ptr<FcPattern, decltype(&FcPatternDestroy)> pattern(
+        FcNameParse(reinterpret_cast<const FcChar8*>(q.c_str())), &FcPatternDestroy);
+    if (!pattern) return std::nullopt;
+    const std::unique_ptr<FcCharSet, decltype(&FcCharSetDestroy)> want(FcCharSetCreate(), &FcCharSetDestroy);
+    FcCharSetAddChar(want.get(), cp);
+    FcPatternAddCharSet(pattern.get(), FC_CHARSET, want.get());
+    FcConfigSubstitute(nullptr, pattern.get(), FcMatchPattern);
+    FcDefaultSubstitute(pattern.get());
+
+    FcResult result = FcResultNoMatch;
+    const std::unique_ptr<FcFontSet, decltype(&FcFontSetDestroy)> sorted(
+        FcFontSort(nullptr, pattern.get(), FcTrue, nullptr, &result), &FcFontSetDestroy);
+    if (!sorted) return std::nullopt;
+    for (int i = 0; i < sorted->nfont; ++i) {
+        const FcPattern* font = sorted->fonts[i];  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+        FcCharSet* charset = nullptr;  // NOLINT(misc-const-correctness): выходной параметр FcCharSet**
+        if (FcPatternGetCharSet(font, FC_CHARSET, 0, &charset) != FcResultMatch || !FcCharSetHasChar(charset, cp))
+            continue;
+        FcChar8* file = nullptr;  // NOLINT(misc-const-correctness): FcPatternGetString принимает FcChar8**
+        if (FcPatternGetString(font, FC_FILE, 0, &file) != FcResultMatch || !file) continue;
+        int index = 0;
+        FcPatternGetInteger(font, FC_INDEX, 0, &index);
+        return FontFile{reinterpret_cast<const char*>(file), index};
+    }
+    return std::nullopt;
+}
+
 }  // namespace b3ed::render

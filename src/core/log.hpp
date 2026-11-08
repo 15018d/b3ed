@@ -7,6 +7,7 @@
 
 #include <format>
 #include <functional>
+#include <optional>
 #include <string_view>
 
 namespace b3ed::log {
@@ -31,6 +32,11 @@ void logf(Level lvl, std::string_view file, int line, std::format_string<Args...
 }
 
 std::string_view to_string(Level lvl) noexcept;
+// "trace" | "debug" | "info" | "warn" | "error" → уровень.
+std::optional<Level> parse_level(std::string_view name) noexcept;
+// Уровень из переменной окружения B3ED_LOG (если задана и корректна). Вызывать до
+// запуска потоков.
+void apply_level_from_env();
 
 }  // namespace b3ed::log
 

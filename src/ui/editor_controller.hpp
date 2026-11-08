@@ -100,6 +100,10 @@ public:
     void mouse_drag(float x, float y);
     void mouse_up();
     bool dragging() const noexcept { return drag_.has_value(); }
+    // Протягивание за краем области текста: прокрутить на dt секунд (скорость растёт
+    // с расстоянием от края) и продолжить выделение. Возвращает true, пока точка
+    // за краем — вызывающий продолжает тикать таймером.
+    bool drag_autoscroll(float x, float y, float dt_seconds);
 
     // ---- геометрия и прокрутка
     void set_viewport(float width, float height);
@@ -143,6 +147,7 @@ private:
     void add_cursor_vertical(int dir);
     bool commit(const Status& st);
     void after_edit();
+    void drag_to(float x, float y, std::optional<float> reveal_margin);
 
     void newline();
     void indent();

@@ -113,7 +113,8 @@ void EditorView::paint(render::Renderer& r, bool caret_visible) {
         for (const LineLayout::Glyph& g : layout.glyphs) {
             if (g.x < min_x) continue;
             if (g.x > max_x) break;
-            glyphs_->draw_glyph(font, g.id, x0 + g.x, top + baseline_in_line, g.y_offset, theme_.text);
+            glyphs_->draw_glyph(measurer_->fonts().font(g.font), g.id, x0 + g.x, top + baseline_in_line, g.y_offset,
+                                theme_.text);
         }
 
         // 4) Каретки.

@@ -5,6 +5,7 @@ add_library(b3ed_render STATIC
   png.cpp
   renderer.cpp
   text/font.cpp
+  text/font_set.cpp
   text/glyph_cache.cpp
 )
 if(WIN32)

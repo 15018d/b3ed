@@ -561,7 +561,28 @@ void EditorController::mouse_down(float x, float y, int clicks, platform::Modifi
     touch();
 }
 
-void EditorController::mouse_drag(float x, float y) {
+void EditorController::mouse_drag(float x, float y) { drag_to(x, y, std::nullopt); }
+
+bool EditorController::drag_autoscroll(float x, float y, float dt_seconds) {
+    if (!drag_) return false;
+    // Скорость: базовые 2 строки в секунду + 10 px/с на каждый пиксель за краем (как в VS Code).
+    const auto speed = [&](float outside) {
+        return std::copysign((2 * measurer_->line_height()) + (std::abs(outside) * 10.0F), outside) * dt_seconds;
+    };
+    float dx = 0;
+    float dy = 0;
+    if (y < 0) dy = speed(y);
+    if (y > view_h_) dy = speed(y - view_h_);
+    if (x < 0) dx = speed(x);
+    if (x > view_w_) dx = speed(x - view_w_);
+    if (dx == 0 && dy == 0) return false;
+    scroll_by(dx, dy);
+    // Голова выделения — у края, а не за ним; поле не нужно: прокруткой правит таймер.
+    drag_to(std::clamp(x, 0.0F, view_w_), std::clamp(y, 0.0F, std::max(0.0F, view_h_ - 1)), 0.0F);
+    return true;
+}
+
+void EditorController::drag_to(float x, float y, std::optional<float> reveal_margin) {
     if (!drag_) return;
     const Drag& drag = *drag_;  // drag_ не меняется до конца функции
     const TextSnapshot& t = doc_->text();
@@ -586,7 +607,7 @@ void EditorController::mouse_drag(float x, float y) {
         v[sels_.primary_index()] = sel;
         sels_ = SelectionSet(std::move(v), sels_.primary_index());
     }
-    reveal_primary();
+    reveal_primary(reveal_margin);
     touch();
 }
 

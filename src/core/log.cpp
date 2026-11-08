@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <mutex>
 
 namespace b3ed::log {
@@ -46,6 +47,21 @@ void write(Level lvl, std::string_view file, int line, std::string_view msg) {
     const std::string out =
         std::format("[{}] {}:{}: {}\n", to_string(lvl), basename(file), line, msg);
     std::fwrite(out.data(), 1, out.size(), stderr);
+}
+
+std::optional<Level> parse_level(std::string_view name) noexcept {
+    if (name == "trace") return Level::Trace;
+    if (name == "debug") return Level::Debug;
+    if (name == "info") return Level::Info;
+    if (name == "warn") return Level::Warn;
+    if (name == "error") return Level::Error;
+    return std::nullopt;
+}
+
+void apply_level_from_env() {
+    const char* env = std::getenv("B3ED_LOG");  // NOLINT(concurrency-mt-unsafe): до запуска потоков
+    if (!env) return;
+    if (const auto lvl = parse_level(env)) set_level(*lvl);
 }
 
 std::string_view to_string(Level lvl) noexcept {

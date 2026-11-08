@@ -31,12 +31,16 @@ struct LineLayout {
         std::uint32_t id = 0;
         float x = 0;
         float y_offset = 0;
+        std::uint16_t font = 0;  // индекс шрифта в наборе (0 — основной, иначе запасной)
     };
 
     std::vector<Caret> carets;
     std::vector<Glyph> glyphs;
     float width = 0;
     bool truncated = false;  // строка длиннее предела раскладки: показана только её начало
+    // В строке есть текст справа налево: x кареток не монотонен по byte.
+    // TODO(bidi): переупорядочивание прогонов по UAX #9 — сейчас прогоны идут в логическом порядке.
+    bool has_rtl = false;
 
     // x позиции каретки на байте byte (внутри кластера — x начала кластера).
     float x_of(std::size_t byte) const noexcept;

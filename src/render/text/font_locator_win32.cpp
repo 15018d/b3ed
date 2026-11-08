@@ -23,4 +23,7 @@ std::optional<FontFile> find_font(std::string_view query) {
     return std::nullopt;
 }
 
+// TODO(фаза 11): системный фолбэк через IDWriteFontFallback::MapCharacters.
+std::optional<FontFile> find_fallback_font(std::string_view /*query*/, char32_t /*cp*/) { return std::nullopt; }
+
 }  // namespace b3ed::render

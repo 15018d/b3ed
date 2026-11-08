@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 #include "core/utf8.hpp"
 
@@ -20,6 +21,10 @@ float LineLayout::x_of(std::size_t byte) const noexcept {
 
 std::size_t LineLayout::hit(float x) const noexcept {
     if (carets.empty()) return 0;
+    if (has_rtl) {  // x не монотонен — ближайшая каретка линейным поиском
+        const auto best = std::ranges::min_element(carets, {}, [x](const Caret& c) { return std::abs(c.x - x); });
+        return best->byte;
+    }
     const auto it = std::ranges::lower_bound(carets, x, std::less<>{}, &Caret::x);
     if (it == carets.begin()) return carets.front().byte;
     if (it == carets.end()) return carets.back().byte;
@@ -46,7 +51,7 @@ const LineLayout& CellMeasurer::layout(std::string_view line) {
         if (d.cp == U'\t') {
             x = next_tab_stop(x, cell_, tab_width_);
         } else {
-            l.glyphs.push_back({d.cp, x, 0});
+            l.glyphs.push_back({d.cp, x, 0, 0});
             x += cell_;
         }
         i += d.len;

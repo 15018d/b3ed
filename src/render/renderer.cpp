@@ -27,13 +27,23 @@ void main() {
 }
 )";
 
+// Коррекция покрытия глифов: светлый текст на тёмном фоне при линейном покрытии
+// выглядит тоньше тёмного на светлом (нелинейность восприятия яркости). Покрытие
+// возводится в степень 1 - k*L, где L — яркость цвета текста: светлый текст «толще»,
+// тёмный не меняется. Сплошные прямоугольники берут белый тексель (покрытие 1) —
+// на них коррекция не действует.
 constexpr const char* kFragmentShader = R"(#version 330 core
 uniform sampler2D u_mask;
+uniform float u_text_contrast;
 in vec2 v_uv;
 in vec4 v_color;
 out vec4 o_color;
 void main() {
-    o_color = v_color * texture(u_mask, v_uv).r;  // цвет уже предумножен
+    float coverage = texture(u_mask, v_uv).r;
+    vec3 rgb = v_color.a > 0.0 ? v_color.rgb / v_color.a : vec3(0.0);
+    float luminance = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+    coverage = pow(coverage, 1.0 - u_text_contrast * luminance);
+    o_color = v_color * coverage;  // цвет уже предумножен
 }
 )";
 
@@ -92,6 +102,7 @@ Result<Renderer> Renderer::create(const gl::Api& api) {
         return Error{0, "shader link failed: " + log};
     }
     r.u_viewport_ = gl.GetUniformLocation(r.program_, "u_viewport");
+    r.u_text_contrast_ = gl.GetUniformLocation(r.program_, "u_text_contrast");
     gl.UseProgram(r.program_);
     gl.Uniform1i(gl.GetUniformLocation(r.program_, "u_mask"), 0);
 
@@ -142,6 +153,8 @@ Renderer::Renderer(Renderer&& o) noexcept
       vbo_(std::exchange(o.vbo_, 0)),
       atlas_(std::exchange(o.atlas_, 0)),
       u_viewport_(o.u_viewport_),
+      u_text_contrast_(o.u_text_contrast_),
+      text_contrast_(o.text_contrast_),
       vbo_capacity_(std::exchange(o.vbo_capacity_, 0)),
       width_(o.width_),
       height_(o.height_),
@@ -158,6 +171,8 @@ Renderer& Renderer::operator=(Renderer&& o) noexcept {
         vbo_ = std::exchange(o.vbo_, 0);
         atlas_ = std::exchange(o.atlas_, 0);
         u_viewport_ = o.u_viewport_;
+        u_text_contrast_ = o.u_text_contrast_;
+        text_contrast_ = o.text_contrast_;
         vbo_capacity_ = std::exchange(o.vbo_capacity_, 0);
         width_ = o.width_;
         height_ = o.height_;
@@ -191,6 +206,7 @@ void Renderer::begin_frame(int width, int height, Color clear) {
     gl_.Clear(gl::kColorBufferBit);
     gl_.UseProgram(program_);
     gl_.Uniform2f(u_viewport_, static_cast<float>(width_), static_cast<float>(height_));
+    gl_.Uniform1f(u_text_contrast_, text_contrast_);
     gl_.BindVertexArray(vao_);
     gl_.ActiveTexture(gl::kTexture0);
     gl_.BindTexture(gl::kTexture2D, atlas_);

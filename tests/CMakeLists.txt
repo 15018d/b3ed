@@ -28,6 +28,7 @@ if(B3ED_BUILD_GUI)
     render/font_test.cpp
     render/png_test.cpp
     ui/editor_controller_test.cpp
+    ui/font_measurer_test.cpp
     ui/keymap_layout_test.cpp)
   target_link_libraries(b3ed_tests PRIVATE b3ed_render b3ed_ui)
 endif()

@@ -100,6 +100,7 @@ inline constexpr GLenum kVersion = 0x1F02;
     X(DeleteProgram, void, (GLuint))                                                               \
     X(GetUniformLocation, GLint, (GLuint, const GLchar*))                                          \
     X(Uniform1i, void, (GLint, GLint))                                                             \
+    X(Uniform1f, void, (GLint, GLfloat))                                                           \
     X(Uniform2f, void, (GLint, GLfloat, GLfloat))                                                  \
     X(GenTextures, void, (GLsizei, GLuint*))                                                       \
     X(DeleteTextures, void, (GLsizei, const GLuint*))                                              \

@@ -24,7 +24,7 @@
 #include "render/png.hpp"
 #include "render/renderer.hpp"
 #include "render/text/font.hpp"
-#include "render/text/font_locator.hpp"
+#include "render/text/font_set.hpp"
 #include "render/text/glyph_cache.hpp"
 #include "ui/editor_controller.hpp"
 #include "ui/editor_view.hpp"
@@ -41,6 +41,7 @@ using namespace std::chrono_literals;
 constexpr auto kBlinkInterval = 530ms;
 constexpr auto kBlinkStopAfter = 30s;  // дальше каретка горит постоянно — процессор спит
 constexpr auto kQuitConfirmWindow = 3s;
+constexpr auto kAutoscrollTick = 16ms;  // ~60 Гц, пока мышь протягивает выделение за краем
 constexpr std::size_t kMaxPrimarySelection = std::size_t{1} << 20;
 
 constexpr std::string_view kWelcome =
@@ -51,21 +52,6 @@ constexpr std::string_view kWelcome =
     "Ctrl+S save · Ctrl+Z / Ctrl+Shift+Z undo / redo · Ctrl+D next occurrence\n"
     "Ctrl+Alt+Up/Down add cursor · Ctrl+L line · Ctrl+Shift+K delete line\n"
     "Ctrl+= / Ctrl+- zoom · Ctrl+Q quit\n";
-
-Result<render::Font> load_font(const std::string& query, float size_px) {
-    std::error_code ec;
-    std::optional<render::FontFile> file;
-    if (std::filesystem::is_regular_file(query, ec)) {
-        file = render::FontFile{query, 0};
-    } else {
-        file = render::find_font(query);
-    }
-    if (!file) return Error{0, std::format("font '{}' not found", query)};
-    auto font = render::Font::load(file->path, file->face_index, size_px);
-    if (!font) return font.error();
-    B3ED_INFO("font: {} ({:.1f}px)", fs::to_utf8(file->path), font->size());
-    return font;
-}
 
 // Буфер обмена ОС для контроллера.
 class PlatformClipboard final : public ui::Clipboard {
@@ -97,14 +83,14 @@ private:
 class EditorApp {
 public:
     EditorApp(platform::Platform& platform, platform::Window& window, render::Renderer& renderer,
-              render::Font font, std::shared_ptr<Document> doc, std::optional<std::filesystem::path> path,
+              render::FontSet fonts, std::shared_ptr<Document> doc, std::optional<std::filesystem::path> path,
               const ui::EditorOptions& editor_options, GuiOptions options, StartupTrace trace)
         : platform_(&platform),
           window_(&window),
           renderer_(&renderer),
           glyphs_(renderer),
-          font_(std::move(font)),
-          measurer_(font_, editor_options.indent.width),
+          fonts_(std::move(fonts)),
+          measurer_(fonts_, editor_options.indent.width),
           clipboard_(platform),
           path_(std::move(path)),
           options_(std::move(options)),
@@ -158,7 +144,7 @@ private:
         mark_activity_if_input(ev);
         if (std::holds_alternative<CloseRequestEvent>(ev)) return request_quit();
         if (const auto* r = std::get_if<ResizeEvent>(&ev)) {
-            if (std::abs((r->scale * font_size_) - font_.size()) > 0.01F) reload_font();
+            if (std::abs((r->scale * font_size_) - fonts_.size_px()) > 0.01F) reload_font();
             layout();
             force_redraw_ = true;
             return Action::Continue;
@@ -188,7 +174,11 @@ private:
         if (const auto* m = std::get_if<MouseMoveEvent>(&ev)) {
             if (m->left_down && controller_.dragging()) {
                 const auto [x, y] = view_.to_text(m->x, m->y);
+                drag_point_ = {x, y};
                 controller_.mouse_drag(x, y);
+                const render::Rect area = view_.text_area();
+                autoscrolling_ = x < 0 || y < 0 || x > area.w || y > area.h;
+                last_autoscroll_ = Clock::now();
             }
             return Action::Continue;
         }
@@ -240,6 +230,7 @@ private:
                 controller_.mouse_down(x, y, m.clicks, m.mods);
             } else {
                 controller_.mouse_up();
+                autoscrolling_ = false;
             }
         } else if (m.button == platform::MouseButton::Middle && m.down) {
             // X11/Wayland: средняя кнопка вставляет «первичное выделение» в точку клика.
@@ -260,6 +251,7 @@ private:
 
     // После пачки событий: заголовок, область IME, primary selection.
     void after_events() {
+        pump_autoscroll();
         if (controller_.revision() == seen_revision_) return;
         update_title();
         const auto c = controller_.primary_caret_rect();
@@ -281,13 +273,26 @@ private:
         return ((Clock::now() - last_activity_) / kBlinkInterval) % 2 == 0;
     }
     std::optional<std::chrono::milliseconds> next_timeout() const {
+        if (autoscrolling_) return kAutoscrollTick;
         if (quit_armed_) return std::chrono::duration_cast<std::chrono::milliseconds>(kQuitConfirmWindow);
         if (!blinking()) return std::nullopt;  // спим до события
         const auto since = Clock::now() - last_activity_;
         const auto next = ((since / kBlinkInterval) + 1) * kBlinkInterval;
         return std::chrono::duration_cast<std::chrono::milliseconds>(next - since) + 1ms;
     }
+    // Шаг автопрокрутки, если подошло время. Вызывается и по таймеру, и после пачки
+    // событий: пока мышь двигается, таймаут ожидания может вообще не наступать.
+    void pump_autoscroll() {
+        if (!autoscrolling_) return;
+        const auto now = Clock::now();
+        if (now - last_autoscroll_ < kAutoscrollTick) return;
+        const float dt = std::chrono::duration<float>(now - last_autoscroll_).count();
+        last_autoscroll_ = now;
+        autoscrolling_ = controller_.drag_autoscroll(drag_point_.first, drag_point_.second, dt);
+    }
+
     void on_tick() {
+        pump_autoscroll();
         if (quit_armed_ && Clock::now() - quit_armed_at_ > kQuitConfirmWindow) {
             quit_armed_ = false;
             status_.clear();
@@ -332,13 +337,13 @@ private:
     }
 
     void reload_font() {
-        auto font = load_font(options_.font, font_size_ * window_->display_scale());
-        if (!font) {
-            set_status(font.error().message, true);
+        auto fonts = render::FontSet::load(options_.font, font_size_ * window_->display_scale());
+        if (!fonts) {
+            set_status(fonts.error().message, true);
             return;
         }
-        font_ = std::move(*font);
-        measurer_.set_font(font_);
+        fonts_ = std::move(*fonts);
+        measurer_.set_fonts(fonts_);
         force_redraw_ = true;
     }
 
@@ -395,17 +400,18 @@ private:
             std::format("{} {}   {}{}   {}   {:.1f} ms", indent.use_tabs ? "Tabs:" : "Spaces:", indent.width,
                         to_string(doc.encoding()), doc.has_bom() ? " BOM" : "", to_string(doc.line_ending()), frame_ms_);
 
-        const render::FontMetrics& m = font_.metrics();
+        const render::Font& font = fonts_.primary();
+        const render::FontMetrics& m = font.metrics();
         const float baseline = top + std::round(((sh - (m.ascent + m.descent)) / 2) + m.ascent);
-        glyphs_.draw_text(font_, left, m.cell_width, baseline, theme.status_text);
+        glyphs_.draw_text(font, left, m.cell_width, baseline, theme.status_text);
         const bool controller_error = !controller_.last_error().empty();
         const std::string& msg = controller_error ? controller_.last_error() : status_;
         if (!msg.empty()) {
-            glyphs_.draw_text(font_, msg, m.cell_width * 30, baseline,
+            glyphs_.draw_text(font, msg, m.cell_width * 30, baseline,
                               controller_error || status_error_ ? theme.status_error : theme.status_text);
         }
         const float right_w = static_cast<float>(utf8::length(right)) * m.cell_width;
-        glyphs_.draw_text(font_, right, w - right_w - m.cell_width, baseline, theme.status_text);
+        glyphs_.draw_text(font, right, w - right_w - m.cell_width, baseline, theme.status_text);
     }
 
     int save_screenshot(const std::filesystem::path& path) const {
@@ -423,7 +429,7 @@ private:
     platform::Window* window_;
     render::Renderer* renderer_;
     render::GlyphCache glyphs_;
-    render::Font font_;
+    render::FontSet fonts_;
     ui::FontMeasurer measurer_;
     PlatformClipboard clipboard_;
     std::optional<std::filesystem::path> path_;
@@ -445,6 +451,9 @@ private:
     Clock::time_point last_activity_ = Clock::now();
     bool quit_armed_ = false;
     Clock::time_point quit_armed_at_;
+    bool autoscrolling_ = false;
+    std::pair<float, float> drag_point_{0, 0};
+    Clock::time_point last_autoscroll_;
     double frame_ms_ = 0;
     StartupTrace trace_;
     bool first_frame_done_ = false;
@@ -503,13 +512,14 @@ int run_gui(const GuiOptions& options) {
         return 1;
     }
     trace.mark("renderer");
-    auto font = load_font(options.font, options.font_size * window->display_scale());
-    if (!font) {
-        B3ED_ERROR("{}", font.error().message);
+    renderer->set_text_contrast(options.text_contrast);
+    auto fonts = render::FontSet::load(options.font, options.font_size * window->display_scale());
+    if (!fonts) {
+        B3ED_ERROR("{}", fonts.error().message);
         return 1;
     }
     trace.mark("font");
-    EditorApp app(*platform, *window, *renderer, std::move(*font), std::move(doc), path, editor_options, options, trace);
+    EditorApp app(*platform, *window, *renderer, std::move(*fonts), std::move(doc), path, editor_options, options, trace);
     return app.run();
 }
 

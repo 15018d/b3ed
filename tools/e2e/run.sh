@@ -5,6 +5,17 @@
 #   tools/e2e/run.sh [путь к b3ed]     (нужен X11-дисплей: рабочий стол, WSLg или Xvfb)
 set -uo pipefail
 
+# По умолчанию — в изолированном виртуальном X-сервере (Xvfb): ввод пользователя на
+# рабочем столе не вмешивается в сценарии. На живом дисплее (смотреть глазами):
+# B3ED_E2E_LIVE=1 tools/e2e/run.sh
+if [[ -z "${B3ED_E2E_LIVE:-}" && -z "${B3ED_E2E_IN_XVFB:-}" ]]; then
+    if command -v xvfb-run >/dev/null; then
+        export B3ED_E2E_IN_XVFB=1
+        exec xvfb-run -a -s "-screen 0 1600x1000x24" "$0" "$@"
+    fi
+    echo "note: xvfb-run not found — running on the live display (don't touch the keyboard)" >&2
+fi
+
 B3ED=${1:-build/debug/src/app/b3ed}
 HERE=$(cd "$(dirname "$0")" && pwd)
 WORK=$(mktemp -d)

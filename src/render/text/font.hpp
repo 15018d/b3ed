@@ -64,8 +64,13 @@ public:
     float size() const noexcept;
     const FontMetrics& metrics() const noexcept;
 
-    // Шейпинг одной строки (без '\n'), с лигатурами и кернингом.
-    void shape(std::string_view utf8, std::vector<ShapedGlyph>& out) const;
+    // Есть ли в шрифте глиф для кодовой точки.
+    bool has_glyph(char32_t cp) const noexcept;
+
+    // Шейпинг одной строки (без '\n'), с лигатурами и кернингом. Глифы — в визуальном
+    // порядке (слева направо); для текста справа налево (иврит, арабский) кластеры в
+    // out идут по убыванию, а *rtl (если передан) становится true.
+    void shape(std::string_view utf8, std::vector<ShapedGlyph>& out, bool* rtl = nullptr) const;
 
     // Растр глифа со сдвигом по X на bin / kSubpixelBins пикселя.
     GlyphBitmap rasterize(std::uint32_t glyph, int subpixel_bin) const;

@@ -22,3 +22,11 @@ TEST_CASE("log: level filter and custom sink") {
     b3ed::log::set_level(old);
     CHECK(got == "shown 2;a+3;");
 }
+
+TEST_CASE("log: parse level names") {
+    using b3ed::log::Level;
+    CHECK(b3ed::log::parse_level("debug") == Level::Debug);
+    CHECK(b3ed::log::parse_level("error") == Level::Error);
+    CHECK_FALSE(b3ed::log::parse_level("loud"));
+    CHECK_FALSE(b3ed::log::parse_level(""));
+}

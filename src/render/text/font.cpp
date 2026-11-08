@@ -108,8 +108,14 @@ Result<Font> Font::load(const std::filesystem::path& path, int face_index, float
     return Font(std::move(impl));
 }
 
-void Font::shape(std::string_view utf8, std::vector<ShapedGlyph>& out) const {
+bool Font::has_glyph(char32_t cp) const noexcept {
+    hb_codepoint_t glyph = 0;
+    return hb_font_get_nominal_glyph(impl_->hb_font, cp, &glyph) != 0;
+}
+
+void Font::shape(std::string_view utf8, std::vector<ShapedGlyph>& out, bool* rtl) const {
     out.clear();
+    if (rtl) *rtl = false;
     if (utf8.empty()) return;
     hb_buffer_t* buf = impl_->hb_buffer;
     hb_buffer_reset(buf);
@@ -118,6 +124,7 @@ void Font::shape(std::string_view utf8, std::vector<ShapedGlyph>& out) const {
     hb_buffer_add_utf8(buf, utf8.data(), static_cast<int>(utf8.size()), 0, static_cast<int>(utf8.size()));
     hb_buffer_guess_segment_properties(buf);
     hb_shape(impl_->hb_font, buf, nullptr, 0);
+    if (rtl) *rtl = hb_buffer_get_direction(buf) == HB_DIRECTION_RTL;
 
     unsigned n = 0;
     const hb_glyph_info_t* info = hb_buffer_get_glyph_infos(buf, &n);

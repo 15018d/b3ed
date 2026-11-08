@@ -9,7 +9,9 @@
 
 Нужны только libX11 и libXtst (есть в любой X11-системе, в т.ч. Xvfb и WSLg).
 """
+import atexit
 import ctypes
+import signal
 import sys
 import time
 
@@ -24,6 +26,8 @@ x11.XStringToKeysym.restype = ctypes.c_ulong
 x11.XkbKeycodeToKeysym.argtypes = [ctypes.c_void_p, ctypes.c_ubyte, ctypes.c_int, ctypes.c_int]
 x11.XkbKeycodeToKeysym.restype = ctypes.c_ulong
 x11.XFlush.argtypes = [ctypes.c_void_p]
+x11.XAutoRepeatOff.argtypes = [ctypes.c_void_p]
+x11.XAutoRepeatOn.argtypes = [ctypes.c_void_p]
 xtst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
 xtst.XTestQueryExtension.argtypes = [ctypes.c_void_p] + [ctypes.POINTER(ctypes.c_int)] * 4
 
@@ -36,6 +40,20 @@ if not display:
 _i = [ctypes.c_int() for _ in range(4)]
 if not xtst.XTestQueryExtension(display, *[ctypes.byref(v) for v in _i]):
     sys.exit("xkeys: XTEST extension is not available")
+
+# Автоповтор X-сервера выключаем на время сценария: если сервер подвиснет под нагрузкой
+# между нажатием и отпусканием, он сгенерирует повторы, и тест станет нестабильным.
+# Это глобальная настройка сервера — обязательно восстанавливаем при любом выходе.
+def _restore_autorepeat() -> None:
+    x11.XAutoRepeatOn(display)
+    x11.XFlush(display)
+
+
+x11.XAutoRepeatOff(display)
+x11.XFlush(display)
+atexit.register(_restore_autorepeat)
+for _sig in (signal.SIGINT, signal.SIGTERM):
+    signal.signal(_sig, lambda *_: sys.exit(1))
 
 
 def keycode(keysym: int) -> int:

@@ -81,6 +81,11 @@ public:
 
     std::size_t draw_calls_last_frame() const noexcept { return draw_calls_; }
 
+    // Усиление контраста светлого текста (0 — линейное покрытие, ~0.3–0.5 — как в
+    // Sublime/Zed на тёмных темах). Применяется со следующего кадра.
+    void set_text_contrast(float k) noexcept { text_contrast_ = k; }
+    float text_contrast() const noexcept { return text_contrast_; }
+
 private:
     struct Vertex {
         float x, y, u, v;
@@ -97,6 +102,8 @@ private:
     gl::GLuint vbo_ = 0;
     gl::GLuint atlas_ = 0;
     gl::GLint u_viewport_ = -1;
+    gl::GLint u_text_contrast_ = -1;
+    float text_contrast_ = 0.35F;
     std::size_t vbo_capacity_ = 0;  // в вершинах
 
     int width_ = 0;

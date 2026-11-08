@@ -285,3 +285,35 @@ TEST_CASE("controller: IME preedit does not touch the document") {
     CHECK(f.text() == "x日本");
     CHECK(f.ed->preedit().empty());
 }
+
+TEST_CASE("controller: autoscroll while dragging outside the text area") {
+    std::string text;
+    for (int i = 0; i < 200; ++i) text += "line\n";
+    Fixture f(text);
+    f.ed->mouse_down(5, 5, 1, platform::kModNone);
+    CHECK_FALSE(f.ed->drag_autoscroll(100, 100, 0.016F));  // внутри — не прокручиваем
+
+    float last = f.ed->scroll_y();
+    for (int tick = 0; tick < 30; ++tick) REQUIRE(f.ed->drag_autoscroll(100, 260, 0.05F));  // 60 px ниже края
+    CHECK(f.ed->scroll_y() > last);
+    const std::size_t head_line = f.doc->text().line_of_offset(f.head());
+    const auto [first, lastv] = f.ed->visible_lines();
+    CHECK(head_line >= first);
+    CHECK(head_line <= lastv);  // голова выделения остаётся на экране
+    CHECK(f.ed->selections().primary().anchor == 0);
+
+    // Дальше от края — быстрее.
+    const float before = f.ed->scroll_y();
+    f.ed->drag_autoscroll(100, 210, 0.1F);
+    const float slow = f.ed->scroll_y() - before;
+    const float before2 = f.ed->scroll_y();
+    f.ed->drag_autoscroll(100, 400, 0.1F);
+    CHECK(f.ed->scroll_y() - before2 > slow);
+
+    // Обратно вверх.
+    last = f.ed->scroll_y();
+    f.ed->drag_autoscroll(100, -50, 0.1F);
+    CHECK(f.ed->scroll_y() < last);
+    f.ed->mouse_up();
+    CHECK_FALSE(f.ed->drag_autoscroll(100, -50, 0.1F));  // без протягивания — ничего
+}

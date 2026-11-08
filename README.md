@@ -59,7 +59,7 @@ cmake --preset release && cmake --build --preset release
 
 ```bash
 ctest --preset debug          # юнит-тесты
-tools/e2e/run.sh              # end-to-end в живом окне (нужен X11: рабочий стол, WSLg или xvfb-run)
+tools/e2e/run.sh              # end-to-end GUI в изолированном Xvfb (B3ED_E2E_LIVE=1 — на живом дисплее)
 ```
 
 ## Структура
