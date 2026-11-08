@@ -143,7 +143,8 @@ TEST_CASE("json: copies have value semantics (copy-on-write)") {
     Value a = parse_ok(R"({"list": [1, 2]})");
     const Value b = a;  // разделяет данные
     a.as_object()->set("new", 1);
-    a.as_object()->find("list")->as_array()->push_back(3);
+    const Value three(3);  // именованное: GCC -O2 ложно предупреждает о временном variant
+    a.as_object()->find("list")->as_array()->push_back(three);
     CHECK(b.find("new") == nullptr);  // оригинал не изменился
     CHECK(b.find("list")->as_array()->size() == 2);
     CHECK(a.find("list")->as_array()->size() == 3);

@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#include "ui/widget.hpp"
+
+#include <algorithm>
+#include <ranges>
+#include <utility>
+
+namespace b3ed::ui {
+
+// ------------------------------------------------------------------- Widget
+
+void Widget::set_bounds(const render::Rect& r) {
+    bounds_ = r;
+    layout();
+    request_redraw();
+}
+
+void Widget::set_visible(bool v) {
+    if (v == visible_) return;
+    visible_ = v;
+    request_redraw();
+}
+
+bool Widget::contains(float x, float y) const noexcept {
+    return x >= bounds_.x && x < bounds_.right() && y >= bounds_.y && y < bounds_.bottom();
+}
+
+Widget* Widget::attach(std::unique_ptr<Widget> child) {
+    child->parent_ = this;
+    child->set_host(host_);
+    children_.push_back(std::move(child));
+    return children_.back().get();
+}
+
+void Widget::set_host(WidgetHost* host) {
+    host_ = host;
+    for (const auto& c : children_) c->set_host(host);
+}
+
+Widget* Widget::hit_test(float x, float y) {
+    if (!visible_ || !contains(x, y)) return nullptr;
+    // Последний ребёнок — верхний: проверяем в обратном порядке.
+    for (const auto& child : std::views::reverse(children_)) {
+        if (auto* hit = child->hit_test(x, y)) return hit;
+    }
+    return this;
+}
+
+void Widget::paint(PaintContext& ctx) { paint_children(ctx); }
+
+void Widget::paint_children(PaintContext& ctx) {
+    for (const auto& c : children_)
+        if (c->visible()) c->paint(ctx);
+}
+
+bool Widget::focused() const noexcept { return host_ && host_->focus() == this; }
+
+void Widget::request_redraw() const {
+    if (host_) host_->request_redraw();
+}
+
+// --------------------------------------------------------------- WidgetHost
+
+namespace {
+
+template <class Fn>
+void for_each_widget(Widget& w, const Fn& fn) {
+    fn(w);
+    for (const auto& c : w.children()) for_each_widget(*c, fn);
+}
+
+template <class Fn>
+void for_each_widget(const Widget& w, const Fn& fn) {
+    fn(w);
+    for (const auto& c : w.children()) for_each_widget(static_cast<const Widget&>(*c), fn);
+}
+
+// Ближайший предок (или сам), который может принять фокус.
+Widget* focus_target(Widget* w) {
+    while (w && !w->focusable()) w = w->parent();
+    return w;
+}
+
+}  // namespace
+
+WidgetHost::WidgetHost(std::unique_ptr<Widget> root) : root_(std::move(root)) { root_->set_host(this); }
+
+void WidgetHost::show_overlay(Widget& overlay, std::function<void()> on_outside_click) {
+    overlay_ = &overlay;
+    on_outside_click_ = std::move(on_outside_click);
+    overlay.set_host(this);
+    overlay.set_visible(true);
+    request_redraw();
+}
+
+void WidgetHost::hide_overlay() {
+    if (!overlay_) return;
+    if (captured_ && (captured_ == overlay_ || captured_->host() == this)) captured_ = nullptr;
+    overlay_->set_visible(false);
+    overlay_ = nullptr;
+    on_outside_click_ = nullptr;
+    request_redraw();
+}
+
+void WidgetHost::set_focus(Widget* w) {
+    if (w == focus_) return;
+    Widget* old = std::exchange(focus_, w);
+    if (old) old->on_focus_changed(false);
+    if (focus_) focus_->on_focus_changed(true);
+    request_redraw();
+}
+
+bool WidgetHost::mouse_button(const platform::MouseButtonEvent& e) {
+    if (!e.down) {
+        if (Widget* c = std::exchange(captured_, nullptr)) {
+            c->on_mouse_up(e);
+            return true;
+        }
+        return false;
+    }
+    Widget* hit = nullptr;
+    if (overlay_) {
+        hit = overlay_->hit_test(e.x, e.y);
+        if (!hit) {  // клик мимо оверлея — закрыть его и проглотить клик
+            if (on_outside_click_) on_outside_click_();
+            return true;
+        }
+    } else {
+        hit = root_->hit_test(e.x, e.y);
+    }
+    if (Widget* target = focus_target(hit)) set_focus(target);
+    for (Widget* w = hit; w; w = w->parent()) {
+        if (w->on_mouse_down(e)) {
+            captured_ = w;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool WidgetHost::mouse_move(const platform::MouseMoveEvent& e) {
+    if (captured_ && e.left_down) {
+        captured_->on_mouse_drag(e);
+        return true;
+    }
+    return false;
+}
+
+bool WidgetHost::wheel(const platform::WheelEvent& e) {
+    Widget* hit = overlay_ ? overlay_->hit_test(e.x, e.y) : root_->hit_test(e.x, e.y);
+    for (Widget* w = hit; w; w = w->parent())
+        if (w->on_wheel(e)) return true;
+    return false;
+}
+
+bool WidgetHost::text(std::string_view text) { return focus_ && focus_->on_text(text); }
+
+bool WidgetHost::text_editing(const platform::TextEditingEvent& e) { return focus_ && focus_->on_text_editing(e); }
+
+void WidgetHost::activity() {
+    if (focus_) focus_->on_activity();
+}
+
+void WidgetHost::paint(PaintContext& ctx) {
+    root_->paint(ctx);
+    if (overlay_ && overlay_->visible()) overlay_->paint(ctx);
+}
+
+std::uint64_t WidgetHost::revision() const {
+    std::uint64_t r = revision_;
+    for_each_widget(static_cast<const Widget&>(*root_), [&](const Widget& w) { r += w.content_revision(); });
+    if (overlay_) for_each_widget(static_cast<const Widget&>(*overlay_), [&](const Widget& w) { r += w.content_revision(); });
+    return r;
+}
+
+std::optional<Widget::Clock::time_point> WidgetHost::next_tick() const {
+    std::optional<Widget::Clock::time_point> best;
+    const auto visit = [&](const Widget& w) {
+        if (!w.visible()) return;
+        if (const auto t = w.next_tick(); t && (!best || *t < *best)) best = t;
+    };
+    for_each_widget(static_cast<const Widget&>(*root_), visit);
+    if (overlay_) for_each_widget(static_cast<const Widget&>(*overlay_), visit);
+    return best;
+}
+
+void WidgetHost::tick(Widget::Clock::time_point now) {
+    const auto visit = [&](Widget& w) {
+        if (const auto t = w.next_tick(); t && *t <= now) w.tick(now);
+    };
+    for_each_widget(*root_, visit);
+    if (overlay_) for_each_widget(*overlay_, visit);
+}
+
+}  // namespace b3ed::ui

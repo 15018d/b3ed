@@ -22,6 +22,13 @@ struct EditorTheme {
     render::Color status_background = render::Color::rgb(0x2B2D30);
     render::Color status_text = render::Color::rgb(0x8C8F94);
     render::Color status_error = render::Color::rgb(0xE06C75);
+    // Панели и оверлеи (палитра команд, позже — диалоги, быстрое открытие)
+    render::Color panel_background = render::Color::rgb(0x2B2D30);
+    render::Color panel_border = render::Color::rgb(0x43454A);
+    render::Color panel_input_background = render::Color::rgb(0x1E1F22);
+    render::Color list_selected = render::Color::rgb(0x2E436E);
+    render::Color list_match = render::Color::rgb(0x548AF7);  // совпавшие символы нечёткого поиска
+    render::Color dim_text = render::Color::rgb(0x6F737A);     // подсказки, сочетания клавиш
 };
 
 }  // namespace b3ed::ui

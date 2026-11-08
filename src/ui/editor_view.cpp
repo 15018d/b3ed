@@ -13,6 +13,7 @@ namespace b3ed::ui {
 using render::Rect;
 
 float EditorView::gutter_width() const {
+    if (!options_.gutter) return std::round(measurer_->cell_width() * 0.5F);  // небольшой отступ слева
     const std::size_t lines = controller_->document().text().line_count();
     const auto digits = static_cast<float>(std::to_string(lines).size());
     return std::round((std::max(digits, 3.0F) + 3) * measurer_->cell_width());
@@ -72,7 +73,11 @@ void EditorView::paint(render::Renderer& r, bool caret_visible) {
 
     r.push_clip(bounds_);
     r.fill_rect(area, theme_.background);
-    paint_gutter(r, first, last);
+    if (options_.gutter) {
+        paint_gutter(r, first, last);
+    } else {
+        r.fill_rect({bounds_.x, bounds_.y, area.x - bounds_.x, bounds_.h}, theme_.background);
+    }
     r.push_clip(area);
 
     const float caret_w = std::max(1.0F, std::round(m.cell_width * 0.12F));
@@ -109,7 +114,7 @@ void EditorView::paint(render::Renderer& r, bool caret_visible) {
             const float shift = area.x - sx - row_x0 + (row > 0 ? wrap.indent : 0);
 
             // 1) Подсветка строки с кареткой (под выделениями).
-            if (caret_on_line) r.fill_rect({area.x, top, area.w, lh}, theme_.current_line);
+            if (caret_on_line && options_.highlight_current_line) r.fill_rect({area.x, top, area.w, lh}, theme_.current_line);
 
             // 2) Выделения в пределах ряда.
             on_line([&](const Selection& s) {

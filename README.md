@@ -59,6 +59,24 @@ cmake --preset release && cmake --build --preset release
 }
 ```
 
+### Автосохранение
+
+Включается одной командой: Ctrl+Shift+P → **Toggle Auto Save** (записывает `"auto_save"`
+в ваш `settings.json`, сохраняя комментарии и оформление). Или вручную:
+
+```jsonc
+{
+    "auto_save": "after_delay",   // "off" | "after_delay" | "on_focus_change" | "on_window_change"
+    "auto_save_delay": 1000,      // мс после последней правки (для "after_delay")
+}
+```
+
+- Файл, изменённый на диске другой программой, автосохранение **не перезаписывает**:
+  пауза и сообщение в статус-баре; Ctrl+S — осознанная перезапись.
+- Не сохраняет во время набора через IME и безымянные файлы; курсор и история undo не меняются.
+- Ошибка записи (нет прав, нет места) — одно сообщение, повтор после следующей правки.
+- При выходе несохранённые правки сохраняются; в статус-баре — индикатор «Auto Save».
+
 Клавиши — `keybindings.json` рядом с `settings.json`, в формате Sublime Text. Записи
 дополняют и переопределяют встроенные (`b3ed --print-default-keybindings`):
 
@@ -83,13 +101,14 @@ cmake --preset release && cmake --build --preset release
 ```
 
 Ключи: `selection_empty`, `num_selections`, `has_multiple_selections`, `preceding_text`,
-`following_text`, `text`, `word_wrap`, `setting.<имя>`. Операторы: `equal`, `not_equal`,
+`following_text`, `text`, `word_wrap`, `overlay_visible`, `overlay_name`, `setting.<имя>`. Операторы: `equal`, `not_equal`,
 `regex_match`, `not_regex_match`, `regex_contains`, `not_regex_contains`.
 
 ## Клавиши
 
 | | |
 |---|---|
+| Ctrl+Shift+P, F1 | палитра команд (нечёткий поиск по всем командам) |
 | Ctrl+S / Ctrl+Q | сохранить / выйти |
 | Ctrl+Z, Ctrl+Shift+Z | отменить / повторить |
 | Ctrl+C / X / V | копировать / вырезать / вставить (без выделения — вся строка) |
@@ -118,9 +137,9 @@ src/core/       ядро: piece tree, Document, undo, поиск, JSON(C), ко�
 src/config/     настройки: схема, слои, проверка, settings.json
 src/platform/   платформенный слой: файлы (POSIX / Win32), окно и ввод (SDL3)
 src/render/     OpenGL-рендер, шрифты и текст
-src/ui/         виджет редактора: логика (контроллер, кеймап, раскладка) и отрисовка
+src/ui/         виджеты (редактор, палитра, статус-бар), кеймап, контексты, раскладка текста
+src/workspace/  загрузка и сохранение документов, автосохранение
 tools/e2e/      end-to-end тесты GUI
-src/workspace/  загрузка и сохранение документов
 src/app/        исполняемый файл b3ed
 tests/          тесты (doctest)
 bench/          бенчмарки

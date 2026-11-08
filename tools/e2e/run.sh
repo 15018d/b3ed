@@ -78,4 +78,72 @@ KEYBINDINGS='[
       "context": [{ "key": "preceding_text", "operator": "regex_match", "operand": ".*\\w$", "match_all": true }] },
 ]' \
 scenario context_tab    '    ab()'                      text:ab Tab Home Tab
+
+# ---- палитра команд: выполнение, отмена, команда действует на основной редактор
+scenario palette_run    'abc\nabc'                     text:abc ctrl+shift+p text:dupl sleep:0.2 Return
+scenario palette_cancel 'ab'                           text:a ctrl+shift+p text:zz Escape text:b
+scenario palette_target 'y'                            text:x ctrl+shift+p 'text:select all' sleep:0.2 Return text:y
+
+# ---- автосохранение: проверяем файл, пока редактор ещё работает
+# live <имя> <settings.json или ""> <шаги xkeys...> — запустить и выполнить шаги (без выхода).
+live() {
+    local name=$1 settings=$2; shift 2
+    LIVE_FILE="$WORK/$name.txt"
+    mkdir -p "$XDG_CONFIG_HOME/b3ed"
+    rm -f "$XDG_CONFIG_HOME/b3ed/keybindings.json" "$XDG_CONFIG_HOME/b3ed/settings.json"
+    [[ -n "$settings" ]] && printf '%s' "$settings" > "$XDG_CONFIG_HOME/b3ed/settings.json"
+    "$B3ED" "$LIVE_FILE" >"$WORK/$name.log" 2>&1 &
+    LIVE_PID=$!
+    sleep "$STARTUP"
+    python3 "$HERE/xkeys.py" "$@"
+}
+# expect_file <имя> <ожидаемое содержимое (printf-формат)>
+expect_file() {
+    local got; got=$(cat "$LIVE_FILE" 2>/dev/null; printf x); got=${got%x}
+    local want; want=$(printf "$2"; printf x); want=${want%x}
+    if [[ "$got" != "$want" ]]; then
+        echo "FAIL $1"; echo "  want: $(printf %q "$want")"; echo "  got:  $(printf %q "$got")"; failed=1
+        kill -TERM "$LIVE_PID" 2>/dev/null; return 1
+    fi
+}
+# finish <имя> <шаги выхода...> — редактор должен завершиться сам, без ошибок санитайзеров.
+finish() {
+    local name=$1; shift
+    python3 "$HERE/xkeys.py" "$@"
+    for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$LIVE_PID" 2>/dev/null || break; sleep 0.3; done
+    if kill -0 "$LIVE_PID" 2>/dev/null; then
+        echo "FAIL $name: editor did not quit"; kill -TERM "$LIVE_PID"; failed=1; return
+    fi
+    wait "$LIVE_PID"; local code=$?
+    if [[ $code -ne 0 ]] || grep -q Sanitizer "$WORK/$name.log"; then echo "FAIL $name (exit $code)"; failed=1; return; fi
+    echo "ok   $name"
+}
+
+# После задержки — сохранено; выход без вопросов (несохранённого нет).
+live autosave_delay '{ "auto_save": "after_delay", "auto_save_delay": 200 }' text:hello sleep:1 &&
+    expect_file autosave_delay 'hello' && finish autosave_delay ctrl+q
+
+# Включение одной командой из палитры: пишет settings.json и сразу действует.
+live autosave_toggle '' ctrl+shift+p 'text:toggle auto save' sleep:0.2 Return text:hi sleep:2 &&
+    expect_file autosave_toggle 'hi' &&
+    if grep -q '"auto_save": "after_delay"' "$XDG_CONFIG_HOME/b3ed/settings.json"; then
+        finish autosave_toggle ctrl+q
+    else
+        echo "FAIL autosave_toggle: settings.json not updated"; failed=1; kill -TERM "$LIVE_PID"
+    fi
+
+# Файл изменён другой программой — автосохранение его не перезаписывает.
+live autosave_conflict '{ "auto_save": "after_delay", "auto_save_delay": 200 }' text:a sleep:1 &&
+    expect_file autosave_conflict 'a' && { sleep 0.1; printf 'external' > "$LIVE_FILE"; } &&
+    python3 "$HERE/xkeys.py" text:b sleep:1 &&
+    expect_file autosave_conflict 'external' && finish autosave_conflict ctrl+q ctrl+q
+
+# on_focus_change: открыли палитру — редактор потерял фокус — сохранено.
+live autosave_focus '{ "auto_save": "on_focus_change" }' text:z ctrl+shift+p sleep:0.5 &&
+    expect_file autosave_focus 'z' && finish autosave_focus Escape ctrl+q
+
+# Выход с включённым автосохранением сохраняет несохранённое (задержка ещё не прошла).
+live autosave_quit '{ "auto_save": "after_delay", "auto_save_delay": 600000 }' text:q &&
+    finish autosave_quit ctrl+q && expect_file autosave_quit 'q'
+
 exit $failed

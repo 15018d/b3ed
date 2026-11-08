@@ -132,7 +132,8 @@ public:
     void reset_pending() noexcept { pending_.clear(); }
     const std::vector<KeyChord>& pending() const noexcept { return pending_; }
 
-    // Сочетание для команды (последняя привязка) — для палитры и меню.
+    // Сочетание для команды (последняя действующая безусловная привязка без аргументов) —
+    // для палитры и меню.
     std::optional<std::string> shortcut_for(std::string_view command) const;
     const std::vector<Binding>& bindings() const noexcept { return bindings_; }
     std::size_t size() const noexcept { return bindings_.size(); }

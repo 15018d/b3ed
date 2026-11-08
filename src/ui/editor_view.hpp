@@ -14,10 +14,16 @@
 
 namespace b3ed::ui {
 
+struct EditorViewOptions {
+    bool gutter = true;                  // номера строк
+    bool highlight_current_line = true;
+};
+
 class EditorView {
 public:
-    EditorView(EditorController& controller, FontMeasurer& measurer, render::GlyphCache& glyphs) noexcept
-        : controller_(&controller), measurer_(&measurer), glyphs_(&glyphs) {}
+    EditorView(EditorController& controller, FontMeasurer& measurer, render::GlyphCache& glyphs,
+               EditorViewOptions options = {}) noexcept
+        : controller_(&controller), measurer_(&measurer), glyphs_(&glyphs), options_(options) {}
 
     // Прямоугольник всего виджета (гуттер + текст), пиксели окна.
     void set_bounds(const render::Rect& bounds);
@@ -40,6 +46,7 @@ private:
     EditorController* controller_;
     FontMeasurer* measurer_;
     render::GlyphCache* glyphs_;
+    EditorViewOptions options_;
     EditorTheme theme_;
     render::Rect bounds_;
 };

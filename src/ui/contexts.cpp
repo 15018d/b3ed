@@ -15,8 +15,12 @@ constexpr std::size_t kMaxContextText = 4096;
 }  // namespace
 
 std::optional<bool> EditorContext::evaluate(const ContextCondition& c) const {
-    const SelectionSet& sels = editor_->selections();
-    const TextSnapshot& text = editor_->document().text();
+    const EditorController* editor = active_();
+    const auto known = keys();
+    if (std::ranges::find(known, c.key) == known.end()) return std::nullopt;
+    if (!editor) return false;  // ключ наш, но редактора нет — условие не выполнено
+    const SelectionSet& sels = editor->selections();
+    const TextSnapshot& text = editor->document().text();
 
     // Ключи «по выделению»: match_all — все выделения, иначе — хотя бы одно.
     const auto per_selection = [&](const auto& value_of) {
@@ -42,7 +46,7 @@ std::optional<bool> EditorContext::evaluate(const ContextCondition& c) const {
     }
     if (c.key == "num_selections") return test_condition(c, json::Value(static_cast<std::int64_t>(sels.size())));
     if (c.key == "has_multiple_selections") return test_condition(c, json::Value(sels.size() > 1));
-    if (c.key == "word_wrap") return test_condition(c, json::Value(editor_->word_wrap_active()));
+    if (c.key == "word_wrap") return test_condition(c, json::Value(editor->word_wrap_active()));
     return std::nullopt;
 }
 

@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#pragma once
+// Каркас виджетов (retained mode).
+//
+// Widget — прямоугольник с дочерними виджетами, отрисовкой и событиями. Координаты —
+// пиксели окна (как у событий платформы и рендера).
+//
+// WidgetHost — корень: раскладка, фокус клавиатуры, захват мыши (виджет, на котором
+// нажали кнопку, получает протягивание до отпускания), оверлеи (палитра, диалоги —
+// рисуются поверх, клик мимо закрывает), таймеры виджетов и признак перерисовки.
+//
+// Перерисовка: каждый виджет сообщает content_revision() (например, ревизию контроллера
+// редактора); хост суммирует их — кадр рисуется только при реальных изменениях.
+
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string_view>
+#include <vector>
+
+#include "platform/window/window.hpp"
+#include "render/renderer.hpp"
+#include "render/text/glyph_cache.hpp"
+#include "ui/font_measurer.hpp"
+#include "ui/theme.hpp"
+
+namespace b3ed::ui {
+
+class WidgetHost;
+
+// Ссылки намеренно: контекст живёт только на время отрисовки кадра.
+// NOLINTBEGIN(cppcoreguidelines-avoid-const-or-ref-data-members)
+struct PaintContext {
+    render::Renderer& renderer;
+    render::GlyphCache& glyphs;
+    FontMeasurer& measurer;
+    const EditorTheme& theme;
+    std::chrono::steady_clock::time_point now;
+};
+// NOLINTEND(cppcoreguidelines-avoid-const-or-ref-data-members)
+
+class Widget {
+public:
+    using Clock = std::chrono::steady_clock;
+
+    Widget() = default;
+    Widget(const Widget&) = delete;
+    Widget& operator=(const Widget&) = delete;
+    Widget(Widget&&) = delete;
+    Widget& operator=(Widget&&) = delete;
+    virtual ~Widget() = default;
+
+    const render::Rect& bounds() const noexcept { return bounds_; }
+    void set_bounds(const render::Rect& r);
+    bool visible() const noexcept { return visible_; }
+    void set_visible(bool v);
+    bool contains(float x, float y) const noexcept;
+
+    Widget* parent() const noexcept { return parent_; }
+    WidgetHost* host() const noexcept { return host_; }
+    template <class T>
+    T* add_child(std::unique_ptr<T> child) {
+        return static_cast<T*>(attach(std::move(child)));
+    }
+    const std::vector<std::unique_ptr<Widget>>& children() const noexcept { return children_; }
+
+    // Самый глубокий видимый виджет под точкой (или nullptr).
+    Widget* hit_test(float x, float y);
+
+    // ---- переопределяемое
+    virtual void layout() {}                       // расставить детей внутри bounds()
+    virtual void paint(PaintContext& ctx);         // по умолчанию — дети
+    virtual bool focusable() const { return false; }
+    virtual std::uint64_t content_revision() const { return 0; }
+    // Ближайший момент, когда виджету нужен tick() (мигание, анимация, автопрокрутка).
+    virtual std::optional<Clock::time_point> next_tick() const { return std::nullopt; }
+    virtual void tick(Clock::time_point /*now*/) {}
+
+    virtual bool on_mouse_down(const platform::MouseButtonEvent& /*e*/) { return false; }
+    virtual void on_mouse_drag(const platform::MouseMoveEvent& /*e*/) {}
+    virtual void on_mouse_up(const platform::MouseButtonEvent& /*e*/) {}
+    virtual bool on_wheel(const platform::WheelEvent& /*e*/) { return false; }
+    virtual bool on_text(std::string_view /*text*/) { return false; }
+    virtual bool on_text_editing(const platform::TextEditingEvent& /*e*/) { return false; }
+    virtual void on_focus_changed(bool /*focused*/) {}
+    virtual void on_activity() {}  // ввод с клавиатуры/мыши (например, сброс мигания каретки)
+
+    bool focused() const noexcept;
+
+protected:
+    void paint_children(PaintContext& ctx);
+    void request_redraw() const;
+
+private:
+    friend class WidgetHost;
+    Widget* attach(std::unique_ptr<Widget> child);
+    void set_host(WidgetHost* host);
+
+    render::Rect bounds_;
+    bool visible_ = true;
+    Widget* parent_ = nullptr;
+    WidgetHost* host_ = nullptr;
+    std::vector<std::unique_ptr<Widget>> children_;
+};
+
+class WidgetHost {
+public:
+    explicit WidgetHost(std::unique_ptr<Widget> root);
+    WidgetHost(const WidgetHost&) = delete;
+    WidgetHost& operator=(const WidgetHost&) = delete;
+    WidgetHost(WidgetHost&&) = delete;
+    WidgetHost& operator=(WidgetHost&&) = delete;
+    ~WidgetHost() = default;
+
+    Widget& root() noexcept { return *root_; }
+    void set_bounds(const render::Rect& r) { root_->set_bounds(r); }
+
+    // ---- оверлей (палитра, диалог): рисуется поверх и получает события первым;
+    // клик мимо вызывает on_outside_click (обычно — закрыть).
+    void show_overlay(Widget& overlay, std::function<void()> on_outside_click);
+    void hide_overlay();
+    Widget* overlay() const noexcept { return overlay_; }
+
+    // ---- фокус
+    void set_focus(Widget* w);
+    Widget* focus() const noexcept { return focus_; }
+
+    // ---- события (true — обработано)
+    bool mouse_button(const platform::MouseButtonEvent& e);
+    bool mouse_move(const platform::MouseMoveEvent& e);
+    bool wheel(const platform::WheelEvent& e);
+    bool text(std::string_view text);
+    bool text_editing(const platform::TextEditingEvent& e);
+    void activity();  // ввод пользователя — для мигания каретки и т. п.
+
+    void paint(PaintContext& ctx);
+
+    // ---- перерисовка и таймеры
+    void request_redraw() noexcept { ++revision_; }
+    std::uint64_t revision() const;  // меняется при любом видимом изменении
+    std::optional<Widget::Clock::time_point> next_tick() const;
+    void tick(Widget::Clock::time_point now);
+
+private:
+    std::unique_ptr<Widget> root_;
+    Widget* overlay_ = nullptr;
+    std::function<void()> on_outside_click_;
+    Widget* focus_ = nullptr;
+    Widget* captured_ = nullptr;  // получает протягивание до отпускания кнопки
+    std::uint64_t revision_ = 1;
+};
+
+}  // namespace b3ed::ui

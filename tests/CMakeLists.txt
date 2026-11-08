@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 add_executable(b3ed_tests
   main.cpp
+  config/settings_file_test.cpp
   config/settings_test.cpp
   core/document_test.cpp
   core/editing_test.cpp
   core/encoding_test.cpp
   core/line_endings_test.cpp
+  core/fuzzy_test.cpp
   core/json_test.cpp
   core/log_test.cpp
   core/piece_tree_test.cpp
@@ -18,6 +20,7 @@ add_executable(b3ed_tests
   core/text_position_test.cpp
   core/utf8_test.cpp
   platform/fs_test.cpp
+  workspace/auto_save_test.cpp
   workspace/document_file_test.cpp
 )
 target_link_libraries(b3ed_tests PRIVATE b3ed_core b3ed_platform b3ed_workspace b3ed_config doctest::doctest)
@@ -33,6 +36,7 @@ if(B3ED_BUILD_GUI)
     ui/editor_controller_test.cpp
     ui/font_measurer_test.cpp
     ui/keymap_layout_test.cpp
+    ui/widget_test.cpp
     ui/wrap_map_test.cpp)
   target_link_libraries(b3ed_tests PRIVATE b3ed_render b3ed_ui)
 endif()

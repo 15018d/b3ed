@@ -229,10 +229,13 @@ private:
 
     bool parse_object(Value& out, std::size_t depth) {
         if (depth >= opt_.max_depth) return fail("nesting is too deep");
+        TopLevelSpans* spans = depth == 0 ? opt_.spans : nullptr;
+        if (spans) spans->open_brace = pos_;
         ++pos_;  // {
         Object obj;
         if (!skip_space()) return false;
         if (peek() == '}') {
+            if (spans) spans->close_brace = pos_;
             ++pos_;
             out = Value(std::move(obj));
             return true;
@@ -244,9 +247,14 @@ private:
             if (peek() != ':') return fail("expected ':' after the key");
             ++pos_;
             Value v;
-            if (!skip_space() || !parse_value(v, depth + 1) || !skip_space()) return false;
+            if (!skip_space()) return false;
+            const std::size_t value_begin = pos_;
+            if (!parse_value(v, depth + 1)) return false;
+            if (spans) spans->members.push_back({key, value_begin, pos_});
+            if (!skip_space()) return false;
             obj.set(std::move(key), std::move(v));  // повторный ключ заменяет прежний
             if (peek() == '}') {
+                if (spans) spans->close_brace = pos_;
                 ++pos_;
                 break;
             }
@@ -255,6 +263,7 @@ private:
             if (!skip_space()) return false;
             if (peek() == '}') {
                 if (!opt_.allow_trailing_commas) return fail("trailing comma is not allowed");
+                if (spans) spans->close_brace = pos_;
                 ++pos_;
                 break;
             }

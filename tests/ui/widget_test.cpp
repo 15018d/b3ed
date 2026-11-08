@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#include <doctest/doctest.h>
+
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "ui/widget.hpp"
+
+using namespace b3ed;
+using namespace b3ed::ui;
+
+namespace {
+
+// Виджет-зонд: записывает события в общий журнал.
+class Probe final : public Widget {
+public:
+    Probe(std::string name, std::vector<std::string>& log, bool focusable = false, bool captures = false)
+        : name_(std::move(name)), log_(&log), focusable_(focusable), captures_(captures) {}
+
+    bool focusable() const override { return focusable_; }
+    std::uint64_t content_revision() const override { return revision; }
+    std::optional<Clock::time_point> next_tick() const override { return tick_at; }
+    void tick(Clock::time_point /*now*/) override {
+        log_->push_back(name_ + ":tick");
+        tick_at.reset();
+    }
+    bool on_mouse_down(const platform::MouseButtonEvent& /*e*/) override {
+        log_->push_back(name_ + ":down");
+        return captures_;
+    }
+    void on_mouse_drag(const platform::MouseMoveEvent& e) override {
+        log_->push_back(name_ + ":drag@" + std::to_string(static_cast<int>(e.x)));
+    }
+    void on_mouse_up(const platform::MouseButtonEvent& /*e*/) override { log_->push_back(name_ + ":up"); }
+    bool on_text(std::string_view text) override {
+        log_->push_back(name_ + ":text:" + std::string(text));
+        return true;
+    }
+    void on_focus_changed(bool focused) override { log_->push_back(name_ + (focused ? ":focus" : ":blur")); }
+
+    std::uint64_t revision = 0;
+    std::optional<Clock::time_point> tick_at;
+
+private:
+    std::string name_;
+    std::vector<std::string>* log_;
+    bool focusable_;
+    bool captures_;
+};
+
+platform::MouseButtonEvent press(float x, float y, bool down = true) {
+    return {.x = x, .y = y, .button = platform::MouseButton::Left, .clicks = 1, .mods = platform::kModNone, .down = down};
+}
+
+// Корень 100×100: слева поле (focusable, захватывает мышь) с вложенной «кнопкой»,
+// справа — нефокусируемая панель.
+struct Fixture {
+    std::vector<std::string> log;
+    Probe* field = nullptr;
+    Probe* inner = nullptr;
+    Probe* panel = nullptr;
+    std::unique_ptr<WidgetHost> host;
+
+    Fixture() {
+        auto root = std::make_unique<Probe>("root", log);
+        field = root->add_child(std::make_unique<Probe>("field", log, true, true));
+        inner = field->add_child(std::make_unique<Probe>("inner", log));
+        panel = root->add_child(std::make_unique<Probe>("panel", log));
+        host = std::make_unique<WidgetHost>(std::move(root));
+        host->set_bounds({0, 0, 100, 100});
+        field->set_bounds({0, 0, 50, 100});
+        inner->set_bounds({10, 10, 10, 10});
+        panel->set_bounds({50, 0, 50, 100});
+    }
+};
+
+}  // namespace
+
+TEST_CASE("widgets: hit testing picks the deepest visible widget") {
+    Fixture f;
+    CHECK(f.host->root().hit_test(15, 15) == f.inner);
+    CHECK(f.host->root().hit_test(30, 50) == f.field);
+    CHECK(f.host->root().hit_test(70, 50) == f.panel);
+    CHECK(f.host->root().hit_test(150, 50) == nullptr);
+    f.inner->set_visible(false);
+    CHECK(f.host->root().hit_test(15, 15) == f.field);
+}
+
+TEST_CASE("widgets: click focuses the nearest focusable ancestor, events bubble, capture") {
+    Fixture f;
+    CHECK(f.host->mouse_button(press(15, 15)));  // в «кнопку» внутри поля
+    CHECK(f.host->focus() == f.field);
+    CHECK(f.log == std::vector<std::string>{"field:focus", "inner:down", "field:down"});  // всплытие до захватившего
+    f.log.clear();
+
+    // Протягивание — захватившему, даже за пределами его прямоугольника.
+    CHECK(f.host->mouse_move({.x = 90, .y = 50, .mods = platform::kModNone, .left_down = true}));
+    CHECK(f.host->mouse_button(press(90, 50, false)));
+    CHECK(f.log == std::vector<std::string>{"field:drag@90", "field:up"});
+    f.log.clear();
+    CHECK_FALSE(f.host->mouse_move({.x = 90, .y = 50, .mods = platform::kModNone, .left_down = false}));
+
+    // Нефокусируемая панель фокус не забирает, текст идёт в фокус.
+    CHECK_FALSE(f.host->mouse_button(press(70, 50)));
+    CHECK(f.host->focus() == f.field);
+    CHECK(f.host->text("x"));
+    CHECK(f.log == std::vector<std::string>{"panel:down", "root:down", "field:text:x"});
+
+    f.log.clear();
+    f.host->set_focus(nullptr);
+    CHECK(f.log == std::vector<std::string>{"field:blur"});
+    CHECK_FALSE(f.host->text("y"));
+}
+
+TEST_CASE("widgets: overlay gets events first, an outside click closes it and is swallowed") {
+    Fixture f;
+    Probe overlay("overlay", f.log, true, true);
+    overlay.set_bounds({20, 20, 20, 20});
+    int outside = 0;
+    f.host->show_overlay(overlay, [&] {
+        ++outside;
+        f.host->hide_overlay();
+    });
+    CHECK(f.host->overlay() == &overlay);
+
+    CHECK(f.host->mouse_button(press(25, 25)));
+    CHECK(f.host->focus() == &overlay);
+    CHECK(f.log == std::vector<std::string>{"overlay:focus", "overlay:down"});
+    CHECK(f.host->mouse_button(press(25, 25, false)));
+    f.log.clear();
+
+    CHECK(f.host->mouse_button(press(70, 70)));  // мимо: панель клик не получает
+    CHECK(outside == 1);
+    CHECK(f.log.empty());
+    CHECK(f.host->overlay() == nullptr);
+    CHECK_FALSE(overlay.visible());
+}
+
+TEST_CASE("widgets: redraw revision and timers") {
+    Fixture f;
+    const std::uint64_t r0 = f.host->revision();
+    f.panel->revision = 5;  // содержимое изменилось
+    const std::uint64_t r1 = f.host->revision();
+    CHECK(r1 != r0);
+    f.host->request_redraw();
+    CHECK(f.host->revision() != r1);
+
+    CHECK_FALSE(f.host->next_tick());  // никому не нужен таймер — цикл спит
+    const auto t0 = Widget::Clock::now();
+    f.field->tick_at = t0 + std::chrono::milliseconds(50);
+    f.panel->tick_at = t0 + std::chrono::milliseconds(10);
+    CHECK(f.host->next_tick() == f.panel->tick_at);
+    f.panel->set_visible(false);  // скрытые виджеты таймеры не задают
+    CHECK(f.host->next_tick() == f.field->tick_at);
+    f.panel->set_visible(true);
+
+    f.host->tick(t0 + std::chrono::milliseconds(20));  // только тот, чей срок наступил
+    CHECK(f.log == std::vector<std::string>{"panel:tick"});
+}

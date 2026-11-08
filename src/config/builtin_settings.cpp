@@ -55,6 +55,19 @@ const SettingsSchema& builtin_schema() {
         s.add({.key = "auto_indent",
                .default_value = true,
                .description = "Keep the indentation of the current line when pressing Enter."});
+
+        // ---- файлы
+        s.add({.key = "auto_save",
+               .default_value = "off",
+               .description = "Save files automatically: \"off\", \"after_delay\" (auto_save_delay ms after the last\n"
+                              "edit), \"on_focus_change\" (the editor loses focus) or \"on_window_change\".\n"
+                              "Never overwrites a file changed on disk by another program. Toggle: \"Toggle Auto Save\".",
+               .choices = {"off", "after_delay", "on_focus_change", "on_window_change"}});
+        s.add({.key = "auto_save_delay",
+               .default_value = 1000,
+               .description = R"(Delay in milliseconds for "auto_save": "after_delay".)",
+               .min = 100,
+               .max = 600000});
         return s;
     }();
     return schema;

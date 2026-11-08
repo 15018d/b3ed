@@ -6,6 +6,7 @@
 #include "core/indent.hpp"
 #include "ui/editor_commands.hpp"
 #include "ui/app_commands.hpp"
+#include "ui/contexts.hpp"
 #include "ui/editor_controller.hpp"
 #include "ui/keymap.hpp"
 #include "ui/text_layout.hpp"
@@ -152,6 +153,45 @@ TEST_CASE("keymap: built-in default_keybindings.json is valid") {
     CHECK(k.shortcut_for("editor.undo") == "ctrl+z");
     CHECK(k.shortcut_for("app.zoom_in") == "ctrl+shift+=");
     CHECK(default_keybindings_text().find("\"editor.add_next_occurrence\"") != std::string_view::npos);
+}
+
+// Контекст палитры без самой палитры (ей нужен шрифт и GPU): те же ключи.
+class OverlayStub final : public ContextProvider {
+public:
+    bool open = false;
+    std::optional<bool> evaluate(const ContextCondition& c) const override {
+        if (c.key == "overlay_visible") return test_condition(c, json::Value(open));
+        return std::nullopt;
+    }
+    std::vector<std::string> keys() const override { return {"overlay_visible", "overlay_name"}; }
+};
+
+TEST_CASE("keymap: default bindings use only known context keys; palette keys win while it is open") {
+    const commands::CommandRegistry reg = full_registry();
+    OverlayStub overlay;
+    const EditorContext editor([] { return static_cast<const EditorController*>(nullptr); });
+    ContextChain chain;
+    chain.add(overlay);
+    chain.add(editor);
+    std::vector<std::string> diags;
+    Keymap k = default_keymap(&reg, &diags, &chain);
+    for (const auto& d : diags) FAIL_CHECK(d);
+    CHECK(k.shortcut_for("app.command_palette") == "ctrl+shift+p");
+    // Клавиши, перехваченные позже другой командой или отключённые, сочетанием команды не считаются.
+    REQUIRE(k.load_json(R"([{"keys": ["ctrl+shift+p"], "command": "editor.select_all"},
+                            {"keys": ["f1"], "command": ""}])", "user.json", &reg, diags, &chain));
+    CHECK_FALSE(k.shortcut_for("app.command_palette"));
+
+    auto m = k.feed(key("down"), &chain);
+    REQUIRE(m.binding);
+    CHECK(m.binding->command != "palette.select_next");
+    overlay.open = true;
+    for (const auto& [chord, command] : {std::pair{"down", "palette.select_next"}, std::pair{"up", "palette.select_previous"},
+                                         std::pair{"enter", "palette.accept"}, std::pair{"escape", "palette.cancel"}}) {
+        m = k.feed(key(chord), &chain);
+        REQUIRE(m.binding);
+        CHECK(m.binding->command == command);
+    }
 }
 
 TEST_CASE("commands: registry") {

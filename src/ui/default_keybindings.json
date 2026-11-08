@@ -74,4 +74,14 @@
     // ---- application
     { "keys": ["ctrl+s"], "command": "app.save" },
     { "keys": ["ctrl+q"], "command": "app.quit" },
+    { "keys": ["f1"], "command": "app.command_palette" },
+    { "keys": ["ctrl+shift+p"], "command": "app.command_palette" },  // last one is shown in menus
+
+    // ---- command palette: active only while it is open (later bindings win)
+    { "keys": ["down"], "command": "palette.select_next", "context": [{ "key": "overlay_visible" }] },
+    { "keys": ["up"], "command": "palette.select_previous", "context": [{ "key": "overlay_visible" }] },
+    { "keys": ["pagedown"], "command": "palette.page_down", "context": [{ "key": "overlay_visible" }] },
+    { "keys": ["pageup"], "command": "palette.page_up", "context": [{ "key": "overlay_visible" }] },
+    { "keys": ["enter"], "command": "palette.accept", "context": [{ "key": "overlay_visible" }] },
+    { "keys": ["escape"], "command": "palette.cancel", "context": [{ "key": "overlay_visible" }] },
 ]

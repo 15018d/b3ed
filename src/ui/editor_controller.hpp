@@ -43,6 +43,9 @@ public:
 
     virtual std::string text() = 0;
     virtual void set_text(std::string_view text) = 0;
+    // «Первичное выделение» X11/Wayland (вставка средней кнопкой); где его нет — пусто.
+    virtual std::string primary_text() { return {}; }
+    virtual void set_primary_text(std::string_view /*text*/) {}
 };
 
 // Буфер обмена в памяти (тесты, headless).
@@ -84,6 +87,7 @@ public:
     // Сменился шрифт/измеритель: пересчитать перенос и пределы прокрутки.
     void invalidate_layout();
     TextMeasurer& measurer() noexcept { return *measurer_; }
+    Clipboard& clipboard() noexcept { return *clipboard_; }
     // Растёт при любом видимом изменении (текст, курсоры, прокрутка, IME) — сигнал перерисовки.
     std::uint64_t revision() const noexcept { return revision_; }
 

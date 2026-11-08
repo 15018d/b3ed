@@ -107,10 +107,24 @@ private:
     std::vector<Member> members_;
 };
 
+// Позиции верхнего уровня (если документ — объект): для точечной правки файла с
+// сохранением комментариев и форматирования (запись настройки в settings.json).
+struct TopLevelSpans {
+    struct Member {
+        std::string key;
+        std::size_t value_begin = 0;  // байтовый диапазон значения [begin, end)
+        std::size_t value_end = 0;
+    };
+    std::vector<Member> members;
+    std::size_t open_brace = std::string_view::npos;
+    std::size_t close_brace = std::string_view::npos;
+};
+
 struct ParseOptions {
     bool allow_comments = true;
     bool allow_trailing_commas = true;
     std::size_t max_depth = 256;  // защита от переполнения стека на вредоносном вводе
+    TopLevelSpans* spans = nullptr;  // заполнить позиции верхнего уровня
 };
 
 // Ошибка разбора: Error::message — "строка:колонка: описание" (с 1).

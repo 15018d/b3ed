@@ -14,6 +14,7 @@
 //   word_wrap               bool    включён мягкий перенос
 // SettingsContext — "setting.<имя>": значение настройки.
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -25,12 +26,14 @@ namespace b3ed::ui {
 
 class EditorContext final : public ContextProvider {
 public:
-    explicit EditorContext(const EditorController& editor) noexcept : editor_(&editor) {}
+    // Активный редактор (в фокусе: основной или поле ввода палитры); nullptr — нет редактора.
+    explicit EditorContext(std::function<const EditorController*()> active) : active_(std::move(active)) {}
+    explicit EditorContext(const EditorController& editor) : active_([&editor] { return &editor; }) {}
     std::optional<bool> evaluate(const ContextCondition& c) const override;
     std::vector<std::string> keys() const override;
 
 private:
-    const EditorController* editor_;
+    std::function<const EditorController*()> active_;
 };
 
 class SettingsContext final : public ContextProvider {
