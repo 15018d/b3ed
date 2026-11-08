@@ -6,7 +6,8 @@
 Цель — редактор со скоростью и отзывчивостью Sublime Text и расширяемостью VS Code,
 но без Electron: нативный код, собственный GPU-рендер, плагины на Lua.
 
-> ⚠️ Проект на ранней стадии. Сейчас готово только ядро хранения текста; GUI ещё нет.
+> ⚠️ Проект на ранней стадии. Готово ядро: хранение текста, документы, undo/redo,
+> кодировки, атомарное сохранение. GUI ещё нет.
 > План — в [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Принципы
@@ -31,6 +32,8 @@ cmake --preset debug             # Debug + ASan/UBSan
 cmake --build --preset debug
 ctest --preset debug
 
+cmake --preset mingw && cmake --build --preset mingw   # кросс-сборка под Windows
+
 cmake --preset release && cmake --build --preset release
 ./build/release/bench/b3ed_bench 256   # бенчмарк piece tree на 256 МБ
 ```
@@ -38,11 +41,13 @@ cmake --preset release && cmake --build --preset release
 ## Структура
 
 ```
-src/core/     ядро: piece tree, UTF-8, лог, Result
-src/app/      исполняемый файл b3ed
-tests/        тесты (doctest)
-bench/        бенчмарки
-docs/         roadmap и архитектура
+src/core/       ядро: piece tree, Document, undo, кодировки, UTF-8, лог, Result
+src/platform/   платформенный слой: файлы (POSIX / Win32)
+src/workspace/  загрузка и сохранение документов
+src/app/        исполняемый файл b3ed
+tests/          тесты (doctest)
+bench/          бенчмарки
+docs/           roadmap и архитектура
 ```
 
 ## Лицензия

@@ -13,9 +13,9 @@ Decoded decode(std::string_view s, std::size_t pos) noexcept {
     const unsigned char b0 = at(pos);
     if (b0 < 0x80) return {b0, 1};
 
-    std::size_t len;
-    char32_t cp;
-    char32_t min;
+    std::size_t len = 0;
+    char32_t cp = 0;
+    char32_t min = 0;
     if ((b0 & 0xE0) == 0xC0)      { len = 2; cp = b0 & 0x1Fu; min = 0x80; }
     else if ((b0 & 0xF0) == 0xE0) { len = 3; cp = b0 & 0x0Fu; min = 0x800; }
     else if ((b0 & 0xF8) == 0xF0) { len = 4; cp = b0 & 0x07u; min = 0x10000; }

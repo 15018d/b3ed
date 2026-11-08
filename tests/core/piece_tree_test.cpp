@@ -178,3 +178,24 @@ TEST_CASE("piece_tree: for_each_chunk can stop early") {
     t.for_each_chunk(0, big.size(), [&](std::string_view) { return ++calls < 2; });
     CHECK(calls == 2);
 }
+
+TEST_CASE("piece_tree: adopt takes ownership without copying") {
+    std::string big(100 * 1024, 'z');
+    big[5000] = '\n';
+    const char* original = big.data();
+    PieceTree t = PieceTree::adopt(std::move(big));
+    CHECK(t.size() == 100 * 1024);
+    CHECK(t.line_count() == 2);
+    std::string_view first;
+    t.for_each_chunk(0, 1, [&](std::string_view c) { first = c; return false; });
+    CHECK(first.data() == original);  // тот же буфер
+
+    t.insert(t.size(), "tail");  // правки поверх принятого буфера работают
+    t.insert(0, "head");
+    CHECK(t.substr(0, 5) == "headz");
+    CHECK(t.substr(t.size() - 5, 5) == "ztail");
+
+    PieceTree small = PieceTree::adopt(std::string("hi\nyo"));  // SSO-строка
+    CHECK(small.line(1) == "yo");
+    CHECK(PieceTree::adopt(std::string()).empty());
+}

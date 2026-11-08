@@ -1,8 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 add_library(b3ed_core STATIC
   assert.cpp
+  document.cpp
+  encoding.cpp
+  history.cpp
+  line_endings.cpp
   log.cpp
   piece_tree.cpp
+  text_position.cpp
   utf8.cpp
 )
 target_include_directories(b3ed_core PUBLIC ${PROJECT_SOURCE_DIR}/src)

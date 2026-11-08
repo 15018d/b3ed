@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <algorithm>
+#include <format>
+#include <random>
+#include <string>
+#include <utility>
+
+#include "platform/fs.hpp"
+#include "platform/fs_internal.hpp"
+
+namespace b3ed::fs {
+namespace {
+
+namespace stdfs = std::filesystem;
+
+// Текст системной ошибки в UTF-8. std::system_category() в MinGW не знает
+// кодов GetLastError(), поэтому используем FormatMessageW напрямую.
+std::string win_message(DWORD err) {
+    wchar_t* buf = nullptr;
+    const DWORD len = ::FormatMessageW(
+        FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+        nullptr, err, 0, reinterpret_cast<wchar_t*>(&buf), 0, nullptr);
+    if (len == 0 || !buf) return std::format("error {}", err);
+
+    std::wstring_view w(buf, len);
+    while (!w.empty() && (w.back() == L'\r' || w.back() == L'\n' || w.back() == L' ')) w.remove_suffix(1);
+    const int n = ::WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr,
+                                        0, nullptr, nullptr);
+    std::string out(static_cast<std::size_t>(std::max(n, 0)), '\0');
+    if (n > 0)
+        ::WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), n,
+                              nullptr, nullptr);
+    ::LocalFree(buf);
+    return out;
+}
+
+Error win_error(DWORD err, std::string_view what, const stdfs::path& path) {
+    return Error{static_cast<int>(err), std::format("{} '{}': {}", what, to_utf8(path), win_message(err))};
+}
+
+HANDLE as_handle(void* h) noexcept { return static_cast<HANDLE>(h); }
+
+}  // namespace
+
+Result<std::string> read_file(const stdfs::path& path) {
+    const DWORD attrs = ::GetFileAttributesW(path.c_str());
+    if (attrs == INVALID_FILE_ATTRIBUTES) return win_error(::GetLastError(), "cannot open", path);
+    if (attrs & FILE_ATTRIBUTE_DIRECTORY) return win_error(ERROR_DIRECTORY_NOT_SUPPORTED, "cannot open", path);
+
+    // FILE_SHARE_* — не мешаем другим программам, которые держат файл открытым.
+    const HANDLE h = ::CreateFileW(path.c_str(), GENERIC_READ,
+                                   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                   OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN,
+                                   nullptr);
+    if (h == INVALID_HANDLE_VALUE) return win_error(::GetLastError(), "cannot open", path);
+
+    LARGE_INTEGER size{};
+    if (!::GetFileSizeEx(h, &size)) {
+        const DWORD err = ::GetLastError();
+        ::CloseHandle(h);
+        return win_error(err, "cannot stat", path);
+    }
+
+    std::string data;
+    data.resize(size.QuadPart > 0 ? static_cast<std::size_t>(size.QuadPart) : 4096);
+    std::size_t len = 0;
+    for (;;) {
+        if (len == data.size()) data.resize(data.size() * 2);
+        // ReadFile принимает DWORD — читаем порциями не больше 1 ГБ.
+        const auto chunk = static_cast<DWORD>(std::min<std::size_t>(data.size() - len, 1u << 30));
+        DWORD got = 0;
+        if (!::ReadFile(h, data.data() + len, chunk, &got, nullptr)) {
+            const DWORD err = ::GetLastError();
+            ::CloseHandle(h);
+            return win_error(err, "cannot read", path);
+        }
+        if (got == 0) break;
+        len += got;
+    }
+    ::CloseHandle(h);
+    data.resize(len);
+    return data;
+}
+
+// ------------------------------------------------------------------ AtomicFile
+
+Result<AtomicFile> AtomicFile::create(const stdfs::path& target) {
+    AtomicFile f;
+    auto resolved = detail::resolve_write_target(target);
+    if (!resolved) return resolved.error();
+    f.target_ = std::move(*resolved);
+
+    const DWORD attrs = ::GetFileAttributesW(f.target_.c_str());
+    if (attrs != INVALID_FILE_ATTRIBUTES) {
+        if (attrs & FILE_ATTRIBUTE_DIRECTORY) return win_error(ERROR_DIRECTORY_NOT_SUPPORTED, "cannot write", f.target_);
+        if (attrs & FILE_ATTRIBUTE_READONLY) return win_error(ERROR_ACCESS_DENIED, "cannot write read-only file", f.target_);
+    }
+
+    // Уникальное имя рядом с целевым файлом: ReplaceFileW/MoveFileExW атомарны
+    // только в пределах одного тома.
+    thread_local std::mt19937_64 rng{std::random_device{}()};
+    const stdfs::path dir = f.target_.parent_path();
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        const stdfs::path temp =
+            dir / std::format(L".{}.b3ed-{:016x}.tmp", f.target_.filename().wstring(), rng());
+        const HANDLE h = ::CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                       FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            f.handle_ = h;
+            f.temp_ = temp;
+            return f;
+        }
+        const DWORD err = ::GetLastError();
+        if (err != ERROR_FILE_EXISTS && err != ERROR_ALREADY_EXISTS)
+            return win_error(err, "cannot create temporary file in", dir);
+    }
+    return win_error(ERROR_FILE_EXISTS, "cannot create temporary file in", dir);
+}
+
+AtomicFile::AtomicFile(AtomicFile&& other) noexcept
+    : target_(std::move(other.target_)),
+      temp_(std::move(other.temp_)),
+      handle_(std::exchange(other.handle_, nullptr)) {
+    other.temp_.clear();
+}
+
+AtomicFile& AtomicFile::operator=(AtomicFile&& other) noexcept {
+    if (this != &other) {
+        abort();
+        target_ = std::move(other.target_);
+        temp_ = std::move(other.temp_);
+        handle_ = std::exchange(other.handle_, nullptr);
+        other.temp_.clear();
+    }
+    return *this;
+}
+
+AtomicFile::~AtomicFile() { abort(); }
+
+void AtomicFile::abort() noexcept {
+    if (handle_) ::CloseHandle(as_handle(std::exchange(handle_, nullptr)));
+    if (!temp_.empty()) {
+        ::DeleteFileW(temp_.c_str());
+        temp_.clear();
+    }
+}
+
+Status AtomicFile::write(std::string_view data) {
+    if (!handle_) return Error{ERROR_INVALID_HANDLE, "AtomicFile is not open"};
+    while (!data.empty()) {
+        const auto chunk = static_cast<DWORD>(std::min<std::size_t>(data.size(), 1u << 30));
+        DWORD written = 0;
+        if (!::WriteFile(as_handle(handle_), data.data(), chunk, &written, nullptr))
+            return win_error(::GetLastError(), "cannot write", temp_);
+        data.remove_prefix(written);
+    }
+    return {};
+}
+
+Status AtomicFile::commit() {
+    if (!handle_) return Error{ERROR_INVALID_HANDLE, "AtomicFile is not open"};
+
+    if (!::FlushFileBuffers(as_handle(handle_))) return win_error(::GetLastError(), "cannot flush", temp_);
+    if (!::CloseHandle(as_handle(std::exchange(handle_, nullptr))))
+        return win_error(::GetLastError(), "cannot close", temp_);
+
+    if (::GetFileAttributesW(target_.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        // ReplaceFileW сохраняет атрибуты, ACL, время создания и потоки оригинала.
+        if (!::ReplaceFileW(target_.c_str(), temp_.c_str(), nullptr,
+                            REPLACEFILE_IGNORE_MERGE_ERRORS | REPLACEFILE_IGNORE_ACL_ERRORS, nullptr,
+                            nullptr))
+            return win_error(::GetLastError(), "cannot replace", target_);
+    } else if (!::MoveFileExW(temp_.c_str(), target_.c_str(), MOVEFILE_WRITE_THROUGH)) {
+        return win_error(::GetLastError(), "cannot create", target_);
+    }
+    temp_.clear();
+    return {};
+}
+
+}  // namespace b3ed::fs

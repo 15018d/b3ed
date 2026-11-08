@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#include <doctest/doctest.h>
+
+#include <filesystem>
+#include <fstream>
+#include <random>
+#include <string>
+
+#include "platform/fs.hpp"
+#include "tests/temp_dir.hpp"
+
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
+using namespace b3ed;
+namespace stdfs = std::filesystem;
+
+namespace {
+
+std::string slurp(const stdfs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+std::size_t count_entries(const stdfs::path& dir) {
+    return static_cast<std::size_t>(std::distance(stdfs::directory_iterator(dir), {}));
+}
+
+}  // namespace
+
+TEST_CASE("fs: read_file") {
+    test::TempDir dir;
+    const auto path = dir.path() / "a.txt";
+
+    auto missing = fs::read_file(path);
+    REQUIRE_FALSE(missing);
+    CHECK(missing.error().message.find("a.txt") != std::string::npos);
+
+    auto is_dir = fs::read_file(dir.path());
+    CHECK_FALSE(is_dir);
+
+    std::string big(3 * 1024 * 1024 + 7, '\0');
+    std::mt19937 rng(1);
+    for (char& c : big) c = static_cast<char>(rng());
+    { std::ofstream(path, std::ios::binary) << big; }
+    auto r = fs::read_file(path);
+    REQUIRE(r);
+    CHECK(*r == big);
+
+    { std::ofstream(path, std::ios::binary | std::ios::trunc); }
+    r = fs::read_file(path);
+    REQUIRE(r);
+    CHECK(r->empty());
+}
+
+TEST_CASE("fs: atomic write creates and replaces") {
+    test::TempDir dir;
+    const auto path = dir.path() / "new.txt";
+
+    REQUIRE(fs::write_file_atomic(path, "first"));
+    CHECK(slurp(path) == "first");
+    REQUIRE(fs::write_file_atomic(path, "second, longer"));
+    CHECK(slurp(path) == "second, longer");
+    REQUIRE(fs::write_file_atomic(path, ""));
+    CHECK(slurp(path).empty());
+    CHECK(count_entries(dir.path()) == 1);  // временные файлы не остаются
+}
+
+TEST_CASE("fs: uncommitted AtomicFile leaves the original untouched") {
+    test::TempDir dir;
+    const auto path = dir.path() / "keep.txt";
+    REQUIRE(fs::write_file_atomic(path, "original"));
+    {
+        auto f = fs::AtomicFile::create(path);
+        REQUIRE(f);
+        REQUIRE(f->write("half-written garbage"));
+        CHECK(count_entries(dir.path()) == 2);
+        // commit() не вызван — как при ошибке кодирования посреди сохранения
+    }
+    CHECK(slurp(path) == "original");
+    CHECK(count_entries(dir.path()) == 1);
+}
+
+TEST_CASE("fs: writing into a missing directory fails cleanly") {
+    test::TempDir dir;
+    const auto st = fs::write_file_atomic(dir.path() / "no" / "such" / "dir.txt", "x");
+    CHECK_FALSE(st);
+    CHECK_FALSE(st.error().message.empty());
+}
+
+#ifndef _WIN32
+TEST_CASE("fs: permissions are preserved") {
+    test::TempDir dir;
+    const auto path = dir.path() / "script.sh";
+    REQUIRE(fs::write_file_atomic(path, "#!/bin/sh\n"));
+    stdfs::permissions(path, stdfs::perms::owner_all | stdfs::perms::group_read);
+    REQUIRE(fs::write_file_atomic(path, "#!/bin/sh\necho hi\n"));
+    CHECK(stdfs::status(path).permissions() == (stdfs::perms::owner_all | stdfs::perms::group_read));
+}
+
+TEST_CASE("fs: new files respect umask instead of mkstemp's 0600") {
+    test::TempDir dir;
+    const auto path = dir.path() / "fresh.txt";
+    const mode_t old = ::umask(022);
+    REQUIRE(fs::write_file_atomic(path, "x"));
+    ::umask(old);
+    struct stat st {};
+    REQUIRE(::stat(path.c_str(), &st) == 0);
+    CHECK((st.st_mode & 0777) == 0644);
+}
+
+TEST_CASE("fs: symlinks survive saving") {
+    test::TempDir dir;
+    const auto real = dir.path() / "real.txt";
+    const auto link = dir.path() / "link.txt";
+    REQUIRE(fs::write_file_atomic(real, "v1"));
+    stdfs::create_symlink("real.txt", link);  // относительная ссылка
+
+    REQUIRE(fs::write_file_atomic(link, "v2"));
+    CHECK(stdfs::is_symlink(link));
+    CHECK(slurp(real) == "v2");
+
+    SUBCASE("dangling symlink creates its target") {
+        const auto dangling = dir.path() / "dangling.txt";
+        stdfs::create_symlink("future.txt", dangling);
+        REQUIRE(fs::write_file_atomic(dangling, "born"));
+        CHECK(stdfs::is_symlink(dangling));
+        CHECK(slurp(dir.path() / "future.txt") == "born");
+    }
+    SUBCASE("symlink loop is an error") {
+        stdfs::create_symlink("loop2", dir.path() / "loop1");
+        stdfs::create_symlink("loop1", dir.path() / "loop2");
+        CHECK_FALSE(fs::write_file_atomic(dir.path() / "loop1", "x"));
+    }
+}
+
+TEST_CASE("fs: read-only files are not overwritten") {
+    if (::geteuid() == 0) return;  // root игнорирует права доступа
+    test::TempDir dir;
+    const auto path = dir.path() / "ro.txt";
+    REQUIRE(fs::write_file_atomic(path, "locked"));
+    stdfs::permissions(path, stdfs::perms::owner_read);
+    CHECK_FALSE(fs::write_file_atomic(path, "changed"));
+    CHECK(slurp(path) == "locked");
+    stdfs::permissions(path, stdfs::perms::owner_all);
+}
+#endif

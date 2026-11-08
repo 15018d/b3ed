@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Статический анализ. Запуск: run-clang-tidy -p build/debug  (или из IDE через clangd)
+#
+# Отключённые проверки — с причиной:
+#  bugprone-easily-swappable-parameters  — шумит на (offset, length), что для редактора норма
+#  readability-identifier-length         — i, n, p, it — общепринятые короткие имена
+#  readability-magic-numbers / cppcoreguidelines-avoid-magic-numbers — кодировки и
+#                                          битовые маски полны «магии» по определению
+#  modernize-use-trailing-return-type    — вопрос стиля, не качества
+#  cppcoreguidelines-pro-bounds-*        — запрещает арифметику указателей, без которой
+#                                          не написать piece tree и UTF-8 декодер
+#  cppcoreguidelines-pro-type-reinterpret-cast — нужен на границах с C API / u8string
+#  cppcoreguidelines-avoid-c-arrays, modernize-avoid-c-arrays — char buf[4] в hot path уместен
+#  readability-function-cognitive-complexity — пока выключено; включим с порогом позже
+#  misc-include-cleaner                  — пока много ложных срабатываний на std-заголовках
+#  bugprone-exception-escape             — ложные срабатывания на noexcept-move с std::function
+#  modernize-use-nodiscard               — [[nodiscard]] стоит на Result/Status (где игнорирование
+#                                          — ошибка); на каждом геттере это шум
+#  modernize-use-designated-initializers,
+#  modernize-return-braced-init-list     — стиль; позиционная инициализация коротких структур ок
+#  performance-enum-size                 — перечисления не лежат в горячих массивах
+#  cppcoreguidelines-non-private-member-variables-in-classes — дублирует misc-*, структуры
+#                                          с публичными полями у нас намеренные
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-exception-escape,
+  performance-*,
+  concurrency-*,
+  modernize-*,
+  -modernize-use-trailing-return-type,
+  -modernize-avoid-c-arrays,
+  -modernize-use-nodiscard,
+  -modernize-use-designated-initializers,
+  -modernize-return-braced-init-list,
+  -performance-enum-size,
+  readability-*,
+  -readability-identifier-length,
+  -readability-magic-numbers,
+  -readability-function-cognitive-complexity,
+  -readability-braces-around-statements,
+  -readability-implicit-bool-conversion,
+  -readability-uppercase-literal-suffix,
+  cppcoreguidelines-*,
+  -cppcoreguidelines-avoid-magic-numbers,
+  -cppcoreguidelines-pro-bounds-*,
+  -cppcoreguidelines-pro-type-reinterpret-cast,
+  -cppcoreguidelines-avoid-c-arrays,
+  -cppcoreguidelines-macro-usage,
+  -cppcoreguidelines-non-private-member-variables-in-classes,
+  misc-*,
+  -misc-include-cleaner,
+  -misc-non-private-member-variables-in-classes,
+  -misc-no-recursion
+WarningsAsErrors: ''
+HeaderFilterRegex: '(src|tests|bench)/.*'
+FormatStyle: file
+CheckOptions:
+  - key: readability-function-size.LineThreshold
+    value: 120

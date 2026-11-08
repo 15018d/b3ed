@@ -77,6 +77,7 @@ protected:
 };
 
 template <class Fn>
+// NOLINTNEXTLINE(cppcoreguidelines-missing-std-forward): fn вызывается многократно как lvalue
 void TextSnapshot::for_each_chunk(std::size_t offset, std::size_t len, Fn&& fn) const {
     visit_chunks(offset, len, &fn, [](void* ctx, std::string_view chunk) -> bool {
         return (*static_cast<std::remove_reference_t<Fn>*>(ctx))(chunk);
@@ -88,12 +89,15 @@ void TextSnapshot::for_each_chunk(std::size_t offset, std::size_t len, Fn&& fn) 
 class PieceTree : public TextSnapshot {
 public:
     PieceTree();
-    explicit PieceTree(std::string_view initial);
+    explicit PieceTree(std::string_view initial);  // копирует текст
+    // Забирает буфер строки без копирования (для загрузки больших файлов).
+    static PieceTree adopt(std::string&& text);
 
     PieceTree(const PieceTree&) = delete;
     PieceTree& operator=(const PieceTree&) = delete;
     PieceTree(PieceTree&&) noexcept = default;
     PieceTree& operator=(PieceTree&&) noexcept = default;
+    ~PieceTree() = default;
 
     void insert(std::size_t offset, std::string_view text);
     void erase(std::size_t offset, std::size_t len);
@@ -105,9 +109,16 @@ public:
     // Вернуть текст к ранее снятому снапшоту этого же дерева (основа undo). O(1).
     void restore(const TextSnapshot& snapshot);
 
-    TextSnapshot snapshot() const { return *this; }
+    // Явное копирование полей вместо неявного slicing'а PieceTree → TextSnapshot.
+    TextSnapshot snapshot() const {
+        TextSnapshot s;
+        s.root_ = root_;
+        s.storage_ = storage_;
+        return s;
+    }
 
 private:
+    void build(const char* data, std::size_t size);
     uint32_t next_priority() noexcept;
     uint64_t rng_ = 0x9E3779B97F4A7C15ull;
 };

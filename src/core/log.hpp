@@ -21,7 +21,7 @@ Level level() noexcept;
 // Заменить приёмник (по умолчанию — stderr). Пустой sink восстанавливает стандартный.
 void set_sink(Sink sink);
 
-void write(Level level, std::string_view file, int line, std::string_view msg);
+void write(Level lvl, std::string_view file, int line, std::string_view msg);
 
 template <class... Args>
 void logf(Level lvl, std::string_view file, int line, std::format_string<Args...> fmt,
@@ -30,7 +30,7 @@ void logf(Level lvl, std::string_view file, int line, std::format_string<Args...
     write(lvl, file, line, std::format(fmt, std::forward<Args>(args)...));
 }
 
-std::string_view to_string(Level level) noexcept;
+std::string_view to_string(Level lvl) noexcept;
 
 }  // namespace b3ed::log
 

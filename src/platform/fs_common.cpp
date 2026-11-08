@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#include "platform/fs.hpp"
+
+#include <format>
+#include <system_error>
+
+#include "platform/fs_internal.hpp"
+
+namespace b3ed::fs {
+
+std::string to_utf8(const std::filesystem::path& p) {
+    const std::u8string s = p.u8string();
+    return {reinterpret_cast<const char*>(s.data()), s.size()};
+}
+
+namespace detail {
+
+Result<std::filesystem::path> resolve_write_target(const std::filesystem::path& target) {
+    namespace stdfs = std::filesystem;
+    const auto fail = [&](const std::error_code& ec) {
+        return Error{ec.value(), std::format("cannot resolve '{}': {}", to_utf8(target), ec.message())};
+    };
+
+    std::error_code ec;
+    stdfs::path p = stdfs::absolute(target, ec);
+    if (ec) return fail(ec);
+    constexpr int kMaxLinks = 40;  // как SYMLOOP_MAX в Linux
+    for (int depth = 0; depth < kMaxLinks; ++depth) {
+        const auto st = stdfs::symlink_status(p, ec);
+        if (ec && ec != std::errc::no_such_file_or_directory) return fail(ec);
+        if (!stdfs::is_symlink(st)) {
+            stdfs::path resolved = stdfs::weakly_canonical(p, ec);
+            if (ec) return fail(ec);
+            return resolved;
+        }
+        const stdfs::path link = stdfs::read_symlink(p, ec);
+        if (ec) return fail(ec);
+        p = link.is_absolute() ? link : p.parent_path() / link;
+    }
+    return fail(std::make_error_code(std::errc::too_many_symbolic_link_levels));
+}
+
+}  // namespace detail
+
+Status write_file_atomic(const std::filesystem::path& path, std::string_view data) {
+    auto file = AtomicFile::create(path);
+    if (!file) return file.error();
+    if (auto st = file->write(data); !st) return st;
+    return file->commit();
+}
+
+}  // namespace b3ed::fs

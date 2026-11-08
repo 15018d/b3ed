@@ -11,4 +11,5 @@ sudo apt-get install -y \
   cmake ninja-build git pkg-config ccache \
   libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxkbcommon-dev \
   libwayland-dev wayland-protocols libdecor-0-dev \
-  libgl-dev libegl-dev libfontconfig-dev
+  libgl-dev libegl-dev libfontconfig-dev \
+  g++-mingw-w64-x86-64-posix  # кросс-сборка под Windows: cmake --preset mingw

@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#include "core/document.hpp"
+
+#include <format>
+#include <ranges>
+#include <utility>
+
+#include "core/utf8.hpp"
+
+namespace b3ed {
+
+Document::Document() : Document(PieceTree(), native_line_ending(), Encoding::Utf8, false) {}
+
+Document::Document(PieceTree&& text, LineEnding eol, Encoding enc, bool bom)
+    : text_(std::move(text)),
+      line_ending_(eol),
+      encoding_(enc),
+      bom_(bom),
+      saved_{history_.current_state(), eol, enc, bom} {}
+
+Document::Document(std::string_view text, LineEnding fallback)
+    : Document(from_text(text, fallback)) {}
+
+Document Document::from_text(std::string_view text, LineEnding fallback) {
+    std::string normalized(text);
+    const LineEndingStats stats = normalize_to_lf(normalized);
+    return Document(PieceTree::adopt(std::move(normalized)), stats.dominant(fallback),
+                    Encoding::Utf8, false);
+}
+
+Document Document::from_bytes(std::string&& bytes, LoadInfo* info, LineEnding fallback) {
+    LoadInfo li;
+    const DetectedEncoding det = detect_encoding(bytes);
+    li.encoding = det.encoding;
+    li.bom = det.bom;
+
+    std::string text;
+    if (det.encoding == Encoding::Utf8) {
+        if (det.bom) bytes.erase(0, bom_bytes(Encoding::Utf8).size());
+        text = std::move(bytes);
+        li.binary = looks_binary(text);
+        li.invalid_utf8 = !utf8::is_valid(text);
+    } else {
+        DecodeResult r =
+            decode_to_utf8(std::string_view(bytes).substr(bom_bytes(det.encoding).size()), det.encoding);
+        std::string().swap(bytes);  // освобождаем исходный буфер как можно раньше
+        text = std::move(r.utf8);
+        li.lossy = r.lossy;
+    }
+
+    LineEnding eol = fallback;
+    if (li.binary) {
+        // Бинарные данные не нормализуем: иначе сохранение испортило бы байты '\r'.
+        li.line_endings = count_line_endings(text);
+        eol = LineEnding::LF;
+    } else {
+        li.line_endings = normalize_to_lf(text);
+        eol = li.line_endings.dominant(fallback);
+    }
+
+    if (info) *info = li;
+    return Document(PieceTree::adopt(std::move(text)), eol, det.encoding, det.bom);
+}
+
+// ------------------------------------------------------------------- правки
+
+Status Document::apply(std::span<const TextEdit> edits, const EditOptions& options) {
+    // Проверяем весь набор до первой мутации — правка атомарна.
+    const std::size_t size = text_.size();
+    for (std::size_t i = 0; i < edits.size(); ++i) {
+        const TextEdit& e = edits[i];
+        if (e.offset > size || e.length > size - e.offset)
+            return Error{0, std::format("edit #{} [{}, +{}) is out of bounds (size {})", i, e.offset,
+                                        e.length, size)};
+        if (i > 0 && edits[i - 1].offset + edits[i - 1].length > e.offset)
+            return Error{0, std::format("edit #{} overlaps or is out of order", i)};
+    }
+
+    const TextSnapshot before = text_.snapshot();
+    std::vector<TextChange> changes;
+    changes.reserve(edits.size());
+    std::string normalized;
+
+    // С конца к началу: правки левее не сдвигаются от правок правее, поэтому
+    // исходные смещения остаются верными, а список changes — последовательным.
+    for (const TextEdit& e : std::views::reverse(edits)) {
+        std::string_view text = e.text;
+        if (text.find('\r') != std::string_view::npos) {
+            normalized.assign(text);
+            normalize_to_lf(normalized);
+            text = normalized;
+        }
+        if (e.length == 0 && text.empty()) continue;
+        text_.erase(e.offset, e.length);
+        text_.insert(e.offset, text);
+        changes.push_back({e.offset, e.length, text.size()});
+    }
+    if (changes.empty()) return {};
+
+    history_.record(before, text_.snapshot(), changes, options.group,
+                    options.time.value_or(Clock::now()));
+    notify(ChangeCause::Edit, changes, before);
+    return {};
+}
+
+Status Document::insert(std::size_t offset, std::string_view text, const EditOptions& options) {
+    const TextEdit e{offset, 0, text};
+    return apply(std::span(&e, 1), options);
+}
+
+Status Document::erase(std::size_t offset, std::size_t length, const EditOptions& options) {
+    const TextEdit e{offset, length, {}};
+    return apply(std::span(&e, 1), options);
+}
+
+Status Document::replace(std::size_t offset, std::size_t length, std::string_view text,
+                         const EditOptions& options) {
+    const TextEdit e{offset, length, text};
+    return apply(std::span(&e, 1), options);
+}
+
+bool Document::undo() {
+    const History::Entry* e = history_.undo();
+    if (!e) return false;
+    const TextSnapshot before = text_.snapshot();
+    text_.restore(e->before);
+    const std::vector<TextChange> inv = inverse_changes(e->changes);
+    notify(ChangeCause::Undo, inv, before);
+    return true;
+}
+
+bool Document::redo() {
+    const History::Entry* e = history_.redo();
+    if (!e) return false;
+    const TextSnapshot before = text_.snapshot();
+    text_.restore(e->after);
+    notify(ChangeCause::Redo, e->changes, before);
+    return true;
+}
+
+void Document::notify(ChangeCause cause, std::span<const TextChange> changes,
+                      const TextSnapshot& before) {
+    ++version_;
+    const TextSnapshot after = text_.snapshot();
+    changed_.emit(DocumentChange{cause, changes, before, after, version_});
+}
+
+// ------------------------------------------------------------- формат/сохранение
+
+void Document::set_line_ending(LineEnding e) noexcept { line_ending_ = e; }
+
+void Document::set_encoding(Encoding e, bool bom) noexcept {
+    encoding_ = e;
+    bom_ = bom;
+}
+
+bool Document::is_modified() const noexcept {
+    return history_.current_state() != saved_.text || line_ending_ != saved_.line_ending ||
+           encoding_ != saved_.encoding || bom_ != saved_.bom;
+}
+
+void Document::mark_saved() noexcept {
+    saved_ = {history_.current_state(), line_ending_, encoding_, bom_};
+}
+
+Status Document::serialize(const Sink& sink, bool allow_lossy) const {
+    if (bom_) {
+        if (auto st = sink(bom_bytes(encoding_)); !st) return st;
+    }
+
+    Utf8Encoder encoder(encoding_);
+    std::string converted;
+    std::string encoded;
+    Status result;
+    const auto lossy_error = [] {
+        return Error{0, "text contains invalid UTF-8 that cannot be represented in the target encoding"};
+    };
+
+    text_.for_each_chunk(0, text_.size(), [&](std::string_view chunk) {
+        converted.clear();
+        encoded.clear();
+        append_converted(converted, chunk, line_ending_);
+        encoder.feed(converted, encoded);
+        if (encoder.lossy() && !allow_lossy) {
+            result = lossy_error();
+            return false;
+        }
+        result = sink(encoded);
+        return static_cast<bool>(result);
+    });
+    if (!result) return result;
+
+    encoded.clear();
+    encoder.finish(encoded);
+    if (encoder.lossy() && !allow_lossy) return lossy_error();
+    if (!encoded.empty()) return sink(encoded);
+    return {};
+}
+
+}  // namespace b3ed

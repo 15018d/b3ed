@@ -14,9 +14,9 @@ namespace b3ed {
 namespace piece_tree_detail {
 
 // Максимальная длина куска. Ограничивает линейный поиск '\n' внутри куска.
-inline constexpr std::size_t kMaxPiece = 2 * 1024;
+inline constexpr std::size_t kMaxPiece = std::size_t{2} * 1024;
 // Размер чанка для набираемого текста.
-inline constexpr std::size_t kChunkSize = 64 * 1024;
+inline constexpr std::size_t kChunkSize = std::size_t{64} * 1024;
 
 struct Piece {
     const char* data = nullptr;
@@ -47,6 +47,11 @@ public:
         used_ += s.size();
         return p;
     }
+    // Забирает буфер строки без копирования. Хвост для дописывания не меняется.
+    const char* adopt(std::string&& s) {
+        owned_.push_back(std::make_unique<std::string>(std::move(s)));
+        return owned_.back()->data();
+    }
     bool is_tail(const char* end) const noexcept { return cur_ && end == cur_ + used_; }
     std::size_t remaining() const noexcept { return cap_ - used_; }
 
@@ -59,6 +64,8 @@ private:
     }
 
     std::vector<std::unique_ptr<char[]>> chunks_;
+    // unique_ptr: адрес данных строки не должен меняться при росте вектора (SSO!).
+    std::vector<std::unique_ptr<std::string>> owned_;
     char* cur_ = nullptr;
     std::size_t used_ = 0;
     std::size_t cap_ = 0;
@@ -289,11 +296,20 @@ char TextSnapshot::at(std::size_t offset) const noexcept {
 PieceTree::PieceTree() { storage_ = std::make_shared<Storage>(); }
 
 PieceTree::PieceTree(std::string_view initial) : PieceTree() {
-    // Исходный текст кладём в хранилище целиком и режем на куски по kMaxPiece.
-    if (initial.empty()) return;
-    const char* data = storage_->append(initial);
-    for (std::size_t pos = 0; pos < initial.size(); pos += kMaxPiece) {
-        const auto len = static_cast<uint32_t>(std::min(kMaxPiece, initial.size() - pos));
+    if (!initial.empty()) build(storage_->append(initial), initial.size());
+}
+
+PieceTree PieceTree::adopt(std::string&& text) {
+    PieceTree t;
+    const std::size_t size = text.size();
+    if (size > 0) t.build(t.storage_->adopt(std::move(text)), size);
+    return t;
+}
+
+void PieceTree::build(const char* data, std::size_t size) {
+    // Режем исходный текст на куски по kMaxPiece (ограничивает поиск '\n' в куске).
+    for (std::size_t pos = 0; pos < size; pos += kMaxPiece) {
+        const auto len = static_cast<uint32_t>(std::min(kMaxPiece, size - pos));
         const Piece p{data + pos, len, count_nl(data + pos, len)};
         root_ = merge(root_, make(p, next_priority(), nullptr, nullptr));
     }

@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# CI для Codeberg (Forgejo Actions). Включается в настройках репозитория:
+# Settings → Units → Overview → Actions.
+#
+# Используем чистые образы ubuntu и клонируем репозиторий вручную: в образах нет
+# Node.js, который нужен actions/checkout, а лишние сторонние actions нам не нужны.
+# Windows-раннеров на Codeberg нет, поэтому Windows-код проверяется кросс-сборкой MinGW.
+# Лимит раннера codeberg-medium — 10 минут на задачу.
+
+name: CI
+
+on:
+  push:
+  pull_request:
+
+env:
+  CHECKOUT: |
+    git clone --no-checkout "${{ github.server_url }}/${{ github.repository }}.git" src
+    git -C src checkout --detach "${{ github.sha }}"
+
+jobs:
+  linux:
+    name: linux-${{ matrix.compiler }} (debug + sanitizers)
+    runs-on: codeberg-medium
+    container:
+      image: ubuntu:26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - compiler: gcc
+            packages: g++
+            cc: gcc
+            cxx: g++
+          - compiler: clang
+            packages: clang
+            cc: clang
+            cxx: clang++
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            ca-certificates git cmake ninja-build ${{ matrix.packages }}
+      - name: Checkout
+        run: eval "$CHECKOUT"
+      - name: Configure
+        working-directory: src
+        run: CC=${{ matrix.cc }} CXX=${{ matrix.cxx }} cmake --preset debug -DB3ED_WERROR=ON
+      - name: Build
+        working-directory: src
+        run: cmake --build --preset debug
+      - name: Test
+        working-directory: src
+        run: ctest --preset debug
+
+  linux-min:
+    name: linux-gcc13 (minimum supported compiler)
+    runs-on: codeberg-medium
+    container:
+      image: ubuntu:24.04
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            ca-certificates git cmake ninja-build g++-13
+      - name: Checkout
+        run: eval "$CHECKOUT"
+      - name: Build and test
+        working-directory: src
+        run: |
+          CC=gcc-13 CXX=g++-13 cmake --preset release -DB3ED_WERROR=ON
+          cmake --build --preset release
+          ctest --test-dir build/release --output-on-failure
+
+  clang-tidy:
+    runs-on: codeberg-medium
+    container:
+      image: ubuntu:26.04
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            ca-certificates git cmake ninja-build clang clang-tidy
+      - name: Checkout
+        run: eval "$CHECKOUT"
+      - name: Configure
+        working-directory: src
+        run: CC=clang CXX=clang++ cmake --preset debug
+      - name: clang-tidy
+        working-directory: src
+        run: run-clang-tidy -p build/debug -quiet -warnings-as-errors='*' 'src/'
+
+  windows-cross:
+    name: windows-mingw (compile only)
+    runs-on: codeberg-medium
+    container:
+      image: ubuntu:26.04
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            ca-certificates git cmake ninja-build g++-mingw-w64-x86-64-posix
+      - name: Checkout
+        run: eval "$CHECKOUT"
+      - name: Configure
+        working-directory: src
+        run: cmake --preset mingw -DB3ED_WERROR=ON
+      - name: Build
+        working-directory: src
+        run: cmake --build --preset mingw

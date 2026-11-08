@@ -9,11 +9,14 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(B3ED_BUILD_TESTS "Build unit tests" ON)
 option(B3ED_SANITIZE   "Enable ASan + UBSan (GCC/Clang)" OFF)
+option(B3ED_WERROR     "Treat compiler warnings as errors (used in CI)" OFF)
 
 include(cmake/Warnings.cmake)
 include(cmake/Dependencies.cmake)
 
 add_subdirectory(src/core)
+add_subdirectory(src/platform)
+add_subdirectory(src/workspace)
 add_subdirectory(src/app)
 
 if(B3ED_BUILD_TESTS)

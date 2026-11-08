@@ -2,14 +2,16 @@
 // Copyright (C) 2026 The b3ed Authors
 
 #include <cstdio>
-#include <cstring>
+#include <span>
+#include <string_view>
 
 int main(int argc, char** argv) {
-    if (argc > 1 && std::strcmp(argv[1], "--version") == 0) {
-        std::printf("b3ed %s\n", B3ED_VERSION);
+    const std::span<char*> args(argv, static_cast<std::size_t>(argc));
+    if (args.size() > 1 && std::string_view(args[1]) == "--version") {
+        std::fputs("b3ed " B3ED_VERSION "\n", stdout);
         return 0;
     }
     // Фаза 2: здесь появится окно SDL3 и главный цикл.
-    std::printf("b3ed %s — GUI пока не реализован (см. docs/ROADMAP.md)\n", B3ED_VERSION);
+    std::fputs("b3ed " B3ED_VERSION " — GUI пока не реализован (см. docs/ROADMAP.md)\n", stdout);
     return 0;
 }
