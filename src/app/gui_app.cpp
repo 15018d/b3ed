@@ -344,6 +344,7 @@ private:
         }
         fonts_ = std::move(*fonts);
         measurer_.set_fonts(fonts_);
+        controller_.invalidate_layout();  // ширина символов изменилась — перенос и пределы прокрутки тоже
         force_redraw_ = true;
     }
 
@@ -397,7 +398,8 @@ private:
         if (controller_.selections().size() > 1) left += std::format("   {} cursors", controller_.selections().size());
         if (!p.empty()) left += std::format("   ({} selected)", p.length());
         const std::string right =
-            std::format("{} {}   {}{}   {}   {:.1f} ms", indent.use_tabs ? "Tabs:" : "Spaces:", indent.width,
+            std::format("{}{} {}   {}{}   {}   {:.1f} ms", controller_.word_wrap_active() ? "Wrap   " : "",
+                        indent.use_tabs ? "Tabs:" : "Spaces:", indent.width,
                         to_string(doc.encoding()), doc.has_bom() ? " BOM" : "", to_string(doc.line_ending()), frame_ms_);
 
         const render::Font& font = fonts_.primary();

@@ -62,6 +62,7 @@ public:
     virtual const LineLayout& layout(std::string_view line) = 0;
     virtual float line_height() const = 0;
     virtual float cell_width() const = 0;  // ширина «ячейки» (табы, отступы, поля)
+    virtual int tab_width() const = 0;     // ширина таба в ячейках
 };
 
 // Моноширинная сетка: каждая кодовая точка — одна ячейка, таб — до следующей позиции
@@ -74,6 +75,7 @@ public:
     const LineLayout& layout(std::string_view line) override;
     float line_height() const override { return line_height_; }
     float cell_width() const override { return cell_; }
+    int tab_width() const override { return tab_width_; }
 
 private:
     float cell_;

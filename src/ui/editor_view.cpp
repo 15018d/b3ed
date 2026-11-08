@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <string>
 
 namespace b3ed::ui {
@@ -79,9 +80,8 @@ void EditorView::paint(render::Renderer& r, bool caret_visible) {
     for (std::size_t line = first; line <= last; ++line) {
         const std::size_t ls = text.line_start(line);
         const std::size_t le = text.line_end(line);
-        const float top = area.y + controller_->line_top(line) - sy;
-        const float x0 = area.x - sx;
-
+        const LineWrap& wrap = controller_->line_wrap(line);  // до layout(): wrap тоже раскладывает
+        const std::size_t line_row = controller_->first_row(line);
         line_text = text.substr(ls, std::min<std::size_t>(le - ls, FontMeasurer::kMaxLayoutBytes + 4));
         const LineLayout& layout = measurer_->layout(line_text);
 
@@ -92,37 +92,53 @@ void EditorView::paint(render::Renderer& r, bool caret_visible) {
         const auto on_line = [&](const auto& fn) {
             for (auto s = it; s != all.end() && s->start() <= le; ++s) fn(*s);
         };
-
-        // 1) Подсветка строки с кареткой (под выделениями).
         bool caret_on_line = false;
         on_line([&](const Selection& s) { caret_on_line = caret_on_line || (s.empty() && s.head >= ls && s.head <= le); });
-        if (caret_on_line) r.fill_rect({area.x, top, area.w, lh}, theme_.current_line);
 
-        // 2) Выделения.
-        on_line([&](const Selection& s) {
-            if (s.empty()) return;
-            const float a = s.start() <= ls ? 0 : layout.x_of(s.start() - ls);
-            // Выделение продолжается за конец строки — показываем захваченный перевод строки.
-            const float b = s.end() > le ? layout.width + (m.cell_width * 0.5F) : layout.x_of(s.end() - ls);
-            if (b > a) r.fill_rect({x0 + a, top, b - a, lh}, theme_.selection);
-        });
+        // Строка рисуется по визуальным рядам (без переноса — один ряд).
+        for (std::size_t row = 0; row < wrap.rows(); ++row) {
+            const float top = area.y + (static_cast<float>(line_row + row) * lh) - sy;
+            if (top + lh < area.y) continue;
+            if (top > area.bottom()) break;
+            const bool last_row = row + 1 == wrap.rows();
+            const std::size_t rs = wrap.starts[row];                           // байты ряда: [rs, re)
+            const std::size_t re = last_row ? le - ls : wrap.starts[row + 1];  // (последний — до конца строки)
+            const float row_x0 = wrap.start_x[row];
+            const float row_x1 = last_row ? std::numeric_limits<float>::max() : wrap.start_x[row + 1];
+            // x раскладки строки → x на экране.
+            const float shift = area.x - sx - row_x0 + (row > 0 ? wrap.indent : 0);
 
-        // 3) Текст: только глифы в видимой полосе по горизонтали.
-        const float min_x = sx - (m.cell_width * 4);
-        const float max_x = sx + area.w;
-        for (const LineLayout::Glyph& g : layout.glyphs) {
-            if (g.x < min_x) continue;
-            if (g.x > max_x) break;
-            glyphs_->draw_glyph(measurer_->fonts().font(g.font), g.id, x0 + g.x, top + baseline_in_line, g.y_offset,
-                                theme_.text);
-        }
+            // 1) Подсветка строки с кареткой (под выделениями).
+            if (caret_on_line) r.fill_rect({area.x, top, area.w, lh}, theme_.current_line);
 
-        // 4) Каретки.
-        if (caret_visible) {
+            // 2) Выделения в пределах ряда.
             on_line([&](const Selection& s) {
-                if (s.head < ls || s.head > le) return;
-                r.fill_rect({std::round(x0 + layout.x_of(s.head - ls)), top, caret_w, lh}, theme_.caret);
+                if (s.empty() || s.end() <= ls + rs || s.start() > ls + re) return;
+                if (!last_row && s.start() == ls + re) return;  // начинается со следующего ряда
+                const float a = layout.x_of(std::max(s.start(), ls + rs) - ls);
+                // Захваченный перевод строки показываем полуячейкой за концом последнего ряда.
+                const float b = last_row && s.end() > le ? layout.width + (m.cell_width * 0.5F)
+                                                         : layout.x_of(std::min(s.end(), ls + re) - ls);
+                if (b > a) r.fill_rect({shift + a, top, b - a, lh}, theme_.selection);
             });
+
+            // 3) Текст: глифы ряда, видимые по горизонтали.
+            const float min_x = std::max(row_x0, sx + row_x0 - (row > 0 ? wrap.indent : 0) - (m.cell_width * 4));
+            const float max_x = std::min(row_x1, sx + row_x0 + area.w);
+            for (const LineLayout::Glyph& g : layout.glyphs) {
+                if (g.x < min_x - 0.01F) continue;
+                if (g.x >= max_x) break;
+                glyphs_->draw_glyph(measurer_->fonts().font(g.font), g.id, shift + g.x, top + baseline_in_line,
+                                    g.y_offset, theme_.text);
+            }
+
+            // 4) Каретки этого ряда.
+            if (caret_visible) {
+                on_line([&](const Selection& s) {
+                    if (s.head < ls || s.head > le || wrap.row_of(s.head - ls) != row) return;
+                    r.fill_rect({std::round(shift + layout.x_of(s.head - ls)), top, caret_w, lh}, theme_.caret);
+                });
+            }
         }
     }
 

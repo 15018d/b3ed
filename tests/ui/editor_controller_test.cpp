@@ -317,3 +317,52 @@ TEST_CASE("controller: autoscroll while dragging outside the text area") {
     f.ed->mouse_up();
     CHECK_FALSE(f.ed->drag_autoscroll(100, -50, 0.1F));  // без протягивания — ничего
 }
+
+TEST_CASE("controller: soft wrap") {
+    // Вид 400 px → ширина переноса 390 px = 39 ячеек.
+    Fixture f(std::string(100, 'a') + "\nshort\n" + std::string(30, 'b'));
+    f.caret(5);
+    CHECK(f.ed->execute(C::ToggleWordWrap));
+    REQUIRE(f.ed->word_wrap_active());
+    CHECK(f.ed->line_wrap(0).rows() == 3);  // 100 символов: ряды по 39
+    CHECK(f.ed->first_row(1) == 3);
+    CHECK(f.ed->line_top(2) == doctest::Approx(4 * 20));
+
+    SUBCASE("vertical movement goes through visual rows") {
+        f.ed->execute(C::CursorDown);
+        CHECK(f.head() == 44);  // второй ряд той же строки, та же колонка
+        f.ed->execute(C::CursorDown);
+        CHECK(f.head() == 83);
+        f.ed->execute(C::CursorDown);
+        CHECK(f.head() == 106);  // «short», колонка 5 → конец строки
+        f.ed->execute(C::CursorUp);
+        CHECK(f.head() == 83);  // колонка 5 восстановлена из goal
+        CHECK(f.ed->primary_caret_rect().y == doctest::Approx(40));
+    }
+    SUBCASE("mouse hits the right row") {
+        f.ed->mouse_down(52, 25, 1, platform::kModNone);
+        CHECK(f.head() == 44);
+        f.ed->mouse_down(1000, 25, 1, platform::kModNone);
+        CHECK(f.head() == 77);  // конец ряда-продолжения — последний символ ряда
+        f.ed->mouse_down(1000, 45, 1, platform::kModNone);
+        CHECK(f.head() == 100);  // последний ряд — до конца строки
+    }
+    SUBCASE("typing re-wraps the line") {
+        f.caret(f.doc->text().size());
+        CHECK(f.ed->line_wrap(2).rows() == 1);
+        f.ed->type(std::string(20, 'c'));
+        CHECK(f.ed->line_wrap(2).rows() == 2);
+        CHECK(f.ed->primary_caret_rect().y == doctest::Approx((5 * 20) - f.ed->scroll_y()));
+    }
+    SUBCASE("no horizontal scrolling while wrapping") {
+        f.ed->scroll_by(500, 0);
+        CHECK(f.ed->scroll_x() == 0);
+    }
+    SUBCASE("turning wrap off restores one row per line") {
+        f.ed->execute(C::ToggleWordWrap);
+        CHECK_FALSE(f.ed->word_wrap_active());
+        CHECK(f.ed->first_row(1) == 1);
+        f.ed->execute(C::CursorEnd);
+        CHECK(f.ed->scroll_x() > 0);  // снова прокручивается вбок
+    }
+}

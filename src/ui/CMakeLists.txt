@@ -8,6 +8,7 @@ add_library(b3ed_ui STATIC
   font_measurer.cpp
   keymap.cpp
   text_layout.cpp
+  wrap_map.cpp
 )
 target_link_libraries(b3ed_ui PUBLIC b3ed_core b3ed_render)
 b3ed_set_warnings(b3ed_ui)

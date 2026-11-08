@@ -51,14 +51,17 @@ private:
 
 EditorController::EditorController(std::shared_ptr<Document> doc, TextMeasurer& measurer, Clipboard& clipboard,
                                    EditorOptions options)
-    : doc_(std::move(doc)), measurer_(&measurer), clipboard_(&clipboard), options_(options) {
-    // Правки документа из других мест (другой вид, плагин, перезагрузка с диска):
-    // переносим свои курсоры через изменения.
+    : doc_(std::move(doc)), measurer_(&measurer), clipboard_(&clipboard), options_(options), wrap_(measurer) {
+    wrap_.reset(doc_->text());
     doc_changed_ = doc_->on_change().connect([this](const DocumentChange& c) {
+        // Карту переноса обновляем при ЛЮБОЙ правке (и своей тоже)...
+        wrap_.on_change(c.before, c.after, c.changes);
+        touch();
+        // ...а курсоры переносим только для чужих правок (другой вид, плагин, перезагрузка):
+        // свои операции ставят курсоры сами.
         if (own_edit_) return;
         sels_.map_through(c.changes);
         sels_.clamp(doc_->text().size());
-        touch();
     });
 }
 
@@ -69,6 +72,30 @@ void EditorController::set_selections(SelectionSet sels) {
     touch();
 }
 
+void EditorController::set_options(const EditorOptions& options) {
+    const bool wrap_changed = options.word_wrap != options_.word_wrap;
+    options_ = options;
+    if (wrap_changed) {
+        update_wrap_width();
+        scroll_x_ = 0;
+        reveal_primary();
+    }
+    touch();
+}
+
+void EditorController::invalidate_layout() {
+    wrap_.reset(doc_->text());
+    update_wrap_width();
+    scroll_to(scroll_x_, scroll_y_);
+    touch();
+}
+
+void EditorController::update_wrap_width() {
+    // Ширина переноса — область текста минус ячейка (чтобы каретка в конце ряда была видна).
+    const float w = options_.word_wrap ? std::max(measurer_->cell_width() * 8, view_w_ - measurer_->cell_width()) : 0;
+    wrap_.set_width(view_w_ > 0 ? w : 0, doc_->text());
+}
+
 // ------------------------------------------------------------------ геометрия
 
 std::string EditorController::line_text(std::size_t line) const {
@@ -77,57 +104,82 @@ std::string EditorController::line_text(std::size_t line) const {
     return t.substr(start, std::min(t.line_end(line) - start, kMaxLineCopy));
 }
 
-float EditorController::x_at(std::size_t offset) {
+const LineWrap& EditorController::line_wrap(std::size_t line) { return wrap_.wrap(doc_->text(), line); }
+
+float EditorController::line_x(std::size_t offset) {
     const TextSnapshot& t = doc_->text();
     const std::size_t line = t.line_of_offset(offset);
     const std::string text = line_text(line);
     return measurer_->layout(text).x_of(offset - t.line_start(line));
 }
 
-std::size_t EditorController::offset_at_x(std::size_t line, float x) {
+float EditorController::visual_x(std::size_t offset) {
     const TextSnapshot& t = doc_->text();
+    const std::size_t line = t.line_of_offset(offset);
+    const LineWrap& w = line_wrap(line);  // до layout(): wrap() тоже раскладывает строку
     const std::string text = line_text(line);
-    return t.line_start(line) + std::min(measurer_->layout(text).hit(x), t.line_end(line) - t.line_start(line));
+    return w.x_in_row(measurer_->layout(text), offset - t.line_start(line));
+}
+
+std::size_t EditorController::visual_row(std::size_t offset) {
+    const TextSnapshot& t = doc_->text();
+    const std::size_t line = t.line_of_offset(offset);
+    const std::size_t row_in_line = line_wrap(line).row_of(offset - t.line_start(line));
+    return wrap_.first_row(line) + row_in_line;
+}
+
+std::size_t EditorController::offset_at_row(std::size_t row, float x) {
+    const TextSnapshot& t = doc_->text();
+    const std::size_t line = wrap_.line_of_row(row);
+    const LineWrap& w = line_wrap(line);
+    const std::size_t r = std::min(row - std::min(row, wrap_.first_row(line)), w.rows() - 1);
+    const std::string text = line_text(line);
+    const std::size_t byte = w.hit(measurer_->layout(text), r, x);
+    return t.line_start(line) + std::min(byte, t.line_end(line) - t.line_start(line));
 }
 
 float EditorController::line_top(std::size_t line) const {
-    return static_cast<float>(line) * measurer_->line_height();
+    return static_cast<float>(wrap_.first_row(line)) * measurer_->line_height();
 }
 
 std::size_t EditorController::line_at_y(float doc_y) const {
-    const std::size_t last = doc_->text().line_count() - 1;
     if (doc_y <= 0) return 0;
-    const auto line = static_cast<std::size_t>(doc_y / measurer_->line_height());
-    return std::min(line, last);
+    const auto row = static_cast<std::size_t>(doc_y / measurer_->line_height());
+    return wrap_.line_of_row(std::min(row, wrap_.total_rows() - 1));
 }
+
+std::size_t EditorController::first_row(std::size_t line) const { return wrap_.first_row(line); }
 
 std::pair<std::size_t, std::size_t> EditorController::visible_lines() const {
     return {line_at_y(scroll_y_), line_at_y(scroll_y_ + view_h_)};
 }
 
 std::size_t EditorController::offset_at(float x, float y) {
-    return offset_at_x(line_at_y(y + scroll_y_), x + scroll_x_);
+    const float doc_y = std::max(0.0F, y + scroll_y_);
+    const auto row = std::min(static_cast<std::size_t>(doc_y / measurer_->line_height()), wrap_.total_rows() - 1);
+    return offset_at_row(row, x + scroll_x_);
 }
 
 EditorController::CaretRect EditorController::primary_caret_rect() {
     const std::size_t head = sels_.primary().head;
-    const std::size_t line = doc_->text().line_of_offset(head);
-    return {x_at(head) - scroll_x_, line_top(line) - scroll_y_, 2, measurer_->line_height()};
+    const float lh = measurer_->line_height();
+    return {visual_x(head) - scroll_x_, (static_cast<float>(visual_row(head)) * lh) - scroll_y_, 2, lh};
 }
 
 void EditorController::set_viewport(float width, float height) {
     if (width == view_w_ && height == view_h_) return;
     view_w_ = width;
     view_h_ = height;
+    update_wrap_width();
     scroll_to(scroll_x_, scroll_y_);  // перепроверить пределы
     touch();
 }
 
 void EditorController::scroll_to(float x, float y) {
     const float lh = measurer_->line_height();
-    const auto lines = static_cast<float>(doc_->text().line_count());
-    const float max_y = options_.scroll_beyond_last_line ? (lines - 1) * lh : std::max(0.0F, (lines * lh) - view_h_);
-    const float nx = std::max(0.0F, x);
+    const auto rows = static_cast<float>(wrap_.total_rows());
+    const float max_y = options_.scroll_beyond_last_line ? (rows - 1) * lh : std::max(0.0F, (rows * lh) - view_h_);
+    const float nx = wrap_.enabled() ? 0.0F : std::max(0.0F, x);  // при переносе горизонтальной прокрутки нет
     const float ny = std::clamp(y, 0.0F, std::max(0.0F, max_y));
     if (nx != scroll_x_ || ny != scroll_y_) {
         scroll_x_ = nx;
@@ -142,13 +194,13 @@ void EditorController::reveal_primary(std::optional<float> margin_lines) {
     if (view_h_ <= 0 || view_w_ <= 0) return;
     const std::size_t head = sels_.primary().head;
     const float lh = measurer_->line_height();
-    const float top = line_top(doc_->text().line_of_offset(head));
+    const float top = static_cast<float>(visual_row(head)) * lh;
     const float margin =
         std::max(0.0F, std::min(margin_lines.value_or(options_.scroll_margin_lines) * lh, (view_h_ - lh) / 2));
     float y = std::min(scroll_y_, top - margin);
     if (top + lh + margin > y + view_h_) y = top + lh + margin - view_h_;
 
-    const float x = x_at(head);
+    const float x = visual_x(head);
     const float margin_x = std::min(4 * measurer_->cell_width(), view_w_ / 3);
     float sx = std::min(scroll_x_, x - margin_x);
     if (x + margin_x > sx + view_w_) sx = x + margin_x - view_w_;
@@ -211,22 +263,23 @@ void EditorController::apply_motion(EditorCommand cmd, bool extend) {
     touch();
 }
 
-void EditorController::move_vertical(int lines, bool extend, std::optional<float> reveal_margin) {
-    const TextSnapshot& t = doc_->text();
-    const std::size_t last = t.line_count() - 1;
+void EditorController::move_vertical(int rows, bool extend, std::optional<float> reveal_margin) {
+    // Движение по ВИЗУАЛЬНЫМ рядам: в перенесённой строке стрелка вниз идёт на её
+    // следующий ряд (как в VS Code/Sublime).
+    const std::size_t total = wrap_.total_rows();
     std::vector<Selection> out;
     out.reserve(sels_.size());
     for (const Selection& s : sels_) {
-        const float x = s.goal != Selection::kNoGoal ? x_from_goal(s.goal) : x_at(s.head);
-        const auto line = static_cast<long long>(t.line_of_offset(s.head));
-        const long long target = line + lines;
+        const float x = s.goal != Selection::kNoGoal ? x_from_goal(s.goal) : visual_x(s.head);
+        const auto row = static_cast<long long>(visual_row(s.head));
+        const long long target = row + rows;
         std::size_t head = 0;
         if (target < 0) {
-            head = 0;  // выше первой строки — в начало документа
-        } else if (std::cmp_greater(target, last)) {
-            head = t.size();  // ниже последней — в конец
+            head = 0;  // выше первого ряда — в начало документа
+        } else if (std::cmp_greater_equal(target, total)) {
+            head = doc_->text().size();  // ниже последнего — в конец
         } else {
-            head = offset_at_x(static_cast<std::size_t>(target), x);
+            head = offset_at_row(static_cast<std::size_t>(target), x);
         }
         out.push_back({extend ? s.anchor : head, head, goal_from_x(x)});
     }
@@ -237,12 +290,11 @@ void EditorController::move_vertical(int lines, bool extend, std::optional<float
 }
 
 void EditorController::add_cursor_vertical(int dir) {
-    const TextSnapshot& t = doc_->text();
     const Selection& base = dir < 0 ? sels_[0] : sels_[sels_.size() - 1];
-    const float x = base.goal != Selection::kNoGoal ? x_from_goal(base.goal) : x_at(base.head);
-    const auto line = static_cast<long long>(t.line_of_offset(base.head)) + dir;
-    if (line < 0 || std::cmp_greater_equal(line, t.line_count())) return;
-    const std::size_t head = offset_at_x(static_cast<std::size_t>(line), x);
+    const float x = base.goal != Selection::kNoGoal ? x_from_goal(base.goal) : visual_x(base.head);
+    const auto row = static_cast<long long>(visual_row(base.head)) + dir;
+    if (row < 0 || std::cmp_greater_equal(row, wrap_.total_rows())) return;
+    const std::size_t head = offset_at_row(static_cast<std::size_t>(row), x);
     sels_.add({head, head, goal_from_x(x)});
     reveal_primary();
     touch();
@@ -304,7 +356,7 @@ void EditorController::indent() {
             texts.emplace_back("\t");
             continue;
         }
-        const auto column = static_cast<int>(std::lround(x_at(s.start()) / measurer_->cell_width()));
+        const auto column = static_cast<int>(std::lround(line_x(s.start()) / measurer_->cell_width()));
         const int w = std::max(1, options_.indent.width);
         texts.emplace_back(static_cast<std::size_t>(w - (column % w)), ' ');
     }
@@ -467,6 +519,12 @@ bool EditorController::execute(EditorCommand cmd) {
             scroll_by(0, static_cast<float>(page) * lh);
             move_vertical(page, cmd == C::SelectPageDown, 0.0F);
             return true;
+        case C::ToggleWordWrap: {
+            EditorOptions o = options_;
+            o.word_wrap = !o.word_wrap;
+            set_options(o);
+            return true;
+        }
         case C::ScrollLineUp: scroll_by(0, -lh); return true;
         case C::ScrollLineDown: scroll_by(0, lh); return true;
 

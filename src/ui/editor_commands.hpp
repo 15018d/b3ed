@@ -58,6 +58,7 @@ namespace b3ed::ui {
     X(Copy, "editor.copy")                              \
     X(Cut, "editor.cut")                                \
     X(Paste, "editor.paste")                            \
+    X(ToggleWordWrap, "editor.toggle_word_wrap")        \
     X(ScrollLineUp, "editor.scroll_line_up")            \
     X(ScrollLineDown, "editor.scroll_line_down")
 

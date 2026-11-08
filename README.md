@@ -51,6 +51,7 @@ cmake --preset release && cmake --build --preset release
 | Ctrl+L, Ctrl+Shift+L | выделить строку / разбить выделение на строки |
 | Ctrl+Shift+K / Ctrl+Shift+D | удалить / дублировать строку |
 | Tab / Shift+Tab | отступ |
+| Alt+Z | мягкий перенос строк |
 | Ctrl+= / Ctrl+- / Ctrl+0 | масштаб |
 
 `B3ED_LOG=debug` — подробный лог (в т. ч. время этапов запуска).

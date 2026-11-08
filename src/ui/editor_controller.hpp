@@ -28,6 +28,7 @@
 #include "platform/window/window.hpp"
 #include "ui/editor_commands.hpp"
 #include "ui/text_layout.hpp"
+#include "ui/wrap_map.hpp"
 
 namespace b3ed::ui {
 
@@ -59,6 +60,7 @@ struct EditorOptions {
     bool auto_indent = true;        // Enter повторяет отступ текущей строки
     float scroll_margin_lines = 3;  // сколько строк держать между курсором и краем при прокрутке
     bool scroll_beyond_last_line = true;
+    bool word_wrap = false;  // мягкий перенос по ширине области текста
 };
 
 class EditorController {
@@ -78,7 +80,9 @@ public:
     const SelectionSet& selections() const noexcept { return sels_; }
     void set_selections(SelectionSet sels);
     const EditorOptions& options() const noexcept { return options_; }
-    void set_options(const EditorOptions& options) { options_ = options; }
+    void set_options(const EditorOptions& options);
+    // Сменился шрифт/измеритель: пересчитать перенос и пределы прокрутки.
+    void invalidate_layout();
     TextMeasurer& measurer() noexcept { return *measurer_; }
     // Растёт при любом видимом изменении (текст, курсоры, прокрутка, IME) — сигнал перерисовки.
     std::uint64_t revision() const noexcept { return revision_; }
@@ -120,6 +124,10 @@ public:
     float line_top(std::size_t line) const;   // y верхнего края строки в координатах документа
     std::size_t line_at_y(float doc_y) const;  // строка под y (в координатах документа)
     std::pair<std::size_t, std::size_t> visible_lines() const;  // [first, last]
+    // Мягкий перенос: разбиение строки на ряды и номер первого ряда строки.
+    const LineWrap& line_wrap(std::size_t line);
+    std::size_t first_row(std::size_t line) const;
+    bool word_wrap_active() const noexcept { return wrap_.enabled(); }
     // Прямоугольник каретки основного курсора в координатах области текста (для IME).
     struct CaretRect {
         float x, y, w, h;
@@ -138,12 +146,15 @@ private:
     };
 
     std::string line_text(std::size_t line) const;
-    float x_at(std::size_t offset);
-    std::size_t offset_at_x(std::size_t line, float x);
+    float line_x(std::size_t offset);              // x в строке (без учёта переноса)
+    float visual_x(std::size_t offset);            // x внутри визуального ряда
+    std::size_t visual_row(std::size_t offset);    // номер визуального ряда (глобальный)
+    std::size_t offset_at_row(std::size_t row, float x);
+    void update_wrap_width();
 
     void touch() noexcept { ++revision_; }
     void apply_motion(EditorCommand cmd, bool extend);
-    void move_vertical(int lines, bool extend, std::optional<float> reveal_margin = std::nullopt);
+    void move_vertical(int rows, bool extend, std::optional<float> reveal_margin = std::nullopt);
     void add_cursor_vertical(int dir);
     bool commit(const Status& st);
     void after_edit();
@@ -163,6 +174,7 @@ private:
     TextMeasurer* measurer_;
     Clipboard* clipboard_;
     EditorOptions options_;
+    WrapMap wrap_;
     SelectionSet sels_;
 
     float view_w_ = 0;

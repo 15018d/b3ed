@@ -32,6 +32,7 @@ public:
     const LineLayout& layout(std::string_view line) override;
     float line_height() const override { return font().metrics().line_height; }
     float cell_width() const override { return font().metrics().cell_width; }
+    int tab_width() const override { return tab_width_; }
 
 private:
     void build(std::string_view line, LineLayout& out);

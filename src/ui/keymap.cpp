@@ -154,6 +154,7 @@ Keymap default_keymap() {
     k.bind("ctrl+alt+up", "editor.add_cursor_above");
     k.bind("ctrl+alt+down", "editor.add_cursor_below");
     k.bind("escape", "editor.collapse_selections");
+    k.bind("alt+z", "editor.toggle_word_wrap");
 
     k.bind("ctrl+z", "editor.undo");
     k.bind("ctrl+shift+z", "editor.redo");
