@@ -69,4 +69,21 @@ std::vector<std::string> SettingsContext::keys() const {
     return out;
 }
 
+void StateContext::add(std::string key, std::function<json::Value()> value) {
+    values_.emplace_back(std::move(key), std::move(value));
+}
+
+std::optional<bool> StateContext::evaluate(const ContextCondition& c) const {
+    for (const auto& [key, value] : values_)
+        if (key == c.key) return test_condition(c, value());
+    return std::nullopt;
+}
+
+std::vector<std::string> StateContext::keys() const {
+    std::vector<std::string> out;
+    out.reserve(values_.size());
+    for (const auto& kv : values_) out.push_back(kv.first);
+    return out;
+}
+
 }  // namespace b3ed::ui

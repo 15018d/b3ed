@@ -19,6 +19,7 @@
 #include <string>
 #include <string_view>
 #include <variant>
+#include <vector>
 
 #include "core/result.hpp"
 
@@ -118,10 +119,25 @@ struct MouseLeaveEvent {};    // указатель ушёл из окна (сн
 struct DropFileEvent {        // файл перетащили в окно
     std::string path;         // UTF-8
 };
+// Результат системного файлового диалога (Platform::show_file_dialog).
+struct FileDialogEvent {
+    std::uint64_t id = 0;
+    std::vector<std::string> paths;  // UTF-8; пусто — отменён или ошибка
+    std::string error;               // диалог недоступен (нет портала и т. п.)
+};
 
 using Event = std::variant<KeyEvent, TextInputEvent, TextEditingEvent, MouseButtonEvent,
                            MouseMoveEvent, WheelEvent, ResizeEvent, ExposeEvent, FocusEvent,
-                           CloseRequestEvent, WakeEvent, MouseLeaveEvent, DropFileEvent>;
+                           CloseRequestEvent, WakeEvent, MouseLeaveEvent, DropFileEvent, FileDialogEvent>;
+
+enum class FileDialogKind : std::uint8_t { kOpenFile, kOpenFolder, kSaveFile };
+
+struct FileDialogRequest {
+    FileDialogKind kind = FileDialogKind::kOpenFile;
+    std::uint64_t id = 0;               // вернётся в FileDialogEvent
+    std::string default_location = {};  // UTF-8: каталог или предлагаемый файл
+    bool allow_many = false;            // несколько файлов (kOpenFile)
+};
 
 // --------------------------------------------------------------------- окно
 
@@ -187,6 +203,11 @@ public:
     // Разбудить wait_event (порождает WakeEvent). Потокобезопасно.
     void wake() noexcept;
 
+    // Системный диалог выбора файла/папки (асинхронно, окно не блокируется): результат —
+    // FileDialogEvent с тем же id. Linux — xdg-desktop-portal (или zenity), Windows/macOS —
+    // родные диалоги. Недоступен — событие с error (вызывающий покажет встроенный диалог).
+    void show_file_dialog(const Window& parent, const FileDialogRequest& request);
+
     std::string clipboard_text() const;
     void set_clipboard_text(std::string_view text);
     // X11/Wayland: «первичное выделение» (вставка средней кнопкой мыши).
@@ -199,7 +220,7 @@ public:
 private:
     Platform() = default;
     bool active_ = false;
-    std::uint32_t wake_event_type_ = 0;
+    std::uint32_t wake_event_type_ = 0;  // +1 — результат файлового диалога
 };
 
 }  // namespace b3ed::platform

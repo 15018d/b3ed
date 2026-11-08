@@ -132,9 +132,9 @@ public:
     void reset_pending() noexcept { pending_.clear(); }
     const std::vector<KeyChord>& pending() const noexcept { return pending_; }
 
-    // Сочетание для команды (последняя действующая безусловная привязка без аргументов) —
+    // Сочетание для команды с этими аргументами (последняя действующая безусловная привязка) —
     // для палитры и меню.
-    std::optional<std::string> shortcut_for(std::string_view command) const;
+    std::optional<std::string> shortcut_for(std::string_view command, const json::Object& args = {}) const;
     const std::vector<Binding>& bindings() const noexcept { return bindings_; }
     std::size_t size() const noexcept { return bindings_.size(); }
 
@@ -150,6 +150,13 @@ Keymap default_keymap(const commands::CommandRegistry* registry = nullptr,
 
 // Текст встроенного кеймапа (для «скопировать в пользовательский файл»).
 std::string_view default_keybindings_text() noexcept;
+
+// Разобрать массив условий "context" (формат Sublime). check_keys — сверять ключи с
+// known_keys (с подсказкой при опечатке). false — запись отвергнута (причина — в diagnostics).
+bool parse_context(const json::Value& value, const std::string& where, const std::vector<std::string>& known_keys,
+                   bool check_keys, std::vector<ContextCondition>& out, std::vector<std::string>& diagnostics);
+// Все условия выполнены (пустой список — всегда; неизвестный ключ — нет).
+bool conditions_hold(const std::vector<ContextCondition>& conditions, const ContextProvider* contexts);
 
 // Сочетание для людей (меню, палитра, подсказки): "ctrl+shift+p" → "Ctrl+Shift+P",
 // "ctrl+k ctrl+u" → "Ctrl+K Ctrl+U", "ctrl+pagedown" → "Ctrl+PgDn".

@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#include <doctest/doctest.h>
+
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "platform/fs.hpp"
+#include "tests/temp_dir.hpp"
+#include "workspace/file_filter.hpp"
+#include "workspace/project_tree.hpp"
+
+using namespace b3ed;
+
+namespace {
+
+void touch(const std::filesystem::path& p) {
+    std::filesystem::create_directories(p.parent_path());
+    std::ofstream(p) << "x";
+}
+
+std::vector<std::string> names(const std::vector<DirEntry>& entries) {
+    std::vector<std::string> out;
+    for (const auto& e : entries) out.push_back(e.name + (e.is_dir ? "/" : ""));
+    return out;
+}
+
+std::vector<std::string> rows(ProjectTree& t) {
+    std::vector<std::string> out;
+    for (const ProjectTree::Node* n : t.rows()) out.push_back(std::string(static_cast<std::size_t>(n->depth) * 2, ' ') + n->name);
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("files: glob patterns") {
+    CHECK(glob_match("*.o", "main.o"));
+    CHECK_FALSE(glob_match("*.o", "main.obj"));
+    CHECK(glob_match("*.o*", "main.obj"));
+    CHECK(glob_match(".git", ".git"));
+    CHECK(glob_match(".Trash-*", ".Trash-1000"));
+    CHECK(glob_match("a?c", "abc"));
+    CHECK(glob_match("a?c", "aжc"));  // '?' — целая кодовая точка, не байт
+    CHECK_FALSE(glob_match("a?c", "ac"));
+    CHECK(glob_match("*", ""));
+    CHECK(glob_match("**x*", "abxcd"));
+    CHECK_FALSE(glob_match("", "a"));
+}
+
+TEST_CASE("files: natural order") {
+    CHECK(natural_compare("file2", "file10") < 0);
+    CHECK(natural_compare("File10", "file9") > 0);
+    CHECK(natural_compare("readme", "README") != 0);  // равны без регистра — но порядок стабилен
+    CHECK(natural_compare("a", "a") == 0);
+    CHECK(natural_compare("img007", "img7") != 0);
+    CHECK(natural_compare("img007", "img8") < 0);
+    CHECK(natural_compare("abc", "abcd") < 0);
+    CHECK(natural_compare("Zeta", "alpha") > 0);  // без учёта регистра
+}
+
+TEST_CASE("files: directory listing sorts folders first and applies exclusions") {
+    test::TempDir dir;
+    touch(dir.path() / "b10.txt");
+    touch(dir.path() / "b2.txt");
+    touch(dir.path() / "Alpha.txt");
+    touch(dir.path() / "main.o");
+    touch(dir.path() / "src" / "x.cpp");
+    touch(dir.path() / ".git" / "HEAD");
+    const FileFilter filter{.folder_exclude = {".git"}, .file_exclude = {"*.o"}};
+    auto list = list_directory(dir.path(), filter);
+    REQUIRE(list);
+    CHECK(names(*list) == std::vector<std::string>{"src/", "Alpha.txt", "b2.txt", "b10.txt"});
+    CHECK_FALSE(list_directory(dir.path() / "missing"));
+}
+
+TEST_CASE("files: typed path → directory and name prefix") {
+    const std::filesystem::path base = "/work/proj";
+    auto q = split_path_query("src/ma", base);
+    CHECK(q.dir == std::filesystem::path("/work/proj/src"));
+    CHECK(q.name == "ma");
+    q = split_path_query("src/", base);
+    CHECK(q.dir == std::filesystem::path("/work/proj/src"));
+    CHECK(q.name.empty());
+    q = split_path_query("../other/x", base);
+    CHECK(q.dir == std::filesystem::path("/work/other"));
+    CHECK(q.name == "x");
+    q = split_path_query("main", base);
+    CHECK(q.dir == base);
+    CHECK(q.name == "main");
+#ifndef _WIN32
+    q = split_path_query("/etc/ho", base);
+    CHECK(q.dir == std::filesystem::path("/etc"));
+    CHECK(q.name == "ho");
+    q = split_path_query("/", base);
+    CHECK(q.dir == std::filesystem::path("/"));
+    if (const auto home = fs::home_dir()) {
+        q = split_path_query("~/doc", base);
+        CHECK(q.dir == home->lexically_normal());
+        CHECK(q.name == "doc");
+    }
+#endif
+}
+
+TEST_CASE("project tree: lazy loading, rows, reveal, refresh keeps expansion") {
+    test::TempDir dir;
+    touch(dir.path() / "proj" / "src" / "app" / "main.cpp");
+    touch(dir.path() / "proj" / "src" / "util.cpp");
+    touch(dir.path() / "proj" / "README.md");
+    touch(dir.path() / "proj" / "build" / "out.o");
+    ProjectTree tree(dir.path() / "proj", FileFilter{.folder_exclude = {"build"}, .file_exclude = {}});
+    CHECK(tree.root().name == "proj");
+    CHECK(rows(tree) == std::vector<std::string>{"proj", "  src", "  README.md"});
+    ProjectTree::Node* src = tree.rows()[1];
+    CHECK_FALSE(src->loaded);  // ещё не раскрывали — не читали
+    tree.toggle(*src);
+    CHECK(rows(tree) == std::vector<std::string>{"proj", "  src", "    app", "    util.cpp", "  README.md"});
+
+    ProjectTree::Node* main = tree.reveal(dir.path() / "proj" / "src" / "app" / "main.cpp");
+    REQUIRE(main);
+    CHECK(main->name == "main.cpp");
+    CHECK(main->depth == 3);
+    CHECK(tree.reveal(dir.path() / "elsewhere.txt") == nullptr);
+    CHECK(tree.reveal(dir.path() / "proj" / "build" / "out.o") == nullptr);  // исключено
+
+    // Новый файл появился — refresh видит его, раскрытые каталоги остаются раскрытыми.
+    touch(dir.path() / "proj" / "src" / "app" / "new.cpp");
+    std::filesystem::remove(dir.path() / "proj" / "README.md");
+    const auto rev = tree.revision();
+    tree.refresh();
+    CHECK(tree.revision() != rev);
+    CHECK(rows(tree) == std::vector<std::string>{"proj", "  src", "    app", "      main.cpp", "      new.cpp",
+                                                 "    util.cpp"});
+    // Фильтр поменялся (настройки) — дерево перечитано.
+    tree.set_filter(FileFilter{.folder_exclude = {}, .file_exclude = {"*.cpp"}});
+    CHECK(rows(tree) == std::vector<std::string>{"proj", "  build", "  src", "    app"});
+    tree.collapse(tree.root());
+    CHECK(rows(tree) == std::vector<std::string>{"proj"});
+}

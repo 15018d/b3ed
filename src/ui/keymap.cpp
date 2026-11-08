@@ -191,8 +191,6 @@ bool Keymap::bind(std::string_view chord, std::string command, json::Object args
     return true;
 }
 
-namespace {
-
 // "context": [ {key, operator, operand, match_all}, ... ]. false — запись отвергнута.
 bool parse_context(const json::Value& value, const std::string& where, const std::vector<std::string>& known_keys,
                    bool check_keys, std::vector<ContextCondition>& out, std::vector<std::string>& diagnostics) {
@@ -253,8 +251,6 @@ bool parse_context(const json::Value& value, const std::string& where, const std
     }
     return true;
 }
-
-}  // namespace
 
 Status Keymap::load_json(std::string_view text, std::string_view source, const commands::CommandRegistry* registry,
                          std::vector<std::string>& diagnostics, const ContextProvider* contexts) {
@@ -331,7 +327,7 @@ Keymap::Match Keymap::feed(const platform::KeyEvent& ev, const ContextProvider* 
     const auto active = [&](const Binding& b) {
         if (b.context.empty()) return true;
         if (!contexts) return false;
-        return std::ranges::all_of(b.context, [&](const ContextCondition& c) { return contexts->evaluate(c).value_or(false); });
+        return conditions_hold(b.context, contexts);
     };
     const Binding* exact = nullptr;
     bool longer = false;
@@ -354,17 +350,23 @@ Keymap::Match Keymap::feed(const platform::KeyEvent& ev, const ContextProvider* 
     return {Match::Kind::kNone, nullptr, was_pending};
 }
 
-std::optional<std::string> Keymap::shortcut_for(std::string_view command) const {
+std::optional<std::string> Keymap::shortcut_for(std::string_view command, const json::Object& args) const {
     // С конца (поздние привязки главнее); клавиши, перехваченные более поздней
     // безусловной привязкой (другой командой или отключением ""), уже не годятся.
     std::vector<const std::vector<KeyChord>*> shadowed;
     for (const Binding& b : std::views::reverse(bindings_)) {
         if (!b.context.empty()) continue;  // условные (палитра, контексты) — не «сочетание команды»
         const bool taken = std::ranges::any_of(shadowed, [&](const auto* keys) { return *keys == b.keys; });
-        if (!taken && b.command == command && b.args.empty()) return format_keys(b.keys);
+        if (!taken && b.command == command && b.args == args) return format_keys(b.keys);
         shadowed.push_back(&b.keys);
     }
     return std::nullopt;
+}
+
+bool conditions_hold(const std::vector<ContextCondition>& conditions, const ContextProvider* contexts) {
+    if (conditions.empty()) return true;
+    if (!contexts) return false;
+    return std::ranges::all_of(conditions, [&](const ContextCondition& c) { return contexts->evaluate(c).value_or(false); });
 }
 
 std::string_view default_keybindings_text() noexcept { return embedded::default_keybindings; }

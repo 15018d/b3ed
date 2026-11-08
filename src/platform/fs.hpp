@@ -68,6 +68,8 @@ private:
 // Linux — $XDG_CONFIG_HOME/b3ed или ~/.config/b3ed; Windows — %APPDATA%\b3ed.
 // nullopt, если ни одна из переменных окружения не задана.
 std::optional<std::filesystem::path> config_dir();
+// Домашний каталог пользователя ("~" в путях).
+std::optional<std::filesystem::path> home_dir();
 
 // Время последнего изменения файла (для перезагрузки конфигов при изменении).
 std::optional<std::filesystem::file_time_type> modification_time(const std::filesystem::path& path);

@@ -68,6 +68,28 @@ const SettingsSchema& builtin_schema() {
                .description = R"(Delay in milliseconds for "auto_save": "after_delay".)",
                .min = 100,
                .max = 600000});
+        s.add({.key = "file_dialogs",
+               .default_value = "native",
+               .description = "Open/Save dialogs: \"native\" (system dialog; falls back to the built-in one when\n"
+                              "unavailable) or \"builtin\" (keyboard-driven path picker inside the window).",
+               .choices = {"native", "builtin"}});
+
+        // ---- проект и интерфейс
+        s.add({.key = "folder_exclude_patterns",
+               .default_value = json::Array{".git", ".svn", ".hg", "CVS", ".Trash", ".Trash-*"},
+               .description = "Folders hidden in the side bar and the built-in dialogs ('*' and '?' wildcards)."});
+        s.add({.key = "file_exclude_patterns",
+               .default_value = json::Array{"*.o", "*.obj", "*.a", "*.lib", "*.so", "*.dll", "*.dylib", "*.exe",
+                                            "*.pdb", "*.pyc", "*.pyo", "*.class", ".DS_Store", "desktop.ini"},
+               .description = "Files hidden in the side bar and the built-in dialogs ('*' and '?' wildcards)."});
+        s.add({.key = "menu_bar",
+               .default_value = true,
+               .description = "Show the menu bar (toggle: View > Toggle Menu Bar; Alt+F etc. open menus anyway)."});
+        s.add({.key = "sidebar_width",
+               .default_value = 260,
+               .description = "Initial width of the side bar in logical pixels (drag its edge to resize).",
+               .min = 80,
+               .max = 2000});
         return s;
     }();
     return schema;

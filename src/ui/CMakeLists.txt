@@ -2,7 +2,6 @@
 # UI: логика и отрисовка виджетов. Логика (контроллер, раскладка, кеймап) не зависит
 # от GPU — тестируется без окна; FontMeasurer и отрисовка используют b3ed_render.
 add_library(b3ed_ui STATIC
-  command_palette.cpp
   contexts.cpp
   editor_commands.cpp
   editor_controller.cpp
@@ -11,6 +10,7 @@ add_library(b3ed_ui STATIC
   editor_widget.cpp
   font_measurer.cpp
   keymap.cpp
+  quick_panel.cpp
   status_bar.cpp
   tab_bar.cpp
   text_layout.cpp

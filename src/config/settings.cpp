@@ -61,6 +61,12 @@ std::string SettingsSchema::validate(const SettingSpec& spec, const json::Value&
         default:
             if (value.type() != want) return std::format("expected {}, got {}", to_string(want), to_string(value.type()));
     }
+    // Массив строк (шаблоны исключений и т. п.): тип элементов — по значению по умолчанию.
+    if (const json::Array* defaults = spec.default_value.as_array(); defaults && !defaults->empty() &&
+                                                                      defaults->front().as_string()) {
+        for (const json::Value& item : *value.as_array())
+            if (!item.as_string()) return std::format("expected an array of strings, found {}", to_string(item.type()));
+    }
     if (const auto n = value.as_number()) {
         if ((spec.min && *n < *spec.min) || (spec.max && *n > *spec.max)) {
             return std::format("must be between {} and {}", spec.min ? format_number(*spec.min) : "-inf",
@@ -210,6 +216,14 @@ double Settings::get_number(std::string_view key) const { return get(key).as_num
 std::string Settings::get_string(std::string_view key) const {
     const std::string* s = get(key).as_string();
     return s ? *s : std::string();
+}
+
+std::vector<std::string> Settings::get_strings(std::string_view key) const {
+    std::vector<std::string> out;
+    if (const json::Array* a = get(key).as_array())
+        for (const json::Value& v : *a)
+            if (const std::string* s = v.as_string()) out.push_back(*s);
+    return out;
 }
 
 }  // namespace b3ed::config

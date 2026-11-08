@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#include "ui/quick_panel.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+#include "core/utf8.hpp"
+#include "ui/status_bar.hpp"
+
+namespace b3ed::ui {
+namespace {
+
+constexpr std::size_t kMaxVisibleRows = 12;
+
+}  // namespace
+
+void fuzzy_filter(std::vector<QuickItem>& items, std::string_view query) {
+    if (query.empty()) {
+        for (QuickItem& it : items) it.match = {};
+        return;
+    }
+    std::erase_if(items, [&](QuickItem& it) {
+        auto m = fuzzy_match(query, it.label);
+        if (!m) return true;
+        it.match = std::move(*m);
+        return false;
+    });
+    std::ranges::stable_sort(items, [](const QuickItem& a, const QuickItem& b) { return a.match.score > b.match.score; });
+}
+
+QuickPanel::QuickPanel(FontMeasurer& measurer, render::GlyphCache& glyphs, Clipboard& clipboard)
+    : measurer_(&measurer), input_doc_(std::make_shared<Document>()) {
+    const EditorOptions input_options{.auto_indent = false, .scroll_margin_lines = 0, .scroll_beyond_last_line = false};
+    input_ = add_child(std::make_unique<EditorWidget>(
+        input_doc_, measurer, clipboard, glyphs, input_options,
+        EditorWidgetOptions{.view = {.gutter = false, .highlight_current_line = false}}));
+    input_changed_ = input_doc_->on_change().connect([this](const DocumentChange&) {
+        if (open_ && !suppress_refilter_) refilter();
+    });
+    set_visible(false);
+}
+
+std::string QuickPanel::query() const {
+    // Вставленные переводы строк — пробелы: запрос всегда однострочный.
+    std::string q = input_doc_->text().text();
+    std::ranges::replace(q, '\n', ' ');
+    return q;
+}
+
+void QuickPanel::set_query(std::string_view text) {
+    suppress_refilter_ = true;
+    if (!input_doc_->text().empty()) (void)input_doc_->erase(0, input_doc_->text().size());
+    if (!text.empty()) (void)input_doc_->insert(0, text);
+    suppress_refilter_ = false;
+    input_->controller().set_selections(SelectionSet(Selection::caret(input_doc_->text().size())));
+    refilter();
+}
+
+void QuickPanel::open(QuickPanelSpec spec) {
+    spec_ = std::move(spec);
+    open_ = true;
+    message_.clear();
+    set_query(spec_.initial_text);
+    set_visible(true);
+}
+
+void QuickPanel::close() {
+    open_ = false;
+    set_visible(false);
+    spec_ = {};  // колбэки могут держать ресурсы владельца
+    items_.clear();
+}
+
+void QuickPanel::refresh() {
+    if (open_) refilter();
+}
+
+void QuickPanel::set_message(std::string text, bool error) {
+    message_ = std::move(text);
+    message_error_ = error;
+    ++revision_;
+    layout();
+}
+
+void QuickPanel::refilter() {
+    items_ = spec_.items ? spec_.items(query()) : std::vector<QuickItem>{};
+    selected_ = 0;
+    scroll_ = 0;
+    ++revision_;
+    layout();  // высота зависит от числа строк
+}
+
+float QuickPanel::row_height() const { return std::round(measurer_->line_height() * 1.4F); }
+
+std::size_t QuickPanel::visible_rows() const { return std::min(items_.size(), kMaxVisibleRows); }
+
+float QuickPanel::list_top() const {
+    const float pad = std::round(measurer_->cell_width() * 0.5F);
+    float top = input_->bounds().bottom() + pad;
+    if (!message_.empty()) top += row_height();
+    return top;
+}
+
+void QuickPanel::place(const render::Rect& window) {
+    const float cell = measurer_->cell_width();
+    const float width = std::min(window.w - (cell * 4), cell * 90);
+    const float input_h = std::round(measurer_->line_height() * 1.6F);
+    const float message_h = message_.empty() ? 0 : row_height();
+    const float list_h = static_cast<float>(std::max<std::size_t>(visible_rows(), 1)) * row_height();
+    set_bounds({std::round(window.x + ((window.w - width) / 2)), std::round(window.y + (measurer_->line_height() * 0.6F)),
+                width, input_h + message_h + list_h + cell});
+}
+
+void QuickPanel::layout() {
+    const render::Rect& b = bounds();
+    const float pad = std::round(measurer_->cell_width() * 0.5F);
+    const float input_h = std::round(measurer_->line_height() * 1.6F);
+    const float lh = measurer_->line_height();
+    input_->set_bounds({b.x + pad, b.y + pad + std::round((input_h - lh) / 2), b.w - (pad * 2), lh});
+    // Высота под число строк: «место» берём из текущего положения панели.
+    if (open_ && b.w > 0) {
+        const float message_h = message_.empty() ? 0 : row_height();
+        const float h = input_h + message_h + (static_cast<float>(std::max<std::size_t>(visible_rows(), 1)) * row_height()) +
+                        measurer_->cell_width();
+        if (std::abs(h - b.h) > 0.5F) {
+            Widget::set_bounds({b.x, b.y, b.w, h});  // повторный layout() — уже с той же высотой
+        }
+    }
+}
+
+void QuickPanel::move_selection(int delta) {
+    if (items_.empty()) return;
+    const auto n = static_cast<long long>(items_.size());
+    selected_ = static_cast<std::size_t>((((static_cast<long long>(selected_) + delta) % n) + n) % n);  // по кругу
+    ensure_selected_visible();
+    ++revision_;
+}
+
+void QuickPanel::move_page(int direction) {
+    if (items_.empty()) return;
+    const auto page = static_cast<long long>(std::max<std::size_t>(1, visible_rows() - 1));
+    selected_ = static_cast<std::size_t>(std::clamp(static_cast<long long>(selected_) + (direction * page), 0LL,
+                                                    static_cast<long long>(items_.size()) - 1));
+    ensure_selected_visible();
+    ++revision_;
+}
+
+void QuickPanel::ensure_selected_visible() {
+    const std::size_t rows = visible_rows();
+    scroll_ = std::min(scroll_, selected_);
+    if (selected_ >= scroll_ + rows) scroll_ = selected_ + 1 - rows;
+}
+
+QuickAccept QuickPanel::accept() {
+    if (!open_ || !spec_.on_accept) return QuickAccept::kClose;
+    const std::string q = query();
+    // Копия: on_accept может переоткрыть панель (новые колбэки) или перезапросить список.
+    const auto handler = spec_.on_accept;
+    if (items_.empty()) return handler(nullptr, q);
+    const QuickItem chosen = items_[selected_];
+    return handler(&chosen, q);
+}
+
+bool QuickPanel::complete() {
+    if (!open_ || !spec_.on_complete || items_.empty()) return false;
+    auto text = spec_.on_complete(items_[selected_], query());
+    if (!text) return false;
+    set_query(*text);
+    return true;
+}
+
+bool QuickPanel::on_mouse_down(const platform::MouseButtonEvent& e) {
+    const float top = list_top();
+    if (e.y < top) return false;
+    const auto row = static_cast<std::size_t>((e.y - top) / row_height());
+    if (scroll_ + row >= items_.size()) return true;
+    selected_ = scroll_ + row;
+    ++revision_;
+    if (e.button == platform::MouseButton::Left && on_mouse_accept) on_mouse_accept();
+    return true;
+}
+
+bool QuickPanel::on_wheel(const platform::WheelEvent& e) {
+    if (items_.size() <= visible_rows()) return true;
+    scroll_ = static_cast<std::size_t>(std::clamp(static_cast<long long>(scroll_) - static_cast<long long>(std::lround(e.dy * 3)),
+                                                  0LL, static_cast<long long>(items_.size() - visible_rows())));
+    ++revision_;
+    return true;
+}
+
+void QuickPanel::paint(PaintContext& ctx) {
+    const render::Rect& b = bounds();
+    const EditorTheme& th = ctx.theme;
+    const render::Font& font = measurer_->font();
+    const render::FontMetrics& m = font.metrics();
+    const float pad = std::round(m.cell_width * 0.5F);
+    const float border = std::max(1.0F, std::round(m.cell_width * 0.1F));
+    const float rh = row_height();
+    const float baseline_in_row = std::round(((rh - (m.ascent + m.descent)) / 2) + m.ascent);
+
+    ctx.renderer.push_clip(b);
+    ctx.renderer.fill_rect(b, th.panel_border);
+    ctx.renderer.fill_rect({b.x + border, b.y + border, b.w - (border * 2), b.h - (border * 2)}, th.panel_background);
+    const render::Rect& in = input_->bounds();
+    ctx.renderer.fill_rect({in.x - pad, in.y - pad, in.w + (pad * 2), in.h + (pad * 2)}, th.panel_input_background);
+    EditorTheme input_theme = th;
+    input_theme.background = th.panel_input_background;
+    input_->view().set_theme(input_theme);
+    paint_children(ctx);
+    if (input_doc_->text().empty() && !spec_.placeholder.empty())
+        ctx.glyphs.draw_text(font, spec_.placeholder, in.x + std::round(m.cell_width * 0.5F), in.y + m.ascent, th.dim_text);
+
+    const float text_x = b.x + (pad * 2);
+    if (!message_.empty()) {
+        const float top = in.bottom() + pad;
+        ctx.glyphs.draw_text(font, fit_text(*measurer_, message_, b.w - (pad * 4)), text_x, top + baseline_in_row,
+                             message_error_ ? th.status_error : th.dim_text);
+    }
+    const float top0 = list_top();
+    if (items_.empty()) ctx.glyphs.draw_text(font, spec_.empty_text, text_x, top0 + baseline_in_row, th.dim_text);
+    for (std::size_t row = 0; row < visible_rows(); ++row) {
+        const std::size_t i = scroll_ + row;
+        if (i >= items_.size()) break;
+        const QuickItem& it = items_[i];
+        const float top = top0 + (static_cast<float>(row) * rh);
+        const float baseline = top + baseline_in_row;
+        if (i == selected_) ctx.renderer.fill_rect({b.x + border, top, b.w - (border * 2), rh}, th.list_selected);
+
+        const float hint_w = it.hint.empty() ? 0 : measurer_->layout(it.hint).width;
+        const float label_avail = b.w - (pad * 6) - hint_w;
+        const std::string label = fit_text(*measurer_, it.label, label_avail);
+        ctx.glyphs.draw_text(font, label, text_x, baseline, th.text);
+        // Совпавшие символы — поверх, цветом подсветки (в пределах показанной части).
+        if (!it.match.positions.empty()) {
+            const LineLayout& layout = measurer_->layout(it.label);
+            for (const std::size_t pos : it.match.positions) {
+                if (pos >= label.size() || label.compare(0, pos + 1, it.label, 0, pos + 1) != 0) continue;
+                const std::size_t len = utf8::decode(it.label, pos).len;
+                ctx.glyphs.draw_text(font, it.label.substr(pos, len), text_x + layout.x_of(pos), baseline, th.list_match);
+            }
+        }
+        if (!it.detail.empty()) {
+            const float label_w = measurer_->layout(label).width;
+            const float detail_avail = label_avail - label_w - m.cell_width;
+            if (detail_avail > m.cell_width * 3)
+                ctx.glyphs.draw_text(font, fit_text(*measurer_, it.detail, detail_avail), text_x + label_w + m.cell_width,
+                                     baseline, th.dim_text);
+        }
+        if (!it.hint.empty()) ctx.glyphs.draw_text(font, it.hint, b.right() - hint_w - (pad * 2), baseline, th.dim_text);
+    }
+    ctx.renderer.pop_clip();
+}
+
+}  // namespace b3ed::ui

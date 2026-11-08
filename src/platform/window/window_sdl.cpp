@@ -4,6 +4,7 @@
 #include <SDL3/SDL.h>
 
 #include <format>
+#include <memory>
 #include <utility>
 
 #include "core/assert.hpp"
@@ -85,8 +86,35 @@ std::optional<MouseButton> to_button(Uint8 b) noexcept {
     }
 }
 
+// Результат файлового диалога: SDL зовёт колбэк (возможно, из другого потока) — кладём
+// событие в очередь, указатель на данные — в user.data1, владение забирает translate.
+struct DialogContext {
+    std::uint64_t id;
+    Uint32 event_type;
+};
+
+void SDLCALL dialog_callback(void* userdata, const char* const* files, int /*filter*/) {
+    std::unique_ptr<DialogContext> ctx(static_cast<DialogContext*>(userdata));
+    auto result = std::make_unique<FileDialogEvent>();
+    result->id = ctx->id;
+    if (!files) {
+        result->error = SDL_GetError();
+        if (result->error.empty()) result->error = "file dialog is not available";
+    } else {
+        for (; *files; ++files) result->paths.emplace_back(*files);
+    }
+    SDL_Event e{};
+    e.type = ctx->event_type;
+    e.user.data1 = result.get();
+    if (SDL_PushEvent(&e)) (void)result.release();  // владение — у очереди событий
+}
+
 std::optional<Event> translate(const SDL_Event& e, Uint32 wake_type) {
     if (e.type == wake_type) return WakeEvent{};
+    if (e.type == wake_type + 1) {
+        std::unique_ptr<FileDialogEvent> result(static_cast<FileDialogEvent*>(e.user.data1));
+        return std::move(*result);
+    }
     switch (e.type) {
         case SDL_EVENT_QUIT:
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED: return CloseRequestEvent{};
@@ -199,7 +227,7 @@ Result<Platform> Platform::init() {
     if (!SDL_Init(SDL_INIT_VIDEO)) return sdl_error("cannot initialize video");
     Platform p;
     p.active_ = true;
-    p.wake_event_type_ = SDL_RegisterEvents(1);
+    p.wake_event_type_ = SDL_RegisterEvents(2);  // пробуждение и результат файлового диалога
     if (p.wake_event_type_ == 0) return sdl_error("cannot register wake event");
     return p;
 }
@@ -298,6 +326,24 @@ void Platform::wake() noexcept {
     SDL_Event e{};
     e.type = wake_event_type_;
     SDL_PushEvent(&e);  // потокобезопасно по документации SDL
+}
+
+void Platform::show_file_dialog(const Window& parent, const FileDialogRequest& request) {
+    B3ED_ASSERT(active_);
+    auto* ctx = new DialogContext{request.id, wake_event_type_ + 1};  // NOLINT(cppcoreguidelines-owning-memory): освобождает колбэк
+    const char* location = request.default_location.empty() ? nullptr : request.default_location.c_str();
+    SDL_Window* w = parent.impl_->window;
+    switch (request.kind) {
+        case FileDialogKind::kOpenFile:
+            SDL_ShowOpenFileDialog(dialog_callback, ctx, w, nullptr, 0, location, request.allow_many);
+            break;
+        case FileDialogKind::kOpenFolder:
+            SDL_ShowOpenFolderDialog(dialog_callback, ctx, w, location, false);
+            break;
+        case FileDialogKind::kSaveFile:
+            SDL_ShowSaveFileDialog(dialog_callback, ctx, w, nullptr, 0, location);
+            break;
+    }
 }
 
 std::string Platform::clipboard_text() const {

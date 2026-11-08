@@ -91,6 +91,7 @@ public:
     std::int64_t get_int(std::string_view key) const;
     double get_number(std::string_view key) const;
     std::string get_string(std::string_view key) const;
+    std::vector<std::string> get_strings(std::string_view key) const;  // массив строк
 
     // Проблемы последней загрузки слоёв ("settings.json: "tab_size": expected integer, got string").
     std::vector<std::string> diagnostics() const;

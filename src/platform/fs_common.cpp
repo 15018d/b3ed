@@ -61,6 +61,17 @@ std::optional<std::filesystem::path> config_dir() {
     return std::nullopt;
 }
 
+std::optional<std::filesystem::path> home_dir() {
+    // NOLINTBEGIN(concurrency-mt-unsafe): окружение читается при запуске, до потоков
+#ifdef _WIN32
+    if (const char* profile = std::getenv("USERPROFILE"); profile && *profile) return std::filesystem::path(profile);
+#else
+    if (const char* home = std::getenv("HOME"); home && *home) return std::filesystem::path(home);
+#endif
+    // NOLINTEND(concurrency-mt-unsafe)
+    return std::nullopt;
+}
+
 std::optional<std::filesystem::file_time_type> modification_time(const std::filesystem::path& path) {
     std::error_code ec;
     const auto t = std::filesystem::last_write_time(path, ec);

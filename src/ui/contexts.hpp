@@ -16,6 +16,7 @@
 
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "config/settings.hpp"
@@ -44,6 +45,18 @@ public:
 
 private:
     const config::Settings* settings_;
+};
+
+// Ключи-состояния приложения: ключ → функция, дающая текущее значение (overlay_visible,
+// sidebar_has_focus, ...). Расширяется без новых классов — в том числе плагинами.
+class StateContext final : public ContextProvider {
+public:
+    void add(std::string key, std::function<json::Value()> value);
+    std::optional<bool> evaluate(const ContextCondition& c) const override;
+    std::vector<std::string> keys() const override;
+
+private:
+    std::vector<std::pair<std::string, std::function<json::Value()>>> values_;
 };
 
 }  // namespace b3ed::ui
