@@ -165,43 +165,61 @@ TEST_CASE("keymap: built-in default_keybindings.json is valid") {
     CHECK(default_keybindings_text().find("\"editor.add_next_occurrence\"") != std::string_view::npos);
 }
 
-// Контекст палитры без самой палитры (ей нужен шрифт и GPU): те же ключи.
-class OverlayStub final : public ContextProvider {
-public:
-    bool open = false;
-    std::optional<bool> evaluate(const ContextCondition& c) const override {
-        if (c.key == "overlay_visible") return test_condition(c, json::Value(open));
-        return std::nullopt;
+// Состояния приложения (как в EditorApp): оверлей, боковая панель.
+struct AppState {
+    std::string overlay;  // "" — оверлей закрыт
+    bool sidebar_focus = false;
+    StateContext context;
+    AppState() {
+        context.add("overlay_visible", [this] { return json::Value(!overlay.empty()); });
+        context.add("overlay_name", [this] { return json::Value(overlay); });
+        context.add("sidebar_visible", [] { return json::Value(true); });
+        context.add("sidebar_has_focus", [this] { return json::Value(sidebar_focus); });
+        context.add("folder_open", [] { return json::Value(true); });
     }
-    std::vector<std::string> keys() const override { return {"overlay_visible", "overlay_name"}; }
 };
 
-TEST_CASE("keymap: default bindings use only known context keys; palette keys win while it is open") {
+TEST_CASE("keymap: default bindings use only known context keys; overlay and side bar keys win when active") {
     const commands::CommandRegistry reg = full_registry();
-    OverlayStub overlay;
+    AppState state;
     const EditorContext editor([] { return static_cast<const EditorController*>(nullptr); });
     ContextChain chain;
-    chain.add(overlay);
+    chain.add(state.context);
     chain.add(editor);
     std::vector<std::string> diags;
     Keymap k = default_keymap(&reg, &diags, &chain);
     for (const auto& d : diags) FAIL_CHECK(d);
     CHECK(k.shortcut_for("app.command_palette") == "ctrl+shift+p");
+    json::Object file_menu;
+    file_menu.set("id", "file");
+    CHECK(k.shortcut_for("app.open_menu", file_menu) == "alt+f");
+    CHECK(k.shortcut_for("app.open_folder") == "ctrl+k ctrl+o");
+
+    const auto command_for = [&](std::string_view chord) {
+        const auto m = k.feed(key(chord), &chain);
+        REQUIRE(m.binding);
+        return m.binding->command;
+    };
+    CHECK(command_for("down") == "editor.cursor_down");
+    state.sidebar_focus = true;
+    CHECK(command_for("down") == "sidebar.select_next");
+    CHECK(command_for("enter") == "sidebar.open");
+    CHECK(command_for("left") == "sidebar.collapse");
+    state.sidebar_focus = false;
+    state.overlay = "command_palette";
+    CHECK(command_for("down") == "overlay.select_next");
+    CHECK(command_for("enter") == "overlay.accept");
+    CHECK(command_for("tab") == "overlay.complete");
+    CHECK(command_for("escape") == "overlay.cancel");
+    CHECK(command_for("left") == "editor.cursor_left");  // в поле ввода палитры — обычное движение
+    state.overlay = "menu";
+    CHECK(command_for("left") == "menu.previous");
+    CHECK(command_for("right") == "menu.next");
+
     // Клавиши, перехваченные позже другой командой или отключённые, сочетанием команды не считаются.
     REQUIRE(k.load_json(R"([{"keys": ["ctrl+shift+p"], "command": "editor.select_all"},
                             {"keys": ["f1"], "command": ""}])", "user.json", &reg, diags, &chain));
     CHECK_FALSE(k.shortcut_for("app.command_palette"));
-
-    auto m = k.feed(key("down"), &chain);
-    REQUIRE(m.binding);
-    CHECK(m.binding->command != "palette.select_next");
-    overlay.open = true;
-    for (const auto& [chord, command] : {std::pair{"down", "palette.select_next"}, std::pair{"up", "palette.select_previous"},
-                                         std::pair{"enter", "palette.accept"}, std::pair{"escape", "palette.cancel"}}) {
-        m = k.feed(key(chord), &chain);
-        REQUIRE(m.binding);
-        CHECK(m.binding->command == command);
-    }
 }
 
 TEST_CASE("commands: registry") {

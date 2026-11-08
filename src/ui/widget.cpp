@@ -105,7 +105,7 @@ Widget* focus_target(Widget* w) {
 
 WidgetHost::WidgetHost(std::unique_ptr<Widget> root) : root_(std::move(root)) { root_->set_host(this); }
 
-void WidgetHost::show_overlay(Widget& overlay, std::function<void()> on_outside_click) {
+void WidgetHost::show_overlay(Widget& overlay, OutsideClick on_outside_click) {
     overlay_ = &overlay;
     on_outside_click_ = std::move(on_outside_click);
     overlay.set_host(this);
@@ -143,16 +143,14 @@ bool WidgetHost::mouse_button(const platform::MouseButtonEvent& e) {
         }
         return false;
     }
-    Widget* hit = nullptr;
-    if (overlay_) {
-        hit = overlay_->hit_test(e.x, e.y);
-        if (!hit) {  // клик мимо оверлея — закрыть его и проглотить клик
-            if (on_outside_click_) on_outside_click_();
-            return true;
-        }
-    } else {
-        hit = root_->hit_test(e.x, e.y);
+    Widget* hit = overlay_ ? overlay_->hit_test(e.x, e.y) : nullptr;
+    if (overlay_ && !hit) {
+        // Клик мимо оверлея — закрыть его; поглощён или достаётся тому, что под мышью.
+        const OutsideClick callback = on_outside_click_;  // колбэк может закрыть оверлей
+        if (!callback || callback(e)) return true;
+        if (overlay_) return true;  // оверлей не закрыли — клик не пропускаем
     }
+    if (!hit) hit = root_->hit_test(e.x, e.y);
     if (Widget* target = focus_target(hit)) set_focus(target);
     for (Widget* w = hit; w; w = w->parent()) {
         if (w->on_mouse_down(e)) {
@@ -179,8 +177,10 @@ bool WidgetHost::mouse_move(const platform::MouseMoveEvent& e) {
         captured_->on_mouse_drag(e);
         return true;
     }
-    // Наведение: виджет под мышью (оверлей перекрывает остальное).
-    Widget* hit = overlay_ ? overlay_->hit_test(e.x, e.y) : root_->hit_test(e.x, e.y);
+    // Наведение: виджет под мышью (оверлей перекрывает остальное; мимо оверлея — то, что
+    // под ним: например, полоса меню переключает открытое меню наведением).
+    Widget* hit = overlay_ ? overlay_->hit_test(e.x, e.y) : nullptr;
+    if (!hit) hit = root_->hit_test(e.x, e.y);
     if (hit != hovered_) {
         if (hovered_) hovered_->on_hover_leave();
         hovered_ = hit;

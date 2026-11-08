@@ -32,7 +32,6 @@ struct QuickItem {
     std::string hint = {};     // справа (сочетание клавиш, «folder»)
     FuzzyMatch match = {};     // позиции совпавших символов label
 };
-// NOLINTEND(readability-redundant-member-init)
 
 // Отфильтровать и упорядочить элементы по запросу (по label). Пустой запрос — порядок
 // не меняется; иначе — по убыванию оценки, при равенстве — исходный порядок.
@@ -52,6 +51,7 @@ struct QuickPanelSpec {
     // Tab: новый текст поля (дополнение пути и т. п.); nullopt — ничего не делать.
     std::function<std::optional<std::string>(const QuickItem& item, std::string_view query)> on_complete = {};
 };
+// NOLINTEND(readability-redundant-member-init)
 
 class QuickPanel final : public Widget {
 public:

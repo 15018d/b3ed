@@ -11,7 +11,7 @@
 
 namespace b3ed {
 
-ProjectTree::ProjectTree(std::filesystem::path root, FileFilter filter)
+ProjectTree::ProjectTree(const std::filesystem::path& root, FileFilter filter)
     : root_(std::make_unique<Node>()), filter_(std::move(filter)) {
     std::error_code ec;
     std::filesystem::path abs = std::filesystem::absolute(root, ec).lexically_normal();

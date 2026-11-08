@@ -126,9 +126,11 @@ public:
     Widget& root() noexcept { return *root_; }
     void set_bounds(const render::Rect& r) { root_->set_bounds(r); }
 
-    // ---- оверлей (палитра, диалог): рисуется поверх и получает события первым;
-    // клик мимо вызывает on_outside_click (обычно — закрыть).
-    void show_overlay(Widget& overlay, std::function<void()> on_outside_click);
+    // ---- оверлей (палитра, меню, диалог): рисуется поверх и получает события первым;
+    // клик мимо вызывает on_outside_click (обычно — закрыть). Вернёт true — клик поглощён,
+    // false — после закрытия он достаётся виджету под мышью (щелчок по другому меню).
+    using OutsideClick = std::function<bool(const platform::MouseButtonEvent&)>;
+    void show_overlay(Widget& overlay, OutsideClick on_outside_click);
     void hide_overlay();
     Widget* overlay() const noexcept { return overlay_; }
 
@@ -158,7 +160,7 @@ public:
 private:
     std::unique_ptr<Widget> root_;
     Widget* overlay_ = nullptr;
-    std::function<void()> on_outside_click_;
+    OutsideClick on_outside_click_;
     Widget* focus_ = nullptr;
     Widget* captured_ = nullptr;  // получает протягивание до отпускания кнопки
     Widget* hovered_ = nullptr;   // под мышью (для on_hover_leave)

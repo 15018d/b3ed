@@ -52,6 +52,12 @@ TEST_CASE("buffer: open existing and new files, names") {
     REQUIRE((*n)->save());
     CHECK(read(dir.path() / "new.txt") == "x");
 
+    // Путь хранится абсолютным и нормализованным, как бы его ни передали.
+    const Buffer rel(std::make_shared<Document>(), std::filesystem::path("sub/../x.txt"));
+    REQUIRE(rel.path());
+    CHECK(rel.path()->is_absolute());
+    CHECK(*rel.path() == (std::filesystem::current_path() / "x.txt").lexically_normal());
+
     const Buffer u(std::make_shared<Document>(), 1);
     CHECK(u.name() == "untitled");
     CHECK(Buffer(std::make_shared<Document>(), 3).name() == "untitled 3");

@@ -29,7 +29,7 @@ public:
     // Безымянный (number — «untitled N», 1 — просто «untitled»).
     Buffer(std::shared_ptr<Document> doc, int untitled_number);
     // Файл: doc — загруженное содержимое (пустой документ для ещё не существующего файла).
-    Buffer(std::shared_ptr<Document> doc, std::filesystem::path path);
+    Buffer(std::shared_ptr<Document> doc, const std::filesystem::path& path);
     // Открыть файл с диска; несуществующий — пустой буфер, файл создастся при сохранении.
     static Result<std::unique_ptr<Buffer>> open(const std::filesystem::path& path);
 
@@ -45,8 +45,10 @@ public:
     const std::shared_ptr<Document>& document_ptr() const noexcept { return doc_; }
     const std::optional<std::filesystem::path>& path() const noexcept { return path_; }
     int untitled_number() const noexcept { return untitled_number_; }
-    // Имя для вкладки и заголовка: имя файла или «untitled N».
+    // Имя для вкладки и заголовка: имя файла, заданное имя безымянного («Default Settings»)
+    // или «untitled N».
     std::string name() const;
+    void set_display_name(std::string name) { display_name_ = std::move(name); }
     bool is_modified() const noexcept { return doc_->is_modified(); }
     // Предупреждения загрузки ("looks like a binary file") — показать пользователю.
     const std::string& load_warning() const noexcept { return load_warning_; }
@@ -90,6 +92,7 @@ private:
     std::shared_ptr<Document> doc_;
     std::optional<std::filesystem::path> path_;
     int untitled_number_ = 0;
+    std::string display_name_;  // для безымянных: «Default Settings» и т. п.
     std::optional<std::filesystem::file_time_type> disk_mtime_;  // при последней загрузке/сохранении
     std::string load_warning_;
     AutoSave auto_save_;

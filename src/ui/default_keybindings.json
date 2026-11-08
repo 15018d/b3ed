@@ -74,8 +74,8 @@
     // ---- application
     { "keys": ["ctrl+s"], "command": "app.save" },
     { "keys": ["ctrl+n"], "command": "app.new_file" },
-    { "keys": ["ctrl+w"], "command": "app.close_file" },
     { "keys": ["ctrl+f4"], "command": "app.close_file" },
+    { "keys": ["ctrl+w"], "command": "app.close_file" },
     { "keys": ["ctrl+shift+w"], "command": "app.close_all" },
     { "keys": ["ctrl+shift+t"], "command": "app.reopen_closed_file" },
     { "keys": ["ctrl+shift+tab"], "command": "app.previous_file" },
@@ -96,11 +96,41 @@
     { "keys": ["f1"], "command": "app.command_palette" },
     { "keys": ["ctrl+shift+p"], "command": "app.command_palette" },  // last one is shown in menus
 
-    // ---- command palette: active only while it is open (later bindings win)
-    { "keys": ["down"], "command": "palette.select_next", "context": [{ "key": "overlay_visible" }] },
-    { "keys": ["up"], "command": "palette.select_previous", "context": [{ "key": "overlay_visible" }] },
-    { "keys": ["pagedown"], "command": "palette.page_down", "context": [{ "key": "overlay_visible" }] },
-    { "keys": ["pageup"], "command": "palette.page_up", "context": [{ "key": "overlay_visible" }] },
-    { "keys": ["enter"], "command": "palette.accept", "context": [{ "key": "overlay_visible" }] },
-    { "keys": ["escape"], "command": "palette.cancel", "context": [{ "key": "overlay_visible" }] },
+    { "keys": ["ctrl+o"], "command": "app.open_file" },
+    { "keys": ["ctrl+k", "ctrl+o"], "command": "app.open_folder" },
+    { "keys": ["ctrl+shift+s"], "command": "app.save_as" },
+    { "keys": ["ctrl+b"], "command": "app.toggle_sidebar" },
+    { "keys": ["ctrl+k", "ctrl+b"], "command": "app.toggle_sidebar" },
+    { "keys": ["ctrl+shift+e"], "command": "app.focus_sidebar" },
+    { "keys": ["ctrl+,"], "command": "app.open_settings" },
+    { "keys": ["f10"], "command": "app.open_menu" },
+    { "keys": ["alt+f"], "command": "app.open_menu", "args": { "id": "file" } },
+    { "keys": ["alt+e"], "command": "app.open_menu", "args": { "id": "edit" } },
+    { "keys": ["alt+s"], "command": "app.open_menu", "args": { "id": "selection" } },
+    { "keys": ["alt+v"], "command": "app.open_menu", "args": { "id": "view" } },
+    { "keys": ["alt+p"], "command": "app.open_menu", "args": { "id": "preferences" } },
+    { "keys": ["alt+h"], "command": "app.open_menu", "args": { "id": "help" } },
+
+    // ---- side bar: active while it has keyboard focus
+    { "keys": ["down"], "command": "sidebar.select_next", "context": [{ "key": "sidebar_has_focus" }] },
+    { "keys": ["up"], "command": "sidebar.select_previous", "context": [{ "key": "sidebar_has_focus" }] },
+    { "keys": ["pagedown"], "command": "sidebar.page_down", "context": [{ "key": "sidebar_has_focus" }] },
+    { "keys": ["pageup"], "command": "sidebar.page_up", "context": [{ "key": "sidebar_has_focus" }] },
+    { "keys": ["home"], "command": "sidebar.select_first", "context": [{ "key": "sidebar_has_focus" }] },
+    { "keys": ["end"], "command": "sidebar.select_last", "context": [{ "key": "sidebar_has_focus" }] },
+    { "keys": ["right"], "command": "sidebar.expand", "context": [{ "key": "sidebar_has_focus" }] },
+    { "keys": ["left"], "command": "sidebar.collapse", "context": [{ "key": "sidebar_has_focus" }] },
+    { "keys": ["enter"], "command": "sidebar.open", "context": [{ "key": "sidebar_has_focus" }] },
+    { "keys": ["escape"], "command": "sidebar.focus_editor", "context": [{ "key": "sidebar_has_focus" }] },
+
+    // ---- overlays (command palette, built-in dialogs, menus): active while one is open
+    { "keys": ["down"], "command": "overlay.select_next", "context": [{ "key": "overlay_visible" }] },
+    { "keys": ["up"], "command": "overlay.select_previous", "context": [{ "key": "overlay_visible" }] },
+    { "keys": ["pagedown"], "command": "overlay.page_down", "context": [{ "key": "overlay_visible" }] },
+    { "keys": ["pageup"], "command": "overlay.page_up", "context": [{ "key": "overlay_visible" }] },
+    { "keys": ["enter"], "command": "overlay.accept", "context": [{ "key": "overlay_visible" }] },
+    { "keys": ["tab"], "command": "overlay.complete", "context": [{ "key": "overlay_visible" }] },
+    { "keys": ["escape"], "command": "overlay.cancel", "context": [{ "key": "overlay_visible" }] },
+    { "keys": ["right"], "command": "menu.next", "context": [{ "key": "overlay_name", "operand": "menu" }] },
+    { "keys": ["left"], "command": "menu.previous", "context": [{ "key": "overlay_name", "operand": "menu" }] },
 ]

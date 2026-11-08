@@ -84,7 +84,8 @@ int natural_compare(std::string_view a, std::string_view b) noexcept {
     }
     if (i < a.size()) return 1;
     if (j < b.size()) return -1;
-    return a.compare(b) < 0 ? -1 : (a == b ? 0 : 1);  // при равенстве без регистра — стабильный порядок
+    const int c = a.compare(b);  // при равенстве без регистра — стабильный порядок по байтам
+    return static_cast<int>(c > 0) - static_cast<int>(c < 0);
 }
 
 bool FileFilter::excluded(std::string_view name, bool is_dir) const noexcept {

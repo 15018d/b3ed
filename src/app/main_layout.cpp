@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#include "app/main_layout.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace b3ed::app {
+
+MainLayout::MainLayout(ui::FontMeasurer& measurer)
+    : measurer_(&measurer),
+      menu_bar_(add_child(std::make_unique<ui::MenuBar>(measurer))),
+      sidebar_(add_child(std::make_unique<ui::TreeView>(measurer))),
+      splitter_(add_child(std::make_unique<ui::Splitter>())),
+      group_(add_child(std::make_unique<ui::EditorGroup>(measurer))),
+      status_(add_child(std::make_unique<ui::StatusBar>())) {
+    splitter_->on_drag = [this](float x) { set_sidebar_width(x - bounds().x); };
+    sidebar_->set_visible(false);
+    splitter_->set_visible(false);
+}
+
+void MainLayout::set_menu_bar_visible(bool visible) {
+    if (visible == menu_bar_->visible()) return;
+    menu_bar_->set_visible(visible);
+    layout();
+}
+
+void MainLayout::set_sidebar_visible(bool visible) {
+    if (visible == sidebar_->visible()) return;
+    sidebar_->set_visible(visible);
+    splitter_->set_visible(visible);
+    layout();
+}
+
+void MainLayout::set_sidebar_width(float px) {
+    sidebar_width_ = px;
+    layout();
+}
+
+void MainLayout::layout() {
+    const render::Rect& b = bounds();
+    const float cell = measurer_->cell_width();
+    float top = b.y;
+    if (menu_bar_->visible()) {
+        const float mh = menu_bar_->preferred_height();
+        menu_bar_->set_bounds({b.x, top, b.w, mh});
+        top += mh;
+    }
+    const float sh = std::round(measurer_->line_height() * 1.25F);
+    const float middle_h = std::max(0.0F, b.bottom() - sh - top);
+    status_->set_bounds({b.x, b.bottom() - sh, b.w, sh});
+    float left = b.x;
+    if (sidebar_->visible()) {
+        // Ширина: не уже 10 ячеек и не шире, чем оставляет редактору 20 ячеек.
+        sidebar_width_ = std::round(std::clamp(sidebar_width_, cell * 10, std::max(cell * 10, b.w - (cell * 20))));
+        const float split = std::max(2.0F, std::round(cell * 0.35F));
+        sidebar_->set_bounds({left, top, sidebar_width_, middle_h});
+        splitter_->set_bounds({left + sidebar_width_, top, split, middle_h});
+        left += sidebar_width_ + split;
+    }
+    group_->set_bounds({left, top, std::max(0.0F, b.right() - left), middle_h});
+}
+
+}  // namespace b3ed::app

@@ -3,29 +3,64 @@
 
 #pragma once
 // Команды уровня приложения (не конкретного редактора): имена и заголовки.
-// Обработчики регистрирует приложение; список здесь — чтобы кеймап по умолчанию и
-// палитру можно было проверить тестами без запуска GUI.
+// Обработчики регистрирует приложение; список здесь — чтобы кеймап, меню и палитру
+// по умолчанию можно было проверить тестами без запуска GUI.
 
-#define B3ED_APP_COMMANDS(X)                                                    \
-    X(Save, "app.save", "Save")                                                 \
-    X(Quit, "app.quit", "Quit")                                                 \
-    X(ZoomIn, "app.zoom_in", "Zoom In")                                         \
-    X(ZoomOut, "app.zoom_out", "Zoom Out")                                      \
-    X(ZoomReset, "app.zoom_reset", "Reset Zoom")                                \
-    X(ReloadConfig, "app.reload_config", "Reload Settings and Key Bindings")    \
-    X(ToggleAutoSave, "app.toggle_auto_save", "Toggle Auto Save")               \
-    X(NewFile, "app.new_file", "New File")                                      \
-    X(CloseFile, "app.close_file", "Close File")                                \
-    X(CloseAll, "app.close_all", "Close All Files")                             \
-    X(SaveAll, "app.save_all", "Save All")                                      \
-    X(NextFile, "app.next_file", "Next Tab")                                    \
-    X(PreviousFile, "app.previous_file", "Previous Tab")                        \
-    X(SelectFile, "app.select_file", "Go to Tab")                               \
-    X(ReopenClosed, "app.reopen_closed_file", "Reopen Closed File")             \
-    X(CommandPalette, "app.command_palette", "Show Command Palette")            \
-    X(PaletteNext, "palette.select_next", "Palette: Select Next")               \
-    X(PalettePrevious, "palette.select_previous", "Palette: Select Previous")   \
-    X(PalettePageDown, "palette.page_down", "Palette: Page Down")               \
-    X(PalettePageUp, "palette.page_up", "Palette: Page Up")                     \
-    X(PaletteAccept, "palette.accept", "Palette: Run Selected Command")         \
-    X(PaletteCancel, "palette.cancel", "Palette: Close")
+#define B3ED_APP_COMMANDS(X)                                                        \
+    /* файлы */                                                                     \
+    X(NewFile, "app.new_file", "New File")                                          \
+    X(OpenFile, "app.open_file", "Open File...")                                    \
+    X(OpenFolder, "app.open_folder", "Open Folder...")                              \
+    X(CloseFolder, "app.close_folder", "Close Folder")                              \
+    X(Save, "app.save", "Save")                                                     \
+    X(SaveAs, "app.save_as", "Save As...")                                          \
+    X(SaveAll, "app.save_all", "Save All")                                          \
+    X(ToggleAutoSave, "app.toggle_auto_save", "Toggle Auto Save")                   \
+    X(CloseFile, "app.close_file", "Close File")                                    \
+    X(CloseAll, "app.close_all", "Close All Files")                                 \
+    X(ReopenClosed, "app.reopen_closed_file", "Reopen Closed File")                 \
+    X(Quit, "app.quit", "Quit")                                                     \
+    /* вкладки */                                                                   \
+    X(NextFile, "app.next_file", "Next Tab")                                        \
+    X(PreviousFile, "app.previous_file", "Previous Tab")                            \
+    X(SelectFile, "app.select_file", "Go to Tab")                                   \
+    /* вид */                                                                       \
+    X(CommandPalette, "app.command_palette", "Show Command Palette")                \
+    X(ToggleSidebar, "app.toggle_sidebar", "Toggle Side Bar")                       \
+    X(FocusSidebar, "app.focus_sidebar", "Focus Side Bar")                          \
+    X(RefreshFolder, "app.refresh_folder", "Refresh Folder")                        \
+    X(RevealInSidebar, "app.reveal_in_sidebar", "Reveal in Side Bar")               \
+    X(ToggleMenuBar, "app.toggle_menu_bar", "Toggle Menu Bar")                      \
+    X(OpenMenu, "app.open_menu", "Open Menu")                                       \
+    X(ZoomIn, "app.zoom_in", "Zoom In")                                             \
+    X(ZoomOut, "app.zoom_out", "Zoom Out")                                          \
+    X(ZoomReset, "app.zoom_reset", "Reset Zoom")                                    \
+    /* настройки */                                                                 \
+    X(OpenSettings, "app.open_settings", "Preferences: Settings")                   \
+    X(OpenDefaultSettings, "app.open_default_settings", "Preferences: Default Settings") \
+    X(OpenKeybindings, "app.open_keybindings", "Preferences: Key Bindings")         \
+    X(OpenDefaultKeybindings, "app.open_default_keybindings", "Preferences: Default Key Bindings") \
+    X(OpenMenuFile, "app.open_menu_file", "Preferences: Menu")                      \
+    X(ReloadConfig, "app.reload_config", "Reload Settings and Key Bindings")        \
+    X(About, "app.about", "About b3ed")                                             \
+    /* оверлеи: палитра, диалоги, меню (активны, пока оверлей открыт) */            \
+    X(OverlayNext, "overlay.select_next", "Overlay: Select Next")                   \
+    X(OverlayPrevious, "overlay.select_previous", "Overlay: Select Previous")       \
+    X(OverlayPageDown, "overlay.page_down", "Overlay: Page Down")                   \
+    X(OverlayPageUp, "overlay.page_up", "Overlay: Page Up")                         \
+    X(OverlayAccept, "overlay.accept", "Overlay: Accept")                           \
+    X(OverlayComplete, "overlay.complete", "Overlay: Complete")                     \
+    X(OverlayCancel, "overlay.cancel", "Overlay: Close")                            \
+    X(MenuNext, "menu.next", "Menu: Next Menu")                                     \
+    X(MenuPrevious, "menu.previous", "Menu: Previous Menu")                         \
+    /* боковая панель (активны, пока она в фокусе) */                               \
+    X(SidebarNext, "sidebar.select_next", "Side Bar: Select Next")                  \
+    X(SidebarPrevious, "sidebar.select_previous", "Side Bar: Select Previous")      \
+    X(SidebarPageDown, "sidebar.page_down", "Side Bar: Page Down")                  \
+    X(SidebarPageUp, "sidebar.page_up", "Side Bar: Page Up")                        \
+    X(SidebarFirst, "sidebar.select_first", "Side Bar: Select First")               \
+    X(SidebarLast, "sidebar.select_last", "Side Bar: Select Last")                  \
+    X(SidebarExpand, "sidebar.expand", "Side Bar: Expand")                          \
+    X(SidebarCollapse, "sidebar.collapse", "Side Bar: Collapse")                    \
+    X(SidebarOpen, "sidebar.open", "Side Bar: Open")                                \
+    X(SidebarFocusEditor, "sidebar.focus_editor", "Side Bar: Back to Editor")

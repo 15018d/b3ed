@@ -196,4 +196,29 @@ tabs tabs_quit '' 'h.txt i.txt' text:I ctrl+Tab text:H ctrl+q sleep:0.3 &&
 tabs tabs_auto_save '{ "auto_save": "on_focus_change" }' 'j.txt k.txt' text:K ctrl+Tab sleep:0.5 &&
     expect_tab tabs_auto_save k.txt 'K' && expect_tab tabs_auto_save j.txt - && finish tabs_auto_save ctrl+q
 
+
+# ---- диалоги, папка проекта, меню (встроенный диалог: результат не зависит от портала)
+BUILTIN='{ "file_dialogs": "builtin" }'
+
+# Ctrl+O: в каталоге текущего файла набираем начало имени — Enter открывает.
+mkdir -p "$WORK/open_dialog" && printf 'old' > "$WORK/open_dialog/b.txt"
+tabs open_dialog "$BUILTIN" 'a.txt' ctrl+o text:b.t sleep:0.2 Return text:B ctrl+s sleep:0.3 &&
+    expect_tab open_dialog b.txt 'Bold' && finish open_dialog ctrl+q
+
+# Ctrl+S в безымянном файле — «Сохранить как»: стираем предложенное имя, вводим своё.
+tabs save_as "$BUILTIN" '.' ctrl+n text:hello ctrl+s sleep:0.2 \
+    BackSpace BackSpace BackSpace BackSpace BackSpace BackSpace BackSpace BackSpace BackSpace BackSpace BackSpace BackSpace \
+    text:note.txt sleep:0.2 Return sleep:0.3 &&
+    expect_tab save_as note.txt 'hello' && finish save_as ctrl+q
+
+# Дерево проекта с клавиатуры: фокус (Ctrl+Shift+E), вниз к каталогу, раскрыть, открыть файл.
+mkdir -p "$WORK/folder_tree/sub" && : > "$WORK/folder_tree/sub/c.txt" && : > "$WORK/folder_tree/a.txt"
+tabs folder_tree '' '.' ctrl+shift+e Down Right Down Return text:C ctrl+s sleep:0.3 &&
+    expect_tab folder_tree sub/c.txt 'C' && expect_tab folder_tree a.txt '' && finish folder_tree ctrl+q
+
+# Меню с клавиатуры: Alt+F, вниз до «Save» (разделители пропускаются), Enter. Набранная при
+# открытом меню буква в редактор не попадает.
+tabs menu_keys '' 'x.txt' text:X alt+f text:z Down Down Down Down sleep:0.2 Return sleep:0.3 &&
+    expect_tab menu_keys x.txt 'X' && finish menu_keys ctrl+q
+
 exit $failed

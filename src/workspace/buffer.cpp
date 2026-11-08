@@ -18,6 +18,14 @@ std::uint64_t next_id() {
     return ++counter;
 }
 
+// Пути буферов — абсолютные и нормализованные: от них считаются заголовки, дерево
+// проекта, диалоги; текущий каталог процесса не должен влиять на смысл пути.
+std::filesystem::path absolute_path(const std::filesystem::path& p) {
+    std::error_code ec;
+    const std::filesystem::path abs = std::filesystem::absolute(p, ec);
+    return (ec ? p : abs).lexically_normal();
+}
+
 }  // namespace
 
 Buffer::Buffer(std::shared_ptr<Document> doc, int untitled_number)
@@ -25,8 +33,8 @@ Buffer::Buffer(std::shared_ptr<Document> doc, int untitled_number)
     connect_document();
 }
 
-Buffer::Buffer(std::shared_ptr<Document> doc, std::filesystem::path path)
-    : id_(next_id()), doc_(std::move(doc)), path_(std::move(path)) {
+Buffer::Buffer(std::shared_ptr<Document> doc, const std::filesystem::path& path)
+    : id_(next_id()), doc_(std::move(doc)), path_(absolute_path(path)) {
     disk_mtime_ = fs::modification_time(*path_);
     connect_document();
 }
@@ -56,6 +64,7 @@ void Buffer::connect_document() {
 
 std::string Buffer::name() const {
     if (path_) return fs::to_utf8(path_->filename());
+    if (!display_name_.empty()) return display_name_;
     return untitled_number_ <= 1 ? std::string("untitled") : std::format("untitled {}", untitled_number_);
 }
 
@@ -71,9 +80,10 @@ Status Buffer::save() {
 
 Status Buffer::save_as(const std::filesystem::path& path) {
     if (auto st = save_document(*doc_, path); !st) return st;
-    path_ = path;
+    path_ = absolute_path(path);
     untitled_number_ = 0;
-    after_save(path);
+    display_name_.clear();
+    after_save(*path_);
     return {};
 }
 

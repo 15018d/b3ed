@@ -132,12 +132,14 @@ using Event = std::variant<KeyEvent, TextInputEvent, TextEditingEvent, MouseButt
 
 enum class FileDialogKind : std::uint8_t { kOpenFile, kOpenFolder, kSaveFile };
 
+// NOLINTBEGIN(readability-redundant-member-init): явные «= {}» нужны GCC для designated init
 struct FileDialogRequest {
     FileDialogKind kind = FileDialogKind::kOpenFile;
     std::uint64_t id = 0;               // вернётся в FileDialogEvent
     std::string default_location = {};  // UTF-8: каталог или предлагаемый файл
     bool allow_many = false;            // несколько файлов (kOpenFile)
 };
+// NOLINTEND(readability-redundant-member-init)
 
 // --------------------------------------------------------------------- окно
 

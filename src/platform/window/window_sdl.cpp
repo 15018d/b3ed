@@ -106,7 +106,8 @@ void SDLCALL dialog_callback(void* userdata, const char* const* files, int /*fil
     SDL_Event e{};
     e.type = ctx->event_type;
     e.user.data1 = result.get();
-    if (SDL_PushEvent(&e)) (void)result.release();  // владение — у очереди событий
+    if (!SDL_PushEvent(&e)) return;  // очередь не приняла — result освободится здесь
+    [[maybe_unused]] const FileDialogEvent* owned_by_queue = result.release();  // освободит translate()
 }
 
 std::optional<Event> translate(const SDL_Event& e, Uint32 wake_type) {

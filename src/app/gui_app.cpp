@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The b3ed Authors
 
-// Приложение: окно с группой вкладок, строкой состояния и палитрой команд.
-// Сшивает платформу (окно, события, буфер обмена), буферы (Workspace), дерево виджетов,
-// кеймап, команды, настройки и автосохранение. Сплиты — следующая веха.
+// Приложение: окно с меню, деревом проекта, вкладками, строкой состояния и оверлеями
+// (палитра команд, встроенные диалоги, выпадающие меню). Сшивает платформу, буферы
+// (Workspace), папку проекта (ProjectTree), дерево виджетов, кеймап, меню, команды,
+// настройки и автосохранение. Без сети и телеметрии — никогда.
 
 #include "app/gui_app.hpp"
 
@@ -17,6 +18,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include "app/main_layout.hpp"
 #include "config/settings.hpp"
 #include "config/settings_file.hpp"
 #include "core/document.hpp"
@@ -31,15 +33,17 @@
 #include "render/text/font_set.hpp"
 #include "render/text/glyph_cache.hpp"
 #include "ui/app_commands.hpp"
-#include "ui/command_palette.hpp"
 #include "ui/contexts.hpp"
 #include "ui/editor_commands.hpp"
 #include "ui/editor_group.hpp"
 #include "ui/editor_widget.hpp"
 #include "ui/font_measurer.hpp"
 #include "ui/keymap.hpp"
-#include "ui/status_bar.hpp"
+#include "ui/menu.hpp"
+#include "ui/path_picker.hpp"
+#include "ui/quick_panel.hpp"
 #include "ui/widget.hpp"
+#include "workspace/project_tree.hpp"
 #include "workspace/workspace.hpp"
 
 namespace b3ed::app {
@@ -50,15 +54,16 @@ using namespace std::chrono_literals;
 
 constexpr auto kConfirmWindow = 3s;  // повторное нажатие подтверждает потерю правок
 constexpr std::size_t kMaxPrimarySelection = std::size_t{1} << 20;
+constexpr std::size_t kMaxRecentCommands = 20;
 
 constexpr std::string_view kWelcome =
     "b3ed — be free editor\n"
     "\n"
-    "Usage: b3ed [file...] [--font <name|path>] [--font-size <px>]\n"
+    "Usage: b3ed [file or folder...] [--font <name|path>] [--font-size <px>]\n"
     "\n"
-    "Ctrl+Shift+P command palette · Ctrl+N new file · Ctrl+W close · Ctrl+Tab next tab\n"
-    "Ctrl+S save · Ctrl+Z / Ctrl+Shift+Z undo / redo · Ctrl+D next occurrence\n"
-    "Ctrl+Alt+Up/Down add cursor · Ctrl+= / Ctrl+- zoom · Ctrl+Q quit\n";
+    "Ctrl+Shift+P command palette · Ctrl+O open file · Ctrl+K Ctrl+O open folder · Ctrl+B side bar\n"
+    "Ctrl+N new file · Ctrl+S save · Ctrl+Shift+S save as · Ctrl+W close · Ctrl+Tab next tab\n"
+    "Ctrl+Z / Ctrl+Shift+Z undo / redo · Ctrl+D next occurrence · Ctrl+Q quit\n";
 
 // Опции редактора из настроек (+ определение отступов по содержимому файла).
 ui::EditorOptions editor_options_from_settings(const TextSnapshot& text, const config::Settings& s) {
@@ -71,6 +76,11 @@ ui::EditorOptions editor_options_from_settings(const TextSnapshot& text, const c
         .scroll_beyond_last_line = s.get_bool("scroll_past_end"),
         .word_wrap = s.get_bool("word_wrap"),
     };
+}
+
+FileFilter file_filter_from_settings(const config::Settings& s) {
+    return FileFilter{.folder_exclude = s.get_strings("folder_exclude_patterns"),
+                      .file_exclude = s.get_strings("file_exclude_patterns")};
 }
 
 // Буфер обмена ОС для редакторов.
@@ -102,29 +112,6 @@ private:
     Clock::time_point last_ = start_;
 };
 
-// Корень окна: группа вкладок сверху, строка состояния снизу.
-class MainLayout final : public ui::Widget {
-public:
-    explicit MainLayout(ui::FontMeasurer& measurer)
-        : measurer_(&measurer), group_(add_child(std::make_unique<ui::EditorGroup>(measurer))),
-          status_(add_child(std::make_unique<ui::StatusBar>())) {}
-
-    ui::EditorGroup& group() noexcept { return *group_; }
-    ui::StatusBar& status_bar() noexcept { return *status_; }
-
-    void layout() override {
-        const render::Rect& b = bounds();
-        const float sh = std::round(measurer_->line_height() * 1.25F);
-        group_->set_bounds({b.x, b.y, b.w, std::max(0.0F, b.h - sh)});
-        status_->set_bounds({b.x, b.bottom() - sh, b.w, sh});
-    }
-
-private:
-    ui::FontMeasurer* measurer_;
-    ui::EditorGroup* group_;
-    ui::StatusBar* status_;
-};
-
 class EditorApp {
 public:
     EditorApp(platform::Platform& platform, platform::Window& window, render::Renderer& renderer,
@@ -139,36 +126,36 @@ public:
           clipboard_(platform),
           options_(std::move(options)),
           trace_(trace) {
-        auto root = std::make_unique<MainLayout>(measurer_);
-        layout_ = root.get();
-        group_ = &root->group();
-        host_ = std::make_unique<ui::WidgetHost>(std::move(root));
-        group_->set_tab_provider([this](const ui::EditorWidget& e) { return tab_info(e); });
-        group_->on_close_requested = [this](ui::EditorWidget& e) { close_view(e); };
-        group_->on_new_requested = [this] { new_file(); };
-        palette_ = std::make_unique<ui::CommandPalette>(registry_, keymap_, measurer_, glyphs_, clipboard_);
-        palette_->on_mouse_accept = [this](const std::string& name) { pending_command_ = name; };
-
+        build_widgets();
         settings_changed_ = settings_->on_change().connect([this](const std::vector<std::string>& keys) {
             apply_settings(keys);
         });
         if (options_.settings_file) settings_mtime_ = fs::modification_time(*options_.settings_file);
         configure_auto_save();
+        layout_->set_menu_bar_visible(settings_->get_bool("menu_bar"));
+        layout_->set_sidebar_width(static_cast<float>(settings_->get_int("sidebar_width")) * window_->display_scale());
 
         const auto st = ui::register_editor_commands(registry_, [this] { return active_editor(); });
         B3ED_VERIFY_MSG(st.has_value(), "editor commands registered twice");
         register_app_commands();
-        // Порядок цепочки не важен: ключи у провайдеров не пересекаются.
-        contexts_.add(*palette_);
-        contexts_.add(editor_context_);
-        contexts_.add(settings_context_);
+        register_contexts();
         load_keymap();
+        load_menu();
 
         layout();
-        for (const auto& file : options_.files) open_file(file);
-        if (workspace_.buffers().empty()) open_view(workspace_.new_untitled(options_.files.empty() ? kWelcome : ""));
+        // Аргументы: файлы — вкладками (активна последняя), каталог — папкой проекта.
+        for (const auto& path : options_.files) {
+            std::error_code ec;
+            if (std::filesystem::is_directory(path, ec)) {
+                open_folder(path);
+            } else {
+                open_file(path);
+            }
+        }
+        if (workspace_.buffers().empty() && !project_) open_view(workspace_.new_untitled(kWelcome));
         if (ui::EditorWidget* e = group_->active())
             e->controller().scroll_to(0, options_.scroll_lines * measurer_.line_height());
+        host_->set_focus(group_->active());
 
         for (const std::string& cmd : options_.exec) run_exec(cmd);
         window_->start_text_input();
@@ -201,14 +188,66 @@ public:
     }
 
 private:
-    // ---- буферы и виды
+    // ================================================================ виджеты
+    void build_widgets() {
+        auto root = std::make_unique<MainLayout>(measurer_);
+        layout_ = root.get();
+        group_ = &root->group();
+        host_ = std::make_unique<ui::WidgetHost>(std::move(root));
+        group_->set_tab_provider([this](const ui::EditorWidget& e) { return tab_info(e); });
+        group_->on_close_requested = [this](ui::EditorWidget& e) { close_view(e); };
+        group_->on_new_requested = [this] { new_file(); };
+
+        quick_ = std::make_unique<ui::QuickPanel>(measurer_, glyphs_, clipboard_);
+        quick_->on_mouse_accept = [this] { pending_overlay_accept_ = true; };
+        popup_ = std::make_unique<ui::MenuPopup>(measurer_);
+        popup_->on_activate = [this](std::size_t) { pending_overlay_accept_ = true; };
+
+        ui::MenuBar& bar = layout_->menu_bar();
+        bar.on_click = [this](std::size_t i) { menu_open_ && *menu_open_ == i ? close_overlay() : open_menu(i, false); };
+        bar.on_caption_hover = [this](std::size_t i) {
+            if (menu_open_ && *menu_open_ != i) open_menu(i, false);  // открытое меню следует за мышью
+        };
+
+        ui::TreeView& tree = layout_->sidebar();
+        tree.on_toggle = [this](std::size_t i) { sidebar_toggle(i); };
+        tree.on_activate = [this](std::size_t i) { sidebar_open(i); };
+    }
+
+    void register_contexts() {
+        state_context_.add("overlay_visible", [this] { return json::Value(!overlay_name().empty()); });
+        state_context_.add("overlay_name", [this] { return json::Value(overlay_name()); });
+        state_context_.add("sidebar_visible", [this] { return json::Value(layout_->sidebar_visible()); });
+        state_context_.add("sidebar_has_focus", [this] { return json::Value(host_->focus() == &layout_->sidebar()); });
+        state_context_.add("folder_open", [this] { return json::Value(project_ != nullptr); });
+        // Порядок цепочки не важен: ключи у провайдеров не пересекаются.
+        contexts_.add(state_context_);
+        contexts_.add(editor_context_);
+        contexts_.add(settings_context_);
+    }
+
+    std::string overlay_name() const {
+        if (menu_open_) return "menu";
+        if (quick_->is_open()) return quick_->name();
+        return {};
+    }
+
+    void layout() {
+        const render::Rect window{0, 0, static_cast<float>(window_->pixel_width()),
+                                  static_cast<float>(window_->pixel_height())};
+        host_->set_bounds(window);
+        if (quick_->is_open()) quick_->place(window);
+        if (menu_open_) place_menu_popup();
+    }
+
+    // ================================================================ буферы и виды
     Buffer* buffer_of(const ui::EditorWidget* view) const {
         const auto it = buffer_of_.find(view);
         return it == buffer_of_.end() ? nullptr : it->second;
     }
 
     // Редактор, к которому применяются команды editor.*: в фокусе (вкладка или поле ввода
-    // палитры), иначе активная вкладка; nullptr — вкладок нет.
+    // быстрой панели), иначе активная вкладка; nullptr — вкладок нет.
     ui::EditorController* active_editor() {
         if (auto* w = dynamic_cast<ui::EditorWidget*>(host_->focus())) return &w->controller();
         ui::EditorWidget* active = group_->active();
@@ -225,14 +264,8 @@ private:
 
     // Новый вид буфера — вкладкой в группе (активной).
     ui::EditorWidget& open_view(Buffer& b) {
-        if (!saved_connections_.contains(b.id())) {
-            saved_connections_[b.id()] = b.on_saved().connect([this](const std::filesystem::path& path) {
-                // Правим settings.json в самом b3ed — применяем сразу, не дожидаясь смены фокуса.
-                std::error_code ec;
-                if (options_.settings_file && std::filesystem::equivalent(path, *options_.settings_file, ec))
-                    reload_config(true);
-            });
-        }
+        if (!saved_connections_.contains(b.id()))
+            saved_connections_[b.id()] = b.on_saved().connect([this](const std::filesystem::path& path) { on_saved(path); });
         auto editor = std::make_unique<ui::EditorWidget>(
             b.document_ptr(), measurer_, clipboard_, glyphs_,
             editor_options_from_settings(b.document().text(), *settings_));
@@ -241,6 +274,15 @@ private:
         buffer_of_[view] = &b;  // до add: группа сразу спросит заголовок вкладки
         group_->add(std::move(editor));
         return *view;
+    }
+
+    // Сохранён файл: settings.json и т. п. применяются сразу, дерево видит новые файлы.
+    void on_saved(const std::filesystem::path& path) {
+        std::error_code ec;
+        if (options_.settings_file && std::filesystem::equivalent(path, *options_.settings_file, ec)) reload_config(true);
+        if (const auto file = keybindings_file(); file && std::filesystem::equivalent(path, *file, ec)) reload_config(true);
+        if (const auto file = menu_file(); file && std::filesystem::equivalent(path, *file, ec)) load_menu();
+        if (project_ && !project_->reveal(path)) project_->refresh();
     }
 
     // Открыть файл (уже открытый — переключиться на его вкладку).
@@ -274,11 +316,13 @@ private:
             saved_connections_.erase(b->id());
             workspace_.close(*b);
         }
+        if (!host_->focus() && !overlay_open()) host_->set_focus(group_->active());
     }
 
     void remove_view(ui::EditorWidget& view) {
         if (last_focused_view_ == &view) last_focused_view_ = nullptr;
         if (focus_before_blur_ == &view) focus_before_blur_ = nullptr;
+        if (focus_before_menu_ == &view) focus_before_menu_ = nullptr;
         if (last_primary_owner_ == &view.controller()) last_primary_owner_ = nullptr;
         (void)group_->remove(view);  // активной становится последняя использованная
         buffer_of_.erase(&view);
@@ -316,8 +360,8 @@ private:
     }
 
     // Сочетание команды для подсказок ("Ctrl+W") или, если его нет, её заголовок.
-    std::string key_hint(std::string_view command) const {
-        if (auto keys = keymap_.shortcut_for(command)) return ui::display_keys(*keys);
+    std::string key_hint(std::string_view command, const json::Object& args = {}) const {
+        if (auto keys = keymap_.shortcut_for(command, args)) return ui::display_keys(*keys);
         const commands::CommandInfo* info = registry_.find(command);
         return info ? std::format("\"{}\"", info->title) : std::string(command);
     }
@@ -341,14 +385,105 @@ private:
         return info;
     }
 
-    void layout() {
-        const render::Rect window{0, 0, static_cast<float>(window_->pixel_width()),
-                                  static_cast<float>(window_->pixel_height())};
-        host_->set_bounds(window);
-        if (palette_->is_open()) palette_->place(window);
+    // ================================================================ папка проекта
+    void open_folder(const std::filesystem::path& path) {
+        std::error_code ec;
+        if (!std::filesystem::is_directory(path, ec)) {
+            report_problem(std::format("{}: not a folder", fs::to_utf8(path)));
+            return;
+        }
+        project_ = std::make_unique<ProjectTree>(path, file_filter_from_settings(*settings_));
+        sidebar_key_ = {};
+        layout_->set_sidebar_visible(true);
+        set_status(std::format("Opened folder {}", project_->root().name), false);
     }
 
-    // ---- события
+    void close_folder() {
+        if (!project_) return;
+        if (host_->focus() == &layout_->sidebar()) host_->set_focus(group_->active());
+        project_.reset();
+        layout_->set_sidebar_visible(false);
+        sidebar_key_ = {};
+    }
+
+    ProjectTree::Node* sidebar_node(std::size_t row) const {
+        if (!project_) return nullptr;
+        const auto& rows = project_->rows();
+        return row < rows.size() ? rows[row] : nullptr;
+    }
+
+    // Строки дерева — из модели; перестраиваются, только если модель или активный файл изменились.
+    void update_sidebar() {
+        ui::TreeView& tree = layout_->sidebar();
+        const Buffer* active = active_buffer();
+        const std::filesystem::path active_path = active && active->path() ? *active->path() : std::filesystem::path();
+        const SidebarKey key{project_ ? project_->revision() : 0, project_.get(), active_path};
+        if (key == sidebar_key_) return;
+        sidebar_key_ = key;
+        if (!project_) {
+            tree.set_rows({});
+            std::vector<std::string> hint{"No folder opened."};
+            hint.push_back(std::format("Open Folder: {}", key_hint("app.open_folder")));
+            tree.set_empty_hint(std::move(hint));
+            return;
+        }
+        std::vector<ui::TreeRow> rows;
+        for (const ProjectTree::Node* n : project_->rows()) {
+            rows.push_back({.depth = n->depth, .label = n->name, .expandable = n->is_dir, .expanded = n->expanded,
+                            .current = !n->is_dir && !active_path.empty() && n->path == active_path});
+        }
+        tree.set_rows(std::move(rows));
+    }
+
+    void sidebar_toggle(std::size_t row) {
+        if (ProjectTree::Node* n = sidebar_node(row); n && n->is_dir) {
+            project_->toggle(*n);
+            if (!n->error.empty()) set_status(n->error, true);
+        }
+    }
+
+    // Enter/щелчок: каталог — раскрыть/свернуть, файл — открыть и перейти в него.
+    void sidebar_open(std::size_t row) {
+        const ProjectTree::Node* n = sidebar_node(row);
+        if (!n) return;
+        if (n->is_dir) {
+            sidebar_toggle(row);
+            return;
+        }
+        open_file(n->path);
+        host_->set_focus(group_->active());
+    }
+
+    void focus_sidebar() {
+        if (!layout_->sidebar_visible()) layout_->set_sidebar_visible(true);
+        ui::TreeView& tree = layout_->sidebar();
+        update_sidebar();
+        if (!tree.selected() && !tree.rows().empty()) {
+            // Выделить текущий файл (или корень).
+            std::size_t index = 0;
+            for (std::size_t i = 0; i < tree.rows().size(); ++i)
+                if (tree.rows()[i].current) index = i;
+            tree.select(index);
+        }
+        host_->set_focus(&tree);
+    }
+
+    void reveal_in_sidebar() {
+        const Buffer* b = active_buffer();
+        if (!project_ || !b || !b->path()) return;
+        const ProjectTree::Node* node = project_->reveal(*b->path());
+        if (!node) {
+            set_status(std::format("{} is not in the open folder", b->name()), true);
+            return;
+        }
+        layout_->set_sidebar_visible(true);
+        update_sidebar();
+        const auto& rows = project_->rows();
+        if (const auto it = std::ranges::find(rows, node); it != rows.end())
+            layout_->sidebar().select(static_cast<std::size_t>(it - rows.begin()));
+    }
+
+    // ================================================================ события
     void handle(const platform::Event& ev) {
         using namespace platform;
         if (std::holds_alternative<KeyEvent>(ev) || std::holds_alternative<TextInputEvent>(ev) ||
@@ -379,17 +514,22 @@ private:
         } else if (const auto* w = std::get_if<WheelEvent>(&ev)) {
             host_->wheel(*w);
         } else if (const auto* d = std::get_if<DropFileEvent>(&ev)) {
-            if (palette_->is_open()) close_palette();
-            open_file(fs::from_utf8(d->path));
+            close_overlay();
+            const std::filesystem::path path = fs::from_utf8(d->path);
+            std::error_code ec;
+            std::filesystem::is_directory(path, ec) ? open_folder(path) : open_file(path);
+        } else if (const auto* r = std::get_if<FileDialogEvent>(&ev)) {
+            on_file_dialog(*r);
         }
     }
 
     void on_window_focus(bool gained) {
         if (gained) {
-            // Фокус возвращается туда, где был; конфиг могли поправить в другом окне.
+            // Фокус возвращается туда, где был; конфиг и файлы могли поправить снаружи.
             host_->set_focus(focus_before_blur_ ? focus_before_blur_ : group_->active());
             focus_before_blur_ = nullptr;
             reload_config(false);
+            if (project_) project_->refresh();
         } else {
             // Без фокуса окна каретка не мигает (процессор спит) и не рисуется.
             focus_before_blur_ = host_->focus();
@@ -426,7 +566,7 @@ private:
         if (auto st = registry_.execute(name, args); !st) set_status(st.error().message, true);
     }
 
-    // --exec: "имя", "имя {json-аргументы}" или "type:текст" (набор текста в активный редактор).
+    // --exec: "имя", "имя {json-аргументы}" или "type:текст" (набор текста в элемент с фокусом).
     void run_exec(std::string_view spec) {
         if (spec.starts_with("type:")) {
             host_->text(spec.substr(5));
@@ -446,100 +586,495 @@ private:
         execute(name, args);
     }
 
-    // Команды приложения (имена и заголовки — в ui/app_commands.hpp: по ним проверяются
-    // кеймап и палитра).
-    void register_app_commands() {
-        const auto title_of = [](std::string_view name) {
+    // ================================================================ команды приложения
+    // Имена и заголовки — в ui/app_commands.hpp: по ним проверяются кеймап, меню и палитра.
+    static std::string_view app_command_title(std::string_view name) {
 #define B3ED_TITLE(id, n, t) \
     if (name == (n)) return std::string_view(t);
-            B3ED_APP_COMMANDS(B3ED_TITLE)
+        B3ED_APP_COMMANDS(B3ED_TITLE)
 #undef B3ED_TITLE
-            return std::string_view{};
-        };
-        const auto add_with_args = [&](std::string_view name, commands::Handler fn) {
-            const auto st = registry_.add({std::string(name), std::string(title_of(name)), true}, std::move(fn));
-            B3ED_VERIFY_MSG(st.has_value(), "app command registered twice");
-        };
-        const auto add = [&](std::string_view name, auto fn) {
-            const auto st = registry_.add({std::string(name), std::string(title_of(name)), false},
-                                          [fn](const json::Object&) -> Status {
-                                              fn();
-                                              return {};
-                                          });
-            B3ED_VERIFY_MSG(st.has_value(), "app command registered twice");
-        };
-        add("app.save", [this] { save(); });
-        add("app.save_all", [this] { save_all(); });
-        add("app.quit", [this] { request_quit(); });
-        add("app.new_file", [this] { new_file(); });
-        add("app.close_file", [this] {
-            if (ui::EditorWidget* e = group_->active()) close_view(*e);
-        });
-        add("app.close_all", [this] { close_all(); });
-        add("app.next_file", [this] { group_->cycle(1); });
-        add("app.previous_file", [this] { group_->cycle(-1); });
-        add_with_args("app.select_file", [this](const json::Object& args) -> Status {
-            const json::Value* index = args.find("index");
-            if (!index || !index->as_integer() || *index->as_integer() < 0)
-                return Error{0, R"(app.select_file: "index" (non-negative integer) is required)"};
-            group_->activate_index(static_cast<std::size_t>(*index->as_integer()));  // нет такой — ничего
+        return {};
+    }
+
+    void add_command_with_args(std::string_view name, bool requires_args, commands::Handler fn) {
+        const auto st = registry_.add({std::string(name), std::string(app_command_title(name)), requires_args}, std::move(fn));
+        B3ED_VERIFY_MSG(st.has_value(), "app command registered twice");
+    }
+
+    template <class Fn>
+    void add_command(std::string_view name, Fn fn) {
+        add_command_with_args(name, false, [fn](const json::Object&) -> Status {
+            fn();
             return {};
         });
-        add("app.reopen_closed_file", [this] {
-            if (auto path = workspace_.pop_closed()) {
-                open_file(*path);
-            } else {
-                set_status("No recently closed files", false);
-            }
-        });
-        add("app.zoom_in", [this] { zoom(1); });
-        add("app.zoom_out", [this] { zoom(-1); });
-        add("app.zoom_reset", [this] { zoom(0); });
-        add("app.reload_config", [this] { reload_config(true); });
-        add("app.toggle_auto_save", [this] { toggle_auto_save(); });
-        add("app.command_palette", [this] { palette_->is_open() ? close_palette() : open_palette(); });
-        add("palette.select_next", [this] { palette_->move_selection(1); });
-        add("palette.select_previous", [this] { palette_->move_selection(-1); });
-        add("palette.page_down", [this] { palette_->move_page(1); });
-        add("palette.page_up", [this] { palette_->move_page(-1); });
-        add("palette.accept", [this] { palette_accept(); });
-        add("palette.cancel", [this] { close_palette(); });
+    }
+
+    void register_app_commands() {
+        register_file_commands();
+        register_view_commands();
+        register_preference_commands();
+        register_overlay_commands();
+        register_sidebar_commands();
         // Все имена из списка должны получить обработчик (проверка при старте).
 #define B3ED_CHECK(id, n, t) B3ED_VERIFY_MSG(registry_.find(n) != nullptr, "app command without a handler: " n);
         B3ED_APP_COMMANDS(B3ED_CHECK)
 #undef B3ED_CHECK
     }
 
-    // ---- палитра команд
-    void open_palette() {
-        palette_->open();
-        palette_->place(host_->root().bounds());
-        host_->show_overlay(*palette_, [this] { close_palette(); });
-        host_->set_focus(&palette_->input());
+    void register_file_commands() {
+        add_command("app.new_file", [this] { new_file(); });
+        add_command("app.open_file", [this] { show_file_dialog(ui::PathPickerMode::kOpenFile); });
+        add_command("app.open_folder", [this] { show_file_dialog(ui::PathPickerMode::kOpenFolder); });
+        add_command("app.close_folder", [this] { close_folder(); });
+        add_command("app.save", [this] { save(); });
+        add_command("app.save_as", [this] { save_as(); });
+        add_command("app.save_all", [this] { save_all(); });
+        add_command("app.toggle_auto_save", [this] { toggle_auto_save(); });
+        add_command("app.close_file", [this] {
+            if (ui::EditorWidget* e = group_->active()) close_view(*e);
+        });
+        add_command("app.close_all", [this] { close_all(); });
+        add_command("app.reopen_closed_file", [this] {
+            if (auto path = workspace_.pop_closed()) {
+                open_file(*path);
+            } else {
+                set_status("No recently closed files", false);
+            }
+        });
+        add_command("app.quit", [this] { request_quit(); });
+        // ---- вкладки
+        add_command("app.next_file", [this] { group_->cycle(1); });
+        add_command("app.previous_file", [this] { group_->cycle(-1); });
+        add_command_with_args("app.select_file", true, [this](const json::Object& args) -> Status {
+            const json::Value* index = args.find("index");
+            if (!index || !index->as_integer() || *index->as_integer() < 0)
+                return Error{0, R"(app.select_file: "index" (non-negative integer) is required)"};
+            group_->activate_index(static_cast<std::size_t>(*index->as_integer()));  // нет такой — ничего
+            return {};
+        });
     }
 
-    void close_palette() {
-        palette_->close();
-        host_->hide_overlay();
-        host_->set_focus(group_->active());
+    void register_view_commands() {
+        add_command("app.command_palette", [this] { quick_->is_open() ? close_overlay() : open_command_palette(); });
+        add_command("app.toggle_sidebar", [this] {
+            const bool show = !layout_->sidebar_visible();
+            if (!show && host_->focus() == &layout_->sidebar()) host_->set_focus(group_->active());
+            layout_->set_sidebar_visible(show);
+        });
+        add_command("app.focus_sidebar", [this] { focus_sidebar(); });
+        add_command("app.refresh_folder", [this] {
+            if (project_) project_->refresh();
+        });
+        add_command("app.reveal_in_sidebar", [this] { reveal_in_sidebar(); });
+        add_command("app.toggle_menu_bar", [this] { write_setting("menu_bar", json::Value(!settings_->get_bool("menu_bar"))); });
+        add_command_with_args("app.open_menu", false, [this](const json::Object& args) -> Status {
+            std::size_t index = 0;
+            if (const json::Value* id = args.find("id")) {
+                const std::string* name = id->as_string();
+                const auto it = name ? std::ranges::find(menus_, *name, &ui::MenuItem::id) : menus_.end();
+                if (it == menus_.end()) return Error{0, std::format("app.open_menu: no menu {}", json::write(*id, {.indent = 0}))};
+                index = static_cast<std::size_t>(it - menus_.begin());
+            }
+            if (menus_.empty()) return {};
+            open_menu(index, true);
+            return {};
+        });
+        add_command("app.zoom_in", [this] { zoom(1); });
+        add_command("app.zoom_out", [this] { zoom(-1); });
+        add_command("app.zoom_reset", [this] { zoom(0); });
     }
 
-    void palette_accept() {
-        if (!palette_->is_open()) return;
-        auto name = palette_->accept();
-        close_palette();  // до выполнения: команда должна действовать на вкладку, а не на поле ввода
-        if (name) execute(*name);
+    void register_preference_commands() {
+        add_command("app.open_settings", [this] {
+            open_config_file(options_.settings_file, "// b3ed settings: see Preferences > Settings — Default.\n{\n}\n");
+        });
+        add_command("app.open_default_settings", [this] {
+            open_text_view("Default Settings", settings_->schema().default_settings_text());
+        });
+        add_command("app.open_keybindings", [this] {
+            open_config_file(keybindings_file(),
+                             "// b3ed key bindings: see Preferences > Key Bindings — Default.\n[\n]\n");
+        });
+        add_command("app.open_default_keybindings", [this] { open_text_view("Default Key Bindings", ui::default_keybindings_text()); });
+        add_command("app.open_menu_file", [this] {
+            open_config_file(menu_file(),
+                             "// b3ed menu additions: items with an existing \"id\" are appended to that menu.\n"
+                             "// [ { \"id\": \"file\", \"children\": [ { \"command\": \"app.close_folder\" } ] } ]\n[\n]\n");
+        });
+        add_command("app.reload_config", [this] { reload_config(true); });
+        add_command("app.about", [this] {
+            set_status("b3ed " B3ED_VERSION " — be free editor. GPL-3.0-or-later. No telemetry, no network, no ads.", false);
+        });
     }
 
-    // После пачки событий: отложенная команда, автосохранение, вкладки, заголовок, IME.
-    void after_events() {
-        if (auto name = std::exchange(pending_command_, std::nullopt)) {  // выбор в палитре мышью
-            close_palette();
-            execute(*name);
+    void register_overlay_commands() {
+        add_command("overlay.select_next", [this] { overlay_move(1); });
+        add_command("overlay.select_previous", [this] { overlay_move(-1); });
+        add_command("overlay.page_down", [this] { overlay_page(1); });
+        add_command("overlay.page_up", [this] { overlay_page(-1); });
+        add_command("overlay.accept", [this] { overlay_accept(); });
+        add_command("overlay.complete", [this] {
+            if (quick_->is_open()) (void)quick_->complete();
+        });
+        add_command("overlay.cancel", [this] { close_overlay(); });
+        add_command("menu.next", [this] { step_menu(1); });
+        add_command("menu.previous", [this] { step_menu(-1); });
+    }
+
+    void register_sidebar_commands() {
+        const auto tree_cmd = [this](auto fn) {
+            return [this, fn] {
+                if (host_->focus() == &layout_->sidebar()) fn(layout_->sidebar());
+            };
+        };
+        add_command("sidebar.select_next", tree_cmd([](ui::TreeView& t) { t.move_selection(1); }));
+        add_command("sidebar.select_previous", tree_cmd([](ui::TreeView& t) { t.move_selection(-1); }));
+        add_command("sidebar.page_down", tree_cmd([](ui::TreeView& t) { t.move_page(1); }));
+        add_command("sidebar.page_up", tree_cmd([](ui::TreeView& t) { t.move_page(-1); }));
+        add_command("sidebar.select_first", tree_cmd([](ui::TreeView& t) { t.select_edge(false); }));
+        add_command("sidebar.select_last", tree_cmd([](ui::TreeView& t) { t.select_edge(true); }));
+        add_command("sidebar.expand", tree_cmd([this](ui::TreeView& t) { sidebar_expand(t); }));
+        add_command("sidebar.collapse", tree_cmd([this](ui::TreeView& t) { sidebar_collapse(t); }));
+        add_command("sidebar.open", tree_cmd([this](ui::TreeView& t) {
+                if (const auto i = t.selected()) sidebar_open(*i);
+            }));
+        add_command("sidebar.focus_editor", [this] { host_->set_focus(group_->active()); });
+    }
+
+    // Вправо: свёрнутый каталог — раскрыть, раскрытый — к первому ребёнку.
+    void sidebar_expand(ui::TreeView& t) {
+        const std::optional<std::size_t> selected = t.selected();
+        if (!selected) return;
+        const std::size_t i = *selected;
+        const ProjectTree::Node* n = sidebar_node(i);
+        if (!n || !n->is_dir) return;
+        if (!n->expanded) {
+            sidebar_toggle(i);
+        } else if (!n->children.empty()) {
+            t.select(i + 1);
         }
+    }
+
+    // Влево: раскрытый каталог — свернуть, иначе — к родителю.
+    void sidebar_collapse(ui::TreeView& t) {
+        const std::optional<std::size_t> selected = t.selected();
+        if (!selected) return;
+        const std::size_t i = *selected;
+        const ProjectTree::Node* n = sidebar_node(i);
+        if (!n) return;
+        if (n->is_dir && n->expanded) {
+            sidebar_toggle(i);
+            return;
+        }
+        if (!n->parent) return;
+        const auto& rows = project_->rows();
+        if (const auto it = std::ranges::find(rows, n->parent); it != rows.end())
+            t.select(static_cast<std::size_t>(it - rows.begin()));
+    }
+
+    // ================================================================ оверлеи
+    bool overlay_open() const { return quick_->is_open() || menu_open_.has_value(); }
+
+    void close_overlay() {
+        if (menu_open_) {
+            menu_open_.reset();
+            layout_->menu_bar().set_open(std::nullopt);
+            popup_->set_visible(false);
+            host_->hide_overlay();
+            host_->set_focus(focus_before_menu_ ? focus_before_menu_ : group_->active());
+            focus_before_menu_ = nullptr;
+        }
+        if (quick_->is_open()) {
+            quick_->close();
+            host_->hide_overlay();
+            host_->set_focus(focus_after_quick_ ? focus_after_quick_ : group_->active());
+            focus_after_quick_ = nullptr;
+        }
+    }
+
+    // После закрытия оверлея: выбранная команда/файл (действие отложено, чтобы выполниться
+    // на вкладке, а не в поле ввода панели).
+    void defer(std::function<void()> action) { after_close_ = std::move(action); }
+
+    void run_deferred() {
+        if (auto action = std::exchange(after_close_, nullptr)) action();
+    }
+
+    void overlay_move(int delta) {
+        if (menu_open_) {
+            popup_->move_selection(delta);
+        } else if (quick_->is_open()) {
+            quick_->move_selection(delta);
+        }
+    }
+
+    void overlay_page(int dir) {
+        if (quick_->is_open()) quick_->move_page(dir);
+    }
+
+    void overlay_accept() {
+        if (menu_open_) {
+            activate_menu_item();
+            return;
+        }
+        if (!quick_->is_open()) return;
+        if (quick_->accept() == ui::QuickAccept::kClose) {
+            close_overlay();
+            run_deferred();
+        }
+    }
+
+    void show_quick_panel(ui::QuickPanelSpec spec) {
+        if (menu_open_) close_overlay();
+        // Вернуть фокус туда, где был (вкладка или боковая панель).
+        if (!quick_->is_open()) focus_after_quick_ = host_->focus();
+        quick_->open(std::move(spec));
+        quick_->place(host_->root().bounds());
+        host_->show_overlay(*quick_, [this](const platform::MouseButtonEvent&) {
+            close_overlay();
+            return true;
+        });
+        host_->set_focus(&quick_->input());
+    }
+
+    // ---- палитра команд
+    void open_command_palette() {
+        ui::QuickPanelSpec spec;
+        spec.name = "command_palette";
+        spec.placeholder = "Type a command";
+        spec.empty_text = "No matching commands";
+        spec.items = [this](std::string_view query) {
+            std::vector<ui::QuickItem> items;
+            for (const commands::CommandInfo* info : registry_.all()) {
+                const std::string_view n = info->name;
+                if (info->requires_args || n.starts_with("overlay.") || n.starts_with("menu.") ||
+                    n.starts_with("sidebar.") || n == "app.command_palette" || n == "app.open_menu")
+                    continue;
+                items.push_back({.id = info->name, .label = info->title.empty() ? info->name : info->title,
+                                 .hint = ui::display_keys(keymap_.shortcut_for(info->name).value_or(""))});
+            }
+            // Недавние — первыми (при пустом запросе), остальные — по заголовку.
+            const auto rank = [&](const ui::QuickItem& it) {
+                const auto pos = std::ranges::find(recent_commands_, it.id);
+                return static_cast<std::size_t>(pos - recent_commands_.begin());
+            };
+            std::ranges::stable_sort(items, [&](const ui::QuickItem& a, const ui::QuickItem& b) {
+                const std::size_t ra = query.empty() ? rank(a) : 0;
+                const std::size_t rb = query.empty() ? rank(b) : 0;
+                return ra != rb ? ra < rb : a.label < b.label;
+            });
+            ui::fuzzy_filter(items, query);
+            return items;
+        };
+        spec.on_accept = [this](const ui::QuickItem* item, std::string_view) {
+            if (item) {
+                std::erase(recent_commands_, item->id);
+                recent_commands_.insert(recent_commands_.begin(), item->id);
+                if (recent_commands_.size() > kMaxRecentCommands) recent_commands_.resize(kMaxRecentCommands);
+                defer([this, name = item->id] { execute(name); });
+            }
+            return ui::QuickAccept::kClose;
+        };
+        show_quick_panel(std::move(spec));
+    }
+
+    // ---- файловые диалоги: системный (по настройке) или встроенный
+    std::filesystem::path dialog_start_dir() const {
+        if (const Buffer* b = active_buffer(); b && b->path()) return b->path()->parent_path();
+        if (project_) return project_->root_path();
+        std::error_code ec;
+        auto cwd = std::filesystem::current_path(ec);
+        return ec ? fs::home_dir().value_or("/") : cwd;
+    }
+
+    static platform::FileDialogKind native_kind(ui::PathPickerMode mode) {
+        switch (mode) {
+            case ui::PathPickerMode::kOpenFile: return platform::FileDialogKind::kOpenFile;
+            case ui::PathPickerMode::kOpenFolder: return platform::FileDialogKind::kOpenFolder;
+            case ui::PathPickerMode::kSaveFile: break;
+        }
+        return platform::FileDialogKind::kSaveFile;
+    }
+
+    // Имя, предлагаемое «Сохранить как»: текущее имя файла или «untitled.txt».
+    static std::string suggested_name(ui::PathPickerMode mode, const Buffer* b) {
+        if (mode != ui::PathPickerMode::kSaveFile) return {};
+        if (b && b->path()) return b->name();
+        return "untitled.txt";
+    }
+
+    void show_file_dialog(ui::PathPickerMode mode) {
+        const Buffer* b = active_buffer();
+        const std::string suggested = suggested_name(mode, b);
+        const std::filesystem::path start = dialog_start_dir();
+        if (settings_->get_string("file_dialogs") == "native" && !native_dialogs_failed_) {
+            platform::FileDialogRequest request;
+            request.kind = native_kind(mode);
+            request.id = ++dialog_id_;
+            request.default_location = fs::to_utf8(suggested.empty() ? start : start / fs::from_utf8(suggested));
+            request.allow_many = mode == ui::PathPickerMode::kOpenFile;
+            pending_dialog_ = PendingDialog{request.id, mode, b ? b->id() : 0};
+            platform_->show_file_dialog(*window_, request);
+            return;
+        }
+        show_builtin_dialog(mode, start, suggested, b ? b->id() : 0);
+    }
+
+    void show_builtin_dialog(ui::PathPickerMode mode, const std::filesystem::path& start, const std::string& suggested,
+                             std::uint64_t buffer_id) {
+        show_quick_panel(ui::make_path_picker(
+            {.mode = mode, .start_dir = start, .suggested_name = suggested, .filter = file_filter_from_settings(*settings_)},
+            [this, mode, buffer_id](std::filesystem::path path) {
+                defer([this, mode, buffer_id, path = std::move(path)] { dialog_result(mode, buffer_id, {path}); });
+            },
+            [this](const std::string& text) { quick_->set_query(text); }));
+    }
+
+    void on_file_dialog(const platform::FileDialogEvent& r) {
+        if (!pending_dialog_ || pending_dialog_->id != r.id) return;  // устаревший ответ
+        const PendingDialog d = pending_dialog_.value();
+        pending_dialog_.reset();
+        if (!r.error.empty()) {
+            // Системного диалога нет (нет портала, zenity) — встроенный, и больше не пробуем.
+            B3ED_INFO("native file dialog unavailable ({}), using the built-in one", r.error);
+            native_dialogs_failed_ = true;
+            show_builtin_dialog(d.mode, dialog_start_dir(), suggested_name(d.mode, workspace_.find(d.buffer_id)),
+                                d.buffer_id);
+            return;
+        }
+        std::vector<std::filesystem::path> paths;
+        paths.reserve(r.paths.size());
+        for (const std::string& p : r.paths) paths.push_back(fs::from_utf8(p));
+        if (!paths.empty()) dialog_result(d.mode, d.buffer_id, paths);
+    }
+
+    void dialog_result(ui::PathPickerMode mode, std::uint64_t buffer_id, const std::vector<std::filesystem::path>& paths) {
+        switch (mode) {
+            case ui::PathPickerMode::kOpenFile:
+                for (const auto& p : paths) open_file(p);
+                break;
+            case ui::PathPickerMode::kOpenFolder:
+                open_folder(paths.front());
+                break;
+            case ui::PathPickerMode::kSaveFile: {
+                Buffer* b = workspace_.find(buffer_id);
+                if (!b) {
+                    set_status("The file was closed before saving", true);
+                    return;
+                }
+                if (const Buffer* other = workspace_.find(paths.front()); other && other != b) {
+                    set_status(std::format("{} is open in another tab: close it first", other->name()), true);
+                    return;
+                }
+                if (auto st = b->save_as(paths.front()); !st) {
+                    set_status(st.error().message, true);
+                    return;
+                }
+                set_status(std::format("Saved {}", b->name()), false);
+                break;
+            }
+        }
+    }
+
+    // ---- меню
+    void load_menu() {
+        std::vector<ui::MenuItem> menus;
+        std::vector<std::string> diags;
+        if (auto st = ui::load_menu_json(ui::default_menu_text(), "default_menu.json", &registry_, &contexts_, menus, diags); !st)
+            diags.push_back(st.error().message);
+        for (const auto& d : diags) B3ED_ERROR("{}", d);  // ошибка во встроенном файле — баг сборки
+        diags.clear();
+        if (const auto file = menu_file()) {
+            std::error_code ec;
+            if (std::filesystem::exists(*file, ec)) {
+                auto text = fs::read_file(*file);
+                const Status st = text ? ui::load_menu_json(*text, fs::to_utf8(*file), &registry_, &contexts_, menus, diags)
+                                       : Status(text.error());
+                if (!st) report_problem(st.error().message);
+            }
+        }
+        for (const auto& d : diags) B3ED_WARN("{}", d);
+        if (!diags.empty()) report_problem(diags.front() + (diags.size() > 1 ? std::format(" (+{} more)", diags.size() - 1) : ""));
+        if (menu_open_) close_overlay();
+        menus_ = std::move(menus);
+        std::vector<std::string> captions;
+        captions.reserve(menus_.size());
+        for (const ui::MenuItem& m : menus_) captions.push_back(m.caption);
+        layout_->menu_bar().set_captions(std::move(captions));
+    }
+
+    std::vector<ui::MenuRow> menu_rows(std::size_t index) const {
+        std::vector<ui::MenuRow> rows;
+        for (const ui::MenuItem& item : menus_[index].children) {
+            if (item.separator) {
+                rows.push_back({.caption = {}, .shortcut = {}, .separator = true});
+                continue;
+            }
+            const commands::CommandInfo* info = registry_.find(item.command);
+            std::string caption = item.caption;
+            if (caption.empty()) caption = info ? info->title : item.command;
+            rows.push_back({.caption = std::move(caption),
+                            .shortcut = ui::display_keys(keymap_.shortcut_for(item.command, item.args).value_or("")),
+                            .separator = false,
+                            .checkbox = item.is_checkbox,
+                            .checked = item.is_checkbox && ui::conditions_hold(item.checkbox, &contexts_)});
+        }
+        return rows;
+    }
+
+    void place_menu_popup() {
+        const render::Rect window = host_->root().bounds();
+        const ui::MenuBar& bar = layout_->menu_bar();
+        // Меню скрыто (Alt+F при выключенной полосе) — выпадает из левого верхнего угла.
+        const render::Rect anchor = bar.visible() ? bar.caption_rect(menu_open_.value_or(0)) : render::Rect{0, 0, 0, 0};
+        popup_->place(anchor, window);
+    }
+
+    void open_menu(std::size_t index, bool select_first) {
+        if (index >= menus_.size()) return;
+        if (quick_->is_open()) close_overlay();
+        if (!menu_open_) {
+            focus_before_menu_ = host_->focus();
+            host_->set_focus(nullptr);  // набор текста при открытом меню не попадает в редактор
+        }
+        menu_open_ = index;
+        popup_->set_rows(menu_rows(index));
+        place_menu_popup();
+        if (select_first) popup_->select_first();
+        layout_->menu_bar().set_open(index);
+        popup_->set_visible(true);
+        host_->show_overlay(*popup_, [this](const platform::MouseButtonEvent& e) {
+            // Щелчок по заголовку открытого меню — просто закрыть; по другому — закрыть
+            // и пропустить щелчок (откроется то меню).
+            const ui::MenuBar& bar = layout_->menu_bar();
+            const bool same = bar.visible() && bar.caption_at(e.x, e.y) == menu_open_;
+            close_overlay();
+            return same || !bar.visible() || !bar.caption_at(e.x, e.y);
+        });
+    }
+
+    void step_menu(int delta) {
+        if (!menu_open_ || menus_.empty()) return;
+        const auto n = static_cast<long long>(menus_.size());
+        open_menu(static_cast<std::size_t>((((static_cast<long long>(*menu_open_) + delta) % n) + n) % n), true);
+    }
+
+    void activate_menu_item() {
+        if (!menu_open_) return;
+        const auto selected = popup_->selected();
+        if (!selected) return;
+        const ui::MenuItem item = menus_[*menu_open_].children[*selected];
+        close_overlay();
+        execute(item.command, item.args);
+    }
+
+    // ================================================================ цикл
+    // После пачки событий: отложенные действия, автосохранение, вкладки, дерево, заголовок, IME.
+    void after_events() {
+        if (std::exchange(pending_overlay_accept_, false)) overlay_accept();  // выбор мышью
         // Вкладка потеряла фокус (палитра, другая вкладка, окно) — повод для on_focus_change.
         auto* focused_view = dynamic_cast<ui::EditorWidget*>(host_->focus());
-        if (!buffer_of(focused_view)) focused_view = nullptr;  // поле ввода палитры — не вкладка
+        if (!buffer_of(focused_view)) focused_view = nullptr;  // поле ввода панели — не вкладка
         if (last_focused_view_ && last_focused_view_ != focused_view) {
             if (Buffer* b = buffer_of(last_focused_view_)) b->auto_save().on_editor_blur(Clock::now());
         }
@@ -549,6 +1084,7 @@ private:
         on_timers();
 
         group_->refresh_tabs();  // ● изменённых, имена после сохранения (сравнение — внутри)
+        update_sidebar();
         update_title();
         const ui::EditorController* active = active_editor();
         if (auto* w = dynamic_cast<ui::EditorWidget*>(host_->focus())) {
@@ -594,7 +1130,7 @@ private:
 
     bool needs_redraw() const { return force_redraw_ || host_->revision() != drawn_revision_; }
 
-    // ---- автосохранение
+    // ================================================================ автосохранение
     void configure_auto_save() {
         const auto mode = AutoSave::parse_mode(settings_->get_string("auto_save")).value_or(AutoSave::Mode::kOff);
         workspace_.configure_auto_save(mode, std::chrono::milliseconds(settings_->get_int("auto_save_delay")));
@@ -606,20 +1142,24 @@ private:
         if (!outcome.message.empty()) set_status(outcome.message, true);
     }
 
-    void toggle_auto_save() {
-        const bool enable = workspace_.auto_save_mode() == AutoSave::Mode::kOff;
-        const json::Value value(enable ? "after_delay" : "off");
+    // Записать настройку в settings.json (сохраняя комментарии) и применить. false — ошибка.
+    bool write_setting(std::string_view key, const json::Value& value) {
         if (options_.settings_file) {
-            // Пишем в settings.json, сохраняя комментарии и оформление; применится перечитыванием.
-            if (auto st = config::write_user_setting(*options_.settings_file, "auto_save", value); !st) {
+            if (auto st = config::write_user_setting(*options_.settings_file, key, value); !st) {
                 set_status(st.error().message, true);
-                return;
+                return false;
             }
             reload_config(true);
-        } else if (auto st = settings_->set(config::Layer::kUser, "auto_save", value); !st) {
+        } else if (auto st = settings_->set(config::Layer::kUser, key, value); !st) {
             set_status(st.error().message, true);
-            return;
+            return false;
         }
+        return true;
+    }
+
+    void toggle_auto_save() {
+        const bool enable = workspace_.auto_save_mode() == AutoSave::Mode::kOff;
+        if (!write_setting("auto_save", json::Value(enable ? "after_delay" : "off"))) return;
         if ((workspace_.auto_save_mode() != AutoSave::Mode::kOff) != enable) {  // перекрыто, например, командной строкой
             set_status("Auto Save: the setting is overridden", true);
             return;
@@ -629,7 +1169,7 @@ private:
                    false);
     }
 
-    // ---- настройки
+    // ================================================================ настройки
     float font_px() const {
         const auto base = static_cast<float>(settings_->get_number("font_size"));
         return std::max(4.0F, base + zoom_) * window_->display_scale();
@@ -645,6 +1185,11 @@ private:
         if (changed("text_contrast")) renderer_->set_text_contrast(static_cast<float>(settings_->get_number("text_contrast")));
         if (changed("tab_size")) measurer_.set_tab_width(static_cast<int>(settings_->get_int("tab_size")));
         if (changed("auto_save") || changed("auto_save_delay")) configure_auto_save();
+        if (changed("menu_bar")) layout_->set_menu_bar_visible(settings_->get_bool("menu_bar"));
+        if (changed("sidebar_width"))
+            layout_->set_sidebar_width(static_cast<float>(settings_->get_int("sidebar_width")) * window_->display_scale());
+        if (project_ && (changed("folder_exclude_patterns") || changed("file_exclude_patterns")))
+            project_->set_filter(file_filter_from_settings(*settings_));
         for (ui::EditorWidget* e : group_->editors()) {
             if (changed("caret_blink")) e->set_caret_blink(settings_->get_bool("caret_blink"));
             ui::EditorController& c = e->controller();
@@ -654,16 +1199,48 @@ private:
         force_redraw_ = true;
     }
 
-    std::optional<std::filesystem::path> keybindings_file() const {
+    std::optional<std::filesystem::path> config_file(std::string_view name) const {
         if (!options_.settings_file) return std::nullopt;
-        return options_.settings_file->parent_path() / "keybindings.json";
+        return options_.settings_file->parent_path() / name;
+    }
+    std::optional<std::filesystem::path> keybindings_file() const { return config_file("keybindings.json"); }
+    std::optional<std::filesystem::path> menu_file() const { return config_file("menu.json"); }
+
+    // Открыть пользовательский конфиг во вкладке (нет файла — создать с подсказкой).
+    void open_config_file(const std::optional<std::filesystem::path>& file, std::string_view template_text) {
+        if (!file) {
+            set_status("No configuration directory (HOME / APPDATA is not set)", true);
+            return;
+        }
+        std::error_code ec;
+        if (!std::filesystem::exists(*file, ec)) {
+            std::filesystem::create_directories(file->parent_path(), ec);
+            if (auto st = fs::write_file_atomic(*file, template_text); !st) {
+                set_status(st.error().message, true);
+                return;
+            }
+        }
+        open_file(*file);
+    }
+
+    // Справочный текст (настройки и клавиши по умолчанию) — безымянной вкладкой.
+    void open_text_view(std::string name, std::string_view text) {
+        for (const auto& b : workspace_.buffers()) {
+            if (!b->path() && b->name() == name) {  // уже открыт — переключиться
+                if (const auto views = views_of(*b); !views.empty()) group_->activate(*views.front());
+                return;
+            }
+        }
+        Buffer& b = workspace_.new_untitled(text);
+        b.set_display_name(std::move(name));
+        open_view(b);
     }
 
     // Встроенный кеймап + пользовательский keybindings.json поверх.
     void load_keymap() {
         std::vector<std::string> diags;
         ui::Keymap k = ui::default_keymap(&registry_, &diags, &contexts_);
-        for (const auto& d : diags) B3ED_ERROR("{}", d);  // ошибка в встроенном файле — баг сборки
+        for (const auto& d : diags) B3ED_ERROR("{}", d);  // ошибка во встроенном файле — баг сборки
         diags.clear();
         if (const auto file = keybindings_file()) {
             keymap_mtime_ = fs::modification_time(*file);
@@ -684,15 +1261,16 @@ private:
         if (!diags.empty()) report_problem(diags.front() + (diags.size() > 1 ? std::format(" (+{} more)", diags.size() - 1) : ""));
         // Подсказка пустого окна — с актуальными сочетаниями.
         std::vector<std::string> hint;
-        for (const std::string_view cmd : {"app.new_file", "app.command_palette", "app.reopen_closed_file"}) {
+        for (const std::string_view cmd : {"app.new_file", "app.open_file", "app.open_folder", "app.command_palette"}) {
             const commands::CommandInfo* info = registry_.find(cmd);
             if (const auto keys = keymap_.shortcut_for(cmd); info && keys)
                 hint.push_back(std::format("{}   {}", info->title, ui::display_keys(*keys)));
         }
         group_->set_empty_hint(std::move(hint));
+        sidebar_key_ = {};  // подсказка дерева тоже показывает сочетание
     }
 
-    // Перечитать settings.json и keybindings.json (force — без проверки времени изменения).
+    // Перечитать settings.json, keybindings.json и menu.json (force — без проверки времени изменения).
     void reload_config(bool force) {
         if (options_.settings_file) {
             const auto mtime = fs::modification_time(*options_.settings_file);
@@ -703,6 +1281,13 @@ private:
         }
         if (const auto file = keybindings_file()) {
             if (force || fs::modification_time(*file) != keymap_mtime_) load_keymap();
+        }
+        if (const auto file = menu_file()) {
+            const auto mtime = fs::modification_time(*file);
+            if (force || mtime != menu_mtime_) {
+                menu_mtime_ = mtime;
+                load_menu();
+            }
         }
     }
 
@@ -721,12 +1306,12 @@ private:
         if (!diags.empty()) set_status(diags.front() + (diags.size() > 1 ? std::format(" (+{} more)", diags.size() - 1) : ""), true);
     }
 
-    // ---- команды приложения
+    // ================================================================ сохранение, выход, масштаб
     void save() {
         Buffer* b = active_buffer();
         if (!b) return;
-        if (!b->path()) {
-            set_status("No file name: run \"b3ed <file>\" (Save As dialog: next milestone)", true);
+        if (!b->path()) {  // безымянный — спросить имя
+            show_file_dialog(ui::PathPickerMode::kSaveFile);
             return;
         }
         // Явное сохранение — решение пользователя: перезаписывает и изменённый на диске файл.
@@ -735,6 +1320,10 @@ private:
             return;
         }
         set_status(std::format("Saved {}", b->name()), false);
+    }
+
+    void save_as() {
+        if (active_buffer()) show_file_dialog(ui::PathPickerMode::kSaveFile);
     }
 
     void save_all() {
@@ -752,7 +1341,8 @@ private:
             }
             ++saved;
         }
-        set_status(untitled ? std::format("Saved {} files; {} untitled skipped (Save As: next milestone)", saved, untitled)
+        set_status(untitled ? std::format("Saved {} files; {} untitled — use {} in their tabs", saved, untitled,
+                                          key_hint("app.save_as"))
                             : std::format("Saved {} files", saved),
                    untitled != 0);
     }
@@ -781,7 +1371,8 @@ private:
         measurer_.set_fonts(fonts_);
         // Ширина символов изменилась — перенос и пределы прокрутки тоже.
         for (ui::EditorWidget* e : group_->editors()) e->controller().invalidate_layout();
-        palette_->input().controller().invalidate_layout();
+        quick_->input().controller().invalidate_layout();
+        layout_->menu_bar().layout();
         force_redraw_ = true;
     }
 
@@ -793,14 +1384,17 @@ private:
 
     void update_title() {
         const Buffer* b = active_buffer();
-        std::string title = b ? std::format("{}{} — b3ed", b->is_modified() ? "● " : "", b->name()) : std::string("b3ed");
+        std::string title;
+        if (b) title = std::format("{}{} — ", b->is_modified() ? "● " : "", b->name());
+        if (project_) title += project_->root().name + " — ";
+        title += "b3ed";
         if (title != title_) {
             title_ = std::move(title);
             window_->set_title(title_);
         }
     }
 
-    // ---- отрисовка
+    // ================================================================ отрисовка
     void update_status_bar() {
         const ui::EditorWidget* view = group_->active();
         const ui::EditorController* active = active_editor();
@@ -873,6 +1467,18 @@ private:
         std::string what;  // что подтверждается: "quit", "close_all", "close:<id буфера>"
         Clock::time_point at;
     };
+    struct PendingDialog {
+        std::uint64_t id;
+        ui::PathPickerMode mode;
+        std::uint64_t buffer_id;  // «Сохранить как»: какой буфер
+    };
+    // Когда перестраивать строки дерева.
+    struct SidebarKey {
+        std::uint64_t revision = 0;
+        const ProjectTree* tree = nullptr;
+        std::filesystem::path active;
+        friend bool operator==(const SidebarKey&, const SidebarKey&) = default;
+    };
 
     platform::Platform* platform_;
     platform::Window* window_;
@@ -892,20 +1498,34 @@ private:
     // on_saved — указатель на приложение).
     Workspace workspace_;
     std::unordered_map<std::uint64_t, Connection> saved_connections_;  // id буфера → on_saved
+    std::unique_ptr<ProjectTree> project_;  // открытая папка
     commands::CommandRegistry registry_;
     ui::Keymap keymap_;
     std::optional<std::filesystem::file_time_type> keymap_mtime_;
+    std::vector<ui::MenuItem> menus_;
+    std::optional<std::filesystem::file_time_type> menu_mtime_;
     std::unique_ptr<ui::WidgetHost> host_;
     MainLayout* layout_ = nullptr;
     ui::EditorGroup* group_ = nullptr;
     std::unordered_map<const ui::EditorWidget*, Buffer*> buffer_of_;  // вид (вкладка) → буфер
-    std::unique_ptr<ui::CommandPalette> palette_;  // показывается оверлеем
-    std::optional<std::string> pending_command_;
+    std::unique_ptr<ui::QuickPanel> quick_;  // оверлеи
+    std::unique_ptr<ui::MenuPopup> popup_;
+    std::optional<std::size_t> menu_open_;
+    bool pending_overlay_accept_ = false;
+    std::function<void()> after_close_;
+    std::vector<std::string> recent_commands_;
+    std::optional<PendingDialog> pending_dialog_;
+    std::uint64_t dialog_id_ = 0;
+    bool native_dialogs_failed_ = false;
+    SidebarKey sidebar_key_;
     ui::Widget* focus_before_blur_ = nullptr;
+    ui::Widget* focus_before_menu_ = nullptr;
+    ui::Widget* focus_after_quick_ = nullptr;
     ui::EditorWidget* last_focused_view_ = nullptr;
-    // Контекст привязок: активный редактор, палитра, настройки (позже — панели, язык файла).
+    // Контекст привязок: активный редактор, состояние окна, настройки (позже — язык файла).
     ui::EditorContext editor_context_{[this]() -> const ui::EditorController* { return active_editor(); }};
     ui::SettingsContext settings_context_{*settings_};
+    ui::StateContext state_context_;
     ui::ContextChain contexts_;
 
     std::optional<Confirm> confirm_;
@@ -981,7 +1601,7 @@ int run_gui(const GuiOptions& options) {
         return 1;
     }
     trace.mark("font");
-    // Файлы открываются в конструкторе (ошибка одного — сообщение, остальные открываются).
+    // Файлы и папка открываются в конструкторе (ошибка одного — сообщение, остальные открываются).
     EditorApp app(*platform, *window, *renderer, std::move(*fonts), settings, opts, trace);
     trace.mark("documents");
     if (!settings_problem.empty()) app.show_error(settings_problem);

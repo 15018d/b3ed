@@ -30,7 +30,7 @@ public:
         std::vector<std::unique_ptr<Node>> children;
     };
 
-    explicit ProjectTree(std::filesystem::path root, FileFilter filter = {});
+    explicit ProjectTree(const std::filesystem::path& root, FileFilter filter = {});
 
     const std::filesystem::path& root_path() const noexcept { return root_->path; }
     Node& root() noexcept { return *root_; }

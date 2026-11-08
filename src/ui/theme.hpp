@@ -37,6 +37,10 @@ struct EditorTheme {
     render::Color tab_active_text = render::Color::rgb(0xDFE1E5);
     render::Color tab_accent = render::Color::rgb(0x548AF7);  // полоска активной вкладки в группе с фокусом
     render::Color tab_separator = render::Color::rgb(0x393B40);
+    // Боковая панель
+    render::Color sidebar_background = render::Color::rgb(0x2B2D30);
+    render::Color sidebar_text = render::Color::rgb(0xBCBEC4);
+    render::Color sidebar_selected_inactive = render::Color::rgb(0x393B40);  // выделение без фокуса
 };
 
 }  // namespace b3ed::ui

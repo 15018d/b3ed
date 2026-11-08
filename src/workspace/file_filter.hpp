@@ -23,12 +23,14 @@ bool glob_match(std::string_view pattern, std::string_view name) noexcept;
 // ("file2" < "file10"). <0, 0, >0.
 int natural_compare(std::string_view a, std::string_view b) noexcept;
 
+// NOLINTBEGIN(readability-redundant-member-init): явные «= {}» нужны GCC для designated init
 struct FileFilter {
     std::vector<std::string> folder_exclude = {};  // имена каталогов (шаблоны)
     std::vector<std::string> file_exclude = {};    // имена файлов (шаблоны)
     bool excluded(std::string_view name, bool is_dir) const noexcept;
     friend bool operator==(const FileFilter&, const FileFilter&) = default;
 };
+// NOLINTEND(readability-redundant-member-init)
 
 struct DirEntry {
     std::string name;  // UTF-8

@@ -70,7 +70,7 @@ public:
     std::optional<std::size_t> caption_at(float x, float y) const;
 
     std::function<void(std::size_t)> on_click;  // нажатие на заголовок
-    std::function<void(std::size_t)> on_hover;  // наведение (переключить открытое меню)
+    std::function<void(std::size_t)> on_caption_hover;  // наведение (переключить открытое меню)
 
     void layout() override;
     void paint(PaintContext& ctx) override;

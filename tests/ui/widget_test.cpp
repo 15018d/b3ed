@@ -127,9 +127,10 @@ TEST_CASE("widgets: overlay gets events first, an outside click closes it and is
     Probe overlay("overlay", f.log, true, true);
     overlay.set_bounds({20, 20, 20, 20});
     int outside = 0;
-    f.host->show_overlay(overlay, [&] {
+    f.host->show_overlay(overlay, [&](const platform::MouseButtonEvent&) {
         ++outside;
         f.host->hide_overlay();
+        return true;
     });
     CHECK(f.host->overlay() == &overlay);
 
@@ -145,6 +146,19 @@ TEST_CASE("widgets: overlay gets events first, an outside click closes it and is
     CHECK(f.host->focus() == nullptr);
     CHECK(f.host->overlay() == nullptr);
     CHECK_FALSE(overlay.visible());
+}
+
+TEST_CASE("widgets: an outside click may pass through to the widget below") {
+    Fixture f;
+    Probe overlay("overlay", f.log, false, true);
+    overlay.set_bounds({20, 20, 20, 20});
+    f.host->show_overlay(overlay, [&](const platform::MouseButtonEvent&) {
+        f.host->hide_overlay();
+        return false;  // не поглощать: щелчок достаётся панели
+    });
+    CHECK_FALSE(f.host->mouse_button(press(70, 70)));
+    CHECK(f.log == std::vector<std::string>{"panel:down", "root:down"});
+    CHECK(f.host->overlay() == nullptr);
 }
 
 TEST_CASE("widgets: redraw revision and timers") {
