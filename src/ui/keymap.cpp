@@ -7,9 +7,14 @@
 #include <array>
 #include <cctype>
 #include <format>
+#include <ranges>
 #include <utility>
 
 #include "core/utf8.hpp"
+
+namespace b3ed::embedded {
+extern const std::string_view default_keybindings;
+}  // namespace b3ed::embedded
 
 namespace b3ed::ui {
 namespace {
@@ -94,84 +99,126 @@ std::string format_chord(const KeyChord& chord) {
     return out + "unknown";
 }
 
-void Keymap::bind(const KeyChord& chord, std::string command) {
-    std::erase_if(bindings_, [&](const Binding& b) { return b.chord == chord; });
-    bindings_.push_back({chord, std::move(command)});
+std::string format_keys(const std::vector<KeyChord>& keys) {
+    std::string out;
+    for (const KeyChord& k : keys) {
+        if (!out.empty()) out += ' ';
+        out += format_chord(k);
+    }
+    return out;
 }
 
-bool Keymap::bind(std::string_view chord, std::string command) {
+void Keymap::bind(Binding binding) {
+    std::erase_if(bindings_, [&](const Binding& b) { return b.keys == binding.keys; });
+    if (!binding.command.empty() && !binding.keys.empty()) bindings_.push_back(std::move(binding));
+}
+
+bool Keymap::bind(std::string_view chord, std::string command, json::Object args) {
     const auto parsed = parse_chord(chord);
     if (!parsed) return false;
-    bind(*parsed, std::move(command));
+    bind(Binding{{*parsed}, std::move(command), std::move(args)});
     return true;
 }
 
-std::optional<std::string_view> Keymap::lookup(const platform::KeyEvent& ev) const {
-    if (!ev.down || ev.key == Key::Unknown) return std::nullopt;
-    const KeyChord chord{ev.key, ev.key == Key::Char ? ev.ch : 0, ev.mods};
-    for (const Binding& b : bindings_)
-        if (b.chord == chord) return b.command;
+Status Keymap::load_json(std::string_view text, std::string_view source, const commands::CommandRegistry* registry,
+                         std::vector<std::string>& diagnostics) {
+    auto parsed = json::parse(text);
+    if (!parsed) return Error{0, std::format("{}:{}", source, parsed.error().message)};
+    const json::Array* list = parsed->as_array();
+    if (!list) return Error{0, std::format("{}: expected an array of key bindings", source)};
+
+    for (std::size_t i = 0; i < list->size(); ++i) {
+        const auto where = [&] { return std::format("{}: binding #{}", source, i + 1); };
+        const json::Object* entry = (*list)[i].as_object();
+        if (!entry) {
+            diagnostics.push_back(std::format("{}: expected an object", where()));
+            continue;
+        }
+        const json::Array* keys = entry->find("keys") ? entry->find("keys")->as_array() : nullptr;
+        const std::string* command = entry->find("command") ? entry->find("command")->as_string() : nullptr;
+        if (!keys || keys->empty()) {
+            diagnostics.push_back(std::format(R"({}: "keys" must be a non-empty array)", where()));
+            continue;
+        }
+        if (!command) {
+            diagnostics.push_back(std::format(R"({}: "command" must be a string)", where()));
+            continue;
+        }
+        Binding b;
+        bool ok = true;
+        for (const json::Value& k : *keys) {
+            const std::string* s = k.as_string();
+            const auto chord = s ? parse_chord(*s) : std::nullopt;
+            if (!chord) {
+                diagnostics.push_back(std::format("{}: invalid key {}", where(), json::write(k, {.indent = 0})));
+                ok = false;
+                break;
+            }
+            b.keys.push_back(*chord);
+        }
+        if (!ok) continue;
+        if (const json::Value* args = entry->find("args")) {
+            if (!args->as_object()) {
+                diagnostics.push_back(std::format(R"({}: "args" must be an object)", where()));
+                continue;
+            }
+            b.args = *args->as_object();
+        }
+        for (const auto& [key, value] : *entry) {
+            if (key != "keys" && key != "command" && key != "args")
+                diagnostics.push_back(std::format(R"({}: unknown field "{}")", where(), key));
+        }
+        if (registry && !command->empty() && !registry->find(*command)) {
+            const std::string hint = registry->suggest(*command);
+            diagnostics.push_back(hint.empty()
+                                      ? std::format(R"({}: unknown command "{}")", where(), *command)
+                                      : std::format(R"({}: unknown command "{}" (did you mean "{}"?))", where(), *command, hint));
+            continue;
+        }
+        b.command = *command;
+        bind(std::move(b));  // пустая команда — отключение
+    }
+    return {};
+}
+
+Keymap::Match Keymap::feed(const platform::KeyEvent& ev) {
+    // Отпускания и «голые» модификаторы не меняют начатую последовательность.
+    if (!ev.down || ev.key == Key::Unknown) return {};
+    std::vector<KeyChord> seq = pending_;
+    seq.push_back({ev.key, ev.key == Key::Char ? ev.ch : 0, ev.mods});
+
+    const Binding* exact = nullptr;
+    bool longer = false;
+    for (const Binding& b : bindings_) {
+        if (b.keys == seq) exact = &b;
+        if (b.keys.size() > seq.size() && std::equal(seq.begin(), seq.end(), b.keys.begin())) longer = true;
+    }
+    const bool was_pending = !pending_.empty();
+    // Есть более длинная последовательность с этим началом — ждём (как в VS Code:
+    // одиночная привязка того же сочетания перекрывается аккордом).
+    if (longer) {
+        pending_ = std::move(seq);
+        return {Match::Kind::kPrefix, nullptr, false};
+    }
+    pending_.clear();
+    if (exact) return {Match::Kind::kCommand, exact, false};
+    return {Match::Kind::kNone, nullptr, was_pending};
+}
+
+std::optional<std::string> Keymap::shortcut_for(std::string_view command) const {
+    for (const Binding& b : std::views::reverse(bindings_))
+        if (b.command == command && b.args.empty()) return format_keys(b.keys);
     return std::nullopt;
 }
 
-Keymap default_keymap() {
+std::string_view default_keybindings_text() noexcept { return embedded::default_keybindings; }
+
+Keymap default_keymap(const commands::CommandRegistry* registry, std::vector<std::string>* diagnostics) {
     Keymap k;
-    const auto both = [&](std::string_view key, std::string_view move, std::string_view select) {
-        k.bind(key, std::string(move));
-        k.bind(std::string("shift+").append(key), std::string(select));
-    };
-    both("left", "editor.cursor_left", "editor.select_left");
-    both("right", "editor.cursor_right", "editor.select_right");
-    both("up", "editor.cursor_up", "editor.select_up");
-    both("down", "editor.cursor_down", "editor.select_down");
-    both("ctrl+left", "editor.cursor_word_left", "editor.select_word_left");
-    both("ctrl+right", "editor.cursor_word_right", "editor.select_word_right");
-    both("home", "editor.cursor_home", "editor.select_home");
-    both("end", "editor.cursor_end", "editor.select_end");
-    both("pageup", "editor.cursor_page_up", "editor.select_page_up");
-    both("pagedown", "editor.cursor_page_down", "editor.select_page_down");
-    both("ctrl+home", "editor.cursor_document_start", "editor.select_document_start");
-    both("ctrl+end", "editor.cursor_document_end", "editor.select_document_end");
-    k.bind("ctrl+up", "editor.scroll_line_up");
-    k.bind("ctrl+down", "editor.scroll_line_down");
-
-    k.bind("backspace", "editor.delete_backward");
-    k.bind("shift+backspace", "editor.delete_backward");
-    k.bind("delete", "editor.delete_forward");
-    k.bind("ctrl+backspace", "editor.delete_word_backward");
-    k.bind("ctrl+delete", "editor.delete_word_forward");
-    k.bind("ctrl+shift+k", "editor.delete_line");
-    k.bind("ctrl+shift+d", "editor.duplicate_line");
-    k.bind("enter", "editor.newline");
-    k.bind("shift+enter", "editor.newline");
-    k.bind("tab", "editor.indent");
-    k.bind("shift+tab", "editor.outdent");
-
-    k.bind("ctrl+a", "editor.select_all");
-    k.bind("ctrl+l", "editor.expand_to_line");
-    k.bind("ctrl+shift+l", "editor.split_into_lines");
-    k.bind("ctrl+d", "editor.add_next_occurrence");
-    k.bind("ctrl+alt+up", "editor.add_cursor_above");
-    k.bind("ctrl+alt+down", "editor.add_cursor_below");
-    k.bind("escape", "editor.collapse_selections");
-    k.bind("alt+z", "editor.toggle_word_wrap");
-
-    k.bind("ctrl+z", "editor.undo");
-    k.bind("ctrl+shift+z", "editor.redo");
-    k.bind("ctrl+y", "editor.redo");
-    k.bind("ctrl+c", "editor.copy");
-    k.bind("ctrl+insert", "editor.copy");
-    k.bind("ctrl+x", "editor.cut");
-    k.bind("shift+delete", "editor.cut");
-    k.bind("ctrl+v", "editor.paste");
-    k.bind("shift+insert", "editor.paste");
-
-    k.bind("ctrl+s", "app.save");
-    k.bind("ctrl+q", "app.quit");
-    k.bind("ctrl+=", "app.zoom_in");
-    k.bind("ctrl++", "app.zoom_in");
-    k.bind("ctrl+-", "app.zoom_out");
-    k.bind("ctrl+0", "app.zoom_reset");
+    std::vector<std::string> diags;
+    if (auto st = k.load_json(default_keybindings_text(), "default_keybindings.json", registry, diags); !st)
+        diags.push_back(st.error().message);
+    if (diagnostics) *diagnostics = std::move(diags);
     return k;
 }
 

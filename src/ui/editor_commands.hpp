@@ -4,71 +4,84 @@
 #pragma once
 // Команды редактора. У каждой — стабильное строковое имя ("editor.cursor_left"):
 // на него ссылаются кеймапы, палитра команд и (в будущем) плагины.
-// Перечисление и имена генерируются из одного списка и не могут разойтись.
+// Перечисление, имена и заголовки (для палитры) генерируются из одного списка.
 
 #include <cstdint>
 #include <optional>
+#include <functional>
 #include <string_view>
+
+#include "commands/command_registry.hpp"
 
 namespace b3ed::ui {
 
 #define B3ED_EDITOR_COMMANDS(X)                         \
-    X(CursorLeft, "editor.cursor_left")                 \
-    X(CursorRight, "editor.cursor_right")               \
-    X(CursorUp, "editor.cursor_up")                     \
-    X(CursorDown, "editor.cursor_down")                 \
-    X(CursorWordLeft, "editor.cursor_word_left")        \
-    X(CursorWordRight, "editor.cursor_word_right")      \
-    X(CursorHome, "editor.cursor_home")                 \
-    X(CursorEnd, "editor.cursor_end")                   \
-    X(CursorPageUp, "editor.cursor_page_up")            \
-    X(CursorPageDown, "editor.cursor_page_down")        \
-    X(CursorDocumentStart, "editor.cursor_document_start") \
-    X(CursorDocumentEnd, "editor.cursor_document_end")  \
-    X(SelectLeft, "editor.select_left")                 \
-    X(SelectRight, "editor.select_right")               \
-    X(SelectUp, "editor.select_up")                     \
-    X(SelectDown, "editor.select_down")                 \
-    X(SelectWordLeft, "editor.select_word_left")        \
-    X(SelectWordRight, "editor.select_word_right")      \
-    X(SelectHome, "editor.select_home")                 \
-    X(SelectEnd, "editor.select_end")                   \
-    X(SelectPageUp, "editor.select_page_up")            \
-    X(SelectPageDown, "editor.select_page_down")        \
-    X(SelectDocumentStart, "editor.select_document_start") \
-    X(SelectDocumentEnd, "editor.select_document_end")  \
-    X(SelectAll, "editor.select_all")                   \
-    X(ExpandToLine, "editor.expand_to_line")            \
-    X(SplitIntoLines, "editor.split_into_lines")        \
-    X(AddNextOccurrence, "editor.add_next_occurrence")  \
-    X(AddCursorAbove, "editor.add_cursor_above")        \
-    X(AddCursorBelow, "editor.add_cursor_below")        \
-    X(CollapseSelections, "editor.collapse_selections") \
-    X(DeleteBackward, "editor.delete_backward")         \
-    X(DeleteForward, "editor.delete_forward")           \
-    X(DeleteWordBackward, "editor.delete_word_backward") \
-    X(DeleteWordForward, "editor.delete_word_forward")  \
-    X(DeleteLine, "editor.delete_line")                 \
-    X(DuplicateLine, "editor.duplicate_line")           \
-    X(Newline, "editor.newline")                        \
-    X(Indent, "editor.indent")                          \
-    X(Outdent, "editor.outdent")                        \
-    X(Undo, "editor.undo")                              \
-    X(Redo, "editor.redo")                              \
-    X(Copy, "editor.copy")                              \
-    X(Cut, "editor.cut")                                \
-    X(Paste, "editor.paste")                            \
-    X(ToggleWordWrap, "editor.toggle_word_wrap")        \
-    X(ScrollLineUp, "editor.scroll_line_up")            \
-    X(ScrollLineDown, "editor.scroll_line_down")
+    X(CursorLeft, "editor.cursor_left", "Cursor Left")                 \
+    X(CursorRight, "editor.cursor_right", "Cursor Right")               \
+    X(CursorUp, "editor.cursor_up", "Cursor Up")                     \
+    X(CursorDown, "editor.cursor_down", "Cursor Down")                 \
+    X(CursorWordLeft, "editor.cursor_word_left", "Cursor Word Left")        \
+    X(CursorWordRight, "editor.cursor_word_right", "Cursor Word Right")      \
+    X(CursorHome, "editor.cursor_home", "Cursor to Line Start")                 \
+    X(CursorEnd, "editor.cursor_end", "Cursor to Line End")                   \
+    X(CursorPageUp, "editor.cursor_page_up", "Page Up")            \
+    X(CursorPageDown, "editor.cursor_page_down", "Page Down")        \
+    X(CursorDocumentStart, "editor.cursor_document_start", "Cursor to Document Start") \
+    X(CursorDocumentEnd, "editor.cursor_document_end", "Cursor to Document End")  \
+    X(SelectLeft, "editor.select_left", "Select Left")                 \
+    X(SelectRight, "editor.select_right", "Select Right")               \
+    X(SelectUp, "editor.select_up", "Select Up")                     \
+    X(SelectDown, "editor.select_down", "Select Down")                 \
+    X(SelectWordLeft, "editor.select_word_left", "Select Word Left")        \
+    X(SelectWordRight, "editor.select_word_right", "Select Word Right")      \
+    X(SelectHome, "editor.select_home", "Select to Line Start")                 \
+    X(SelectEnd, "editor.select_end", "Select to Line End")                   \
+    X(SelectPageUp, "editor.select_page_up", "Select Page Up")            \
+    X(SelectPageDown, "editor.select_page_down", "Select Page Down")        \
+    X(SelectDocumentStart, "editor.select_document_start", "Select to Document Start") \
+    X(SelectDocumentEnd, "editor.select_document_end", "Select to Document End")  \
+    X(SelectAll, "editor.select_all", "Select All")                   \
+    X(ExpandToLine, "editor.expand_to_line", "Expand Selection to Line")            \
+    X(SplitIntoLines, "editor.split_into_lines", "Split Selection into Lines")        \
+    X(AddNextOccurrence, "editor.add_next_occurrence", "Add Next Occurrence")  \
+    X(AddCursorAbove, "editor.add_cursor_above", "Add Cursor Above")        \
+    X(AddCursorBelow, "editor.add_cursor_below", "Add Cursor Below")        \
+    X(CollapseSelections, "editor.collapse_selections", "Single Selection") \
+    X(DeleteBackward, "editor.delete_backward", "Delete Left")         \
+    X(DeleteForward, "editor.delete_forward", "Delete Right")           \
+    X(DeleteWordBackward, "editor.delete_word_backward", "Delete Word Left") \
+    X(DeleteWordForward, "editor.delete_word_forward", "Delete Word Right")  \
+    X(DeleteLine, "editor.delete_line", "Delete Line")                 \
+    X(DuplicateLine, "editor.duplicate_line", "Duplicate Line")           \
+    X(Newline, "editor.newline", "Insert Line Break")                        \
+    X(Indent, "editor.indent", "Indent")                          \
+    X(Outdent, "editor.outdent", "Outdent")                        \
+    X(Undo, "editor.undo", "Undo")                              \
+    X(Redo, "editor.redo", "Redo")                              \
+    X(Copy, "editor.copy", "Copy")                              \
+    X(Cut, "editor.cut", "Cut")                                \
+    X(Paste, "editor.paste", "Paste")                            \
+    X(ToggleWordWrap, "editor.toggle_word_wrap", "Toggle Word Wrap")        \
+    X(ScrollLineUp, "editor.scroll_line_up", "Scroll Line Up")            \
+    X(ScrollLineDown, "editor.scroll_line_down", "Scroll Line Down")
 
 enum class EditorCommand : std::uint8_t {
-#define B3ED_ENUM(id, name) id,
+#define B3ED_ENUM(id, name, title) id,
     B3ED_EDITOR_COMMANDS(B3ED_ENUM)
 #undef B3ED_ENUM
 };
 
 std::string_view command_name(EditorCommand c) noexcept;
+std::string_view command_title(EditorCommand c) noexcept;  // для палитры команд
 std::optional<EditorCommand> editor_command_from_name(std::string_view name) noexcept;
+
+class EditorController;
+
+// Зарегистрировать команды редактора в реестре. Обработчик выполняется на активном
+// редакторе — его возвращает active (nullptr — «нет редактора», команда не выполняется).
+// Так привязки клавиш не зависят от того, сколько редакторов открыто и какой в фокусе.
+// Кроме команд из списка — команды с аргументами:
+//   editor.insert {"text": "..."} — вставить текст в позиции курсоров.
+Status register_editor_commands(commands::CommandRegistry& registry, const std::function<EditorController*()>& active);
 
 }  // namespace b3ed::ui

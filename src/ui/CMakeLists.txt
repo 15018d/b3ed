@@ -10,5 +10,7 @@ add_library(b3ed_ui STATIC
   text_layout.cpp
   wrap_map.cpp
 )
-target_link_libraries(b3ed_ui PUBLIC b3ed_core b3ed_render)
+target_link_libraries(b3ed_ui PUBLIC b3ed_core b3ed_render b3ed_commands)
+# Кеймап по умолчанию — обычный JSON в репозитории, встроенный в бинарник.
+b3ed_embed_text(b3ed_ui default_keybindings.json default_keybindings)
 b3ed_set_warnings(b3ed_ui)

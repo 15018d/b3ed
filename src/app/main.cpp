@@ -11,6 +11,7 @@
 
 #ifdef B3ED_HAS_GUI
 #include "app/gui_app.hpp"
+#include "ui/keymap.hpp"
 #endif
 
 namespace {
@@ -22,10 +23,11 @@ constexpr std::string_view kUsage =
     "  --text-contrast <k>    thicken light text on dark themes, 0..1 (default 0.35)\n"
     "  --settings <file>      user settings file (default: <config dir>/b3ed/settings.json)\n"
     "  --print-default-settings  print all settings with descriptions and defaults\n"
+    "  --print-default-keybindings  print the built-in key bindings (keybindings.json format)\n"
     "  --screenshot <file>    render one frame to PNG and exit\n"
     "  --scroll <lines>       initial scroll position (with --screenshot)\n"
-    "  --exec <command>       run a command before the first frame (repeatable;\n"
-    "                         e.g. editor.select_all or type:text)\n"
+    "  --exec <command>       run a command before the first frame (repeatable): a name,\n"
+    "                         a name with JSON args ('editor.insert {\"text\":\"x\"}') or type:text\n"
     "  --version              print version\n"
     "\n"
     "environment: B3ED_LOG=trace|debug|info|warn|error  log level\n";
@@ -56,6 +58,12 @@ int main(int argc, char** argv) {
             print(stdout, b3ed::config::builtin_schema().default_settings_text());
             return 0;
         }
+#ifdef B3ED_HAS_GUI
+        if (a == "--print-default-keybindings") {
+            print(stdout, b3ed::ui::default_keybindings_text());
+            return 0;
+        }
+#endif
         if (a == "--help" || a == "-h") {
             print(stdout, kUsage);
             return 0;

@@ -59,6 +59,20 @@ cmake --preset release && cmake --build --preset release
 }
 ```
 
+Клавиши — `keybindings.json` рядом с `settings.json`, в формате Sublime Text. Записи
+дополняют и переопределяют встроенные (`b3ed --print-default-keybindings`):
+
+```jsonc
+[
+    { "keys": ["ctrl+k", "ctrl+t"], "command": "editor.insert", "args": {"text": "TODO: "} },
+    { "keys": ["ctrl+d"], "command": "editor.duplicate_line" },   // переназначить
+    { "keys": ["ctrl+q"], "command": "" },                        // отключить
+]
+```
+
+Неизвестная команда, неверное сочетание или опечатка в имени — предупреждение с подсказкой;
+остальные привязки работают.
+
 ## Клавиши
 
 | | |

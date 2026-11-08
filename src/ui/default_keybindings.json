@@ -1,0 +1,77 @@
+// b3ed default key bindings.
+//
+// To change a binding, add an entry with the same "keys" to your keybindings.json
+// (~/.config/b3ed/keybindings.json); to disable one, bind it to "command": "".
+// "keys" is a sequence of chords: ["ctrl+k", "ctrl+u"] means Ctrl+K, then Ctrl+U.
+// Bindings describe keys, not characters: Ctrl and the "+" key is "ctrl+shift+=".
+[
+    // ---- cursor movement (add "shift+" to extend the selection)
+    { "keys": ["left"], "command": "editor.cursor_left" },
+    { "keys": ["right"], "command": "editor.cursor_right" },
+    { "keys": ["up"], "command": "editor.cursor_up" },
+    { "keys": ["down"], "command": "editor.cursor_down" },
+    { "keys": ["ctrl+left"], "command": "editor.cursor_word_left" },
+    { "keys": ["ctrl+right"], "command": "editor.cursor_word_right" },
+    { "keys": ["home"], "command": "editor.cursor_home" },
+    { "keys": ["end"], "command": "editor.cursor_end" },
+    { "keys": ["pageup"], "command": "editor.cursor_page_up" },
+    { "keys": ["pagedown"], "command": "editor.cursor_page_down" },
+    { "keys": ["ctrl+home"], "command": "editor.cursor_document_start" },
+    { "keys": ["ctrl+end"], "command": "editor.cursor_document_end" },
+    { "keys": ["shift+left"], "command": "editor.select_left" },
+    { "keys": ["shift+right"], "command": "editor.select_right" },
+    { "keys": ["shift+up"], "command": "editor.select_up" },
+    { "keys": ["shift+down"], "command": "editor.select_down" },
+    { "keys": ["ctrl+shift+left"], "command": "editor.select_word_left" },
+    { "keys": ["ctrl+shift+right"], "command": "editor.select_word_right" },
+    { "keys": ["shift+home"], "command": "editor.select_home" },
+    { "keys": ["shift+end"], "command": "editor.select_end" },
+    { "keys": ["shift+pageup"], "command": "editor.select_page_up" },
+    { "keys": ["shift+pagedown"], "command": "editor.select_page_down" },
+    { "keys": ["ctrl+shift+home"], "command": "editor.select_document_start" },
+    { "keys": ["ctrl+shift+end"], "command": "editor.select_document_end" },
+    { "keys": ["ctrl+up"], "command": "editor.scroll_line_up" },
+    { "keys": ["ctrl+down"], "command": "editor.scroll_line_down" },
+
+    // ---- editing
+    { "keys": ["backspace"], "command": "editor.delete_backward" },
+    { "keys": ["shift+backspace"], "command": "editor.delete_backward" },
+    { "keys": ["delete"], "command": "editor.delete_forward" },
+    { "keys": ["ctrl+backspace"], "command": "editor.delete_word_backward" },
+    { "keys": ["ctrl+delete"], "command": "editor.delete_word_forward" },
+    { "keys": ["ctrl+shift+k"], "command": "editor.delete_line" },
+    { "keys": ["ctrl+shift+d"], "command": "editor.duplicate_line" },
+    { "keys": ["enter"], "command": "editor.newline" },
+    { "keys": ["shift+enter"], "command": "editor.newline" },
+    { "keys": ["tab"], "command": "editor.indent" },
+    { "keys": ["shift+tab"], "command": "editor.outdent" },
+    { "keys": ["ctrl+z"], "command": "editor.undo" },
+    { "keys": ["ctrl+shift+z"], "command": "editor.redo" },
+    { "keys": ["ctrl+y"], "command": "editor.redo" },
+    { "keys": ["ctrl+c"], "command": "editor.copy" },
+    { "keys": ["ctrl+insert"], "command": "editor.copy" },
+    { "keys": ["ctrl+x"], "command": "editor.cut" },
+    { "keys": ["shift+delete"], "command": "editor.cut" },
+    { "keys": ["ctrl+v"], "command": "editor.paste" },
+    { "keys": ["shift+insert"], "command": "editor.paste" },
+
+    // ---- selection and multiple cursors
+    { "keys": ["ctrl+a"], "command": "editor.select_all" },
+    { "keys": ["ctrl+l"], "command": "editor.expand_to_line" },
+    { "keys": ["ctrl+shift+l"], "command": "editor.split_into_lines" },
+    { "keys": ["ctrl+d"], "command": "editor.add_next_occurrence" },
+    { "keys": ["ctrl+alt+up"], "command": "editor.add_cursor_above" },
+    { "keys": ["ctrl+alt+down"], "command": "editor.add_cursor_below" },
+    { "keys": ["escape"], "command": "editor.collapse_selections" },
+
+    // ---- view
+    { "keys": ["alt+z"], "command": "editor.toggle_word_wrap" },
+    { "keys": ["ctrl+="], "command": "app.zoom_in" },
+    { "keys": ["ctrl+shift+="], "command": "app.zoom_in" },
+    { "keys": ["ctrl+-"], "command": "app.zoom_out" },
+    { "keys": ["ctrl+0"], "command": "app.zoom_reset" },
+
+    // ---- application
+    { "keys": ["ctrl+s"], "command": "app.save" },
+    { "keys": ["ctrl+q"], "command": "app.quit" },
+]

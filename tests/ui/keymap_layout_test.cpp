@@ -5,6 +5,8 @@
 
 #include "core/indent.hpp"
 #include "ui/editor_commands.hpp"
+#include "ui/app_commands.hpp"
+#include "ui/editor_controller.hpp"
 #include "ui/keymap.hpp"
 #include "ui/text_layout.hpp"
 
@@ -43,27 +45,149 @@ TEST_CASE("keymap: parse and format chords") {
         CHECK(format_chord(*parse_chord(s)) == s);
 }
 
-TEST_CASE("keymap: lookup and rebinding") {
-    Keymap k = default_keymap();
-    const platform::KeyEvent ctrl_z{Key::Char, U'z', platform::kModCtrl, true, false};
-    CHECK(k.lookup(ctrl_z) == "editor.undo");
-    const platform::KeyEvent ctrl_shift_z{Key::Char, U'z', platform::kModCtrl | platform::kModShift, true, false};
-    CHECK(k.lookup(ctrl_shift_z) == "editor.redo");
-    const platform::KeyEvent up{Key::Up, 0, platform::kModNone, true, false};
-    CHECK(k.lookup(up) == "editor.cursor_up");
-    const platform::KeyEvent release{Key::Up, 0, platform::kModNone, false, false};
-    CHECK_FALSE(k.lookup(release));
-    const platform::KeyEvent plain_z{Key::Char, U'z', platform::kModNone, true, false};
-    CHECK_FALSE(k.lookup(plain_z));  // обычный ввод — не команда
+namespace {
 
-    const std::size_t n = k.size();
-    CHECK(k.bind("ctrl+z", "custom.thing"));  // перепривязка заменяет, а не дублирует
-    CHECK(k.size() == n);
-    CHECK(k.lookup(ctrl_z) == "custom.thing");
+platform::KeyEvent key(std::string_view chord) {
+    const auto c = parse_chord(chord);
+    REQUIRE(c);
+    return {c->key, c->ch, c->mods, true, false};
+}
 
-    // Все команды редактора в кеймапе по умолчанию — существующие.
-    for (const char* name : {"editor.cursor_left", "editor.duplicate_line", "editor.add_cursor_below"})
-        CHECK(editor_command_from_name(name).has_value());
+// Реестр со всеми командами редактора и приложения (обработчики-заглушки).
+commands::CommandRegistry full_registry() {
+    commands::CommandRegistry r;
+    REQUIRE(register_editor_commands(r, [] { return static_cast<EditorController*>(nullptr); }));
+#define B3ED_ADD(id, name, title) REQUIRE(r.add({name, title}, [](const json::Object&) { return Status{}; }));
+    B3ED_APP_COMMANDS(B3ED_ADD)
+#undef B3ED_ADD
+    return r;
+}
+
+}  // namespace
+
+TEST_CASE("keymap: single chords, rebinding and unbinding") {
+    Keymap k;
+    REQUIRE(k.bind("ctrl+z", "editor.undo"));
+    auto m = k.feed(key("ctrl+z"));
+    REQUIRE(m.kind == Keymap::Match::Kind::kCommand);
+    CHECK(m.binding->command == "editor.undo");
+    CHECK(k.feed(key("z")).kind == Keymap::Match::Kind::kNone);  // обычный ввод — не команда
+    const platform::KeyEvent release{platform::Key::Char, U'z', platform::kModCtrl, false, false};
+    CHECK(k.feed(release).kind == Keymap::Match::Kind::kNone);
+
+    REQUIRE(k.bind("ctrl+z", "custom.thing"));  // перепривязка заменяет, а не дублирует
+    CHECK(k.size() == 1);
+    CHECK(k.feed(key("ctrl+z")).binding->command == "custom.thing");
+    k.bind(Binding{{*parse_chord("ctrl+z")}, "", {}});  // пустая команда — отключить
+    CHECK(k.size() == 0);
+}
+
+TEST_CASE("keymap: chord sequences") {
+    Keymap k;
+    k.bind(Binding{{*parse_chord("ctrl+k"), *parse_chord("ctrl+u")}, "upper", {}});
+    k.bind(Binding{{*parse_chord("ctrl+k"), *parse_chord("ctrl+l")}, "lower", {}});
+    k.bind(Binding{{*parse_chord("ctrl+k")}, "shadowed", {}});  // перекрыт аккордами
+
+    CHECK(k.feed(key("ctrl+k")).kind == Keymap::Match::Kind::kPrefix);
+    CHECK(format_keys(k.pending()) == "ctrl+k");
+    const auto shift = platform::KeyEvent{platform::Key::Unknown, 0, platform::kModShift, true, false};
+    CHECK(k.feed(shift).kind == Keymap::Match::Kind::kNone);  // модификатор не сбрасывает ожидание
+    CHECK_FALSE(k.pending().empty());
+    auto m = k.feed(key("ctrl+l"));
+    REQUIRE(m.kind == Keymap::Match::Kind::kCommand);
+    CHECK(m.binding->command == "lower");
+    CHECK(k.pending().empty());
+
+    k.feed(key("ctrl+k"));
+    m = k.feed(key("x"));
+    CHECK(m.kind == Keymap::Match::Kind::kNone);
+    CHECK(m.cancelled_sequence);  // «ctrl+k x» — не команда
+    CHECK(k.pending().empty());
+    CHECK(k.shortcut_for("upper") == "ctrl+k ctrl+u");
+}
+
+TEST_CASE("keymap: loading keybindings.json") {
+    const commands::CommandRegistry reg = full_registry();
+    Keymap k;
+    k.bind("ctrl+q", "app.quit");
+    std::vector<std::string> diags;
+    REQUIRE(k.load_json(R"([
+        // мои привязки
+        { "keys": ["ctrl+k", "ctrl+t"], "command": "editor.insert", "args": {"text": "TODO: "} },
+        { "keys": ["ctrl+q"], "command": "" },
+        { "keys": ["ctrl+j"], "command": "editor.dupliate_line" },
+        { "keys": ["ctrl+bogus"], "command": "editor.undo" },
+        { "keys": [], "command": "editor.undo" },
+        { "keys": ["f5"], "command": "editor.undo", "args": [1] },
+        { "keys": ["f6"], "command": "editor.undo", "when": "x" },
+        "not an object",
+    ])", "keybindings.json", &reg, diags));
+    CHECK(k.feed(key("ctrl+q")).kind == Keymap::Match::Kind::kNone);  // отключена
+    k.feed(key("ctrl+k"));
+    const auto m = k.feed(key("ctrl+t"));
+    REQUIRE(m.kind == Keymap::Match::Kind::kCommand);
+    CHECK(*m.binding->args.find("text")->as_string() == "TODO: ");
+    CHECK(k.feed(key("f6")).kind == Keymap::Match::Kind::kCommand);  // неизвестное поле — предупреждение, привязка есть
+
+    REQUIRE(diags.size() == 6);
+    CHECK(diags[0] == R"(keybindings.json: binding #3: unknown command "editor.dupliate_line" (did you mean "editor.duplicate_line"?))");
+    CHECK(diags[1] == R"(keybindings.json: binding #4: invalid key "ctrl+bogus")");
+    CHECK(diags[2].find(R"("keys" must be a non-empty array)") != std::string::npos);
+    CHECK(diags[3].find(R"("args" must be an object)") != std::string::npos);
+    CHECK(diags[4].find(R"(unknown field "when")") != std::string::npos);
+    CHECK(diags[5].find("expected an object") != std::string::npos);
+
+    const std::size_t before = k.size();
+    CHECK_FALSE(k.load_json("[ {", "keybindings.json", &reg, diags));  // синтаксис — кеймап не тронут
+    CHECK(k.size() == before);
+    CHECK_FALSE(k.load_json(R"({"keys": []})", "keybindings.json", &reg, diags));
+}
+
+TEST_CASE("keymap: built-in default_keybindings.json is valid") {
+    const commands::CommandRegistry reg = full_registry();
+    std::vector<std::string> diags;
+    const Keymap k = default_keymap(&reg, &diags);
+    for (const auto& d : diags) FAIL_CHECK(d);
+    CHECK(k.size() > 50);
+    CHECK(k.shortcut_for("editor.undo") == "ctrl+z");
+    CHECK(k.shortcut_for("app.zoom_in") == "ctrl+shift+=");
+    CHECK(default_keybindings_text().find("\"editor.add_next_occurrence\"") != std::string_view::npos);
+}
+
+TEST_CASE("commands: registry") {
+    commands::CommandRegistry r;
+    int calls = 0;
+    std::string seen;
+    REQUIRE(r.add({"test.inc", "Increment"}, [&](const json::Object& args) -> Status {
+        calls += static_cast<int>(args.find("by") ? args.find("by")->as_integer().value_or(1) : 1);
+        return {};
+    }));
+    REQUIRE(r.add({"test.fail", "Fail"}, [](const json::Object&) -> Status { return Error{0, "boom"}; }));
+    REQUIRE(r.add({"test.loop", "Loop"}, [&](const json::Object&) { return r.execute("test.loop"); }));
+    CHECK_FALSE(r.add({"test.inc", "Dup"}, [](const json::Object&) { return Status{}; }));
+    CHECK_FALSE(r.add({"", "Empty"}, [](const json::Object&) { return Status{}; }));
+
+    Connection c = r.on_executed().connect([&](std::string_view name, const json::Object&) { seen = name; });
+    json::Object args;
+    args.set("by", 5);
+    REQUIRE(r.execute("test.inc", args));
+    REQUIRE(r.execute("test.inc"));
+    CHECK(calls == 6);
+    CHECK(seen == "test.inc");
+
+    const Status unknown = r.execute("test.icn");
+    REQUIRE_FALSE(unknown);
+    CHECK(unknown.error().message == R"(unknown command "test.icn" (did you mean "test.inc"?))");
+    CHECK_FALSE(r.execute("test.fail"));
+    CHECK(seen == "test.inc");  // неуспешная команда не попадает в журнал
+    const Status loop = r.execute("test.loop");  // защита от бесконечной рекурсии
+    REQUIRE_FALSE(loop);
+    CHECK(loop.error().message.find("recursion is too deep") != std::string::npos);
+
+    REQUIRE(r.all().size() == 3);
+    CHECK(r.all()[0]->name == "test.fail");  // по имени
+    CHECK(r.remove("test.fail"));
+    CHECK_FALSE(r.find("test.fail"));
 }
 
 TEST_CASE("layout: carets, tabs and hit testing") {

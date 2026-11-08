@@ -26,13 +26,20 @@ STARTUP=${B3ED_E2E_STARTUP:-3}  # секунд на появление окна 
 failed=0
 
 # scenario <имя> <ожидаемое содержимое (printf-формат)> <шаги xkeys...>
+# Переменная KEYBINDINGS (JSON) — пользовательский keybindings.json для этого сценария.
 scenario() {
     local name=$1 expected=$2; shift 2
     local file="$WORK/$name.txt"
+    mkdir -p "$XDG_CONFIG_HOME/b3ed"
+    if [[ -n "${KEYBINDINGS:-}" ]]; then
+        printf '%s' "$KEYBINDINGS" > "$XDG_CONFIG_HOME/b3ed/keybindings.json"
+    else
+        rm -f "$XDG_CONFIG_HOME/b3ed/keybindings.json"
+    fi
     "$B3ED" "$file" >"$WORK/$name.log" 2>&1 &
     local pid=$!
     sleep "$STARTUP"
-    python3 "$HERE/xkeys.py" "$@" ctrl+s sleep:0.5 ctrl+q
+    python3 "$HERE/xkeys.py" "$@" ctrl+s sleep:0.5 "${QUIT_KEY:-ctrl+q}"
     for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 0.3; done
     if kill -0 "$pid" 2>/dev/null; then
         echo "FAIL $name: editor did not quit"; kill -TERM "$pid"; failed=1; return
@@ -55,4 +62,13 @@ scenario multi_cursor   'aa!\nbb!\ncc!'                text:aa Return text:bb Re
 scenario next_occurrence 'Z Z x'                       'text:ab ab x' Home ctrl+d ctrl+d text:Z
 scenario line_ops       'b\na\nb'                      text:a Return text:b ctrl+shift+d ctrl+Home ctrl+shift+k End Return text:a
 scenario copy_line      'a\na\nb'                      text:a Return text:b ctrl+Home ctrl+c ctrl+v
+
+# Пользовательский keybindings.json: аккорд с аргументами, переназначение, отключение.
+KEYBINDINGS='[
+    { "keys": ["ctrl+k", "ctrl+t"], "command": "editor.insert", "args": {"text": "TODO: "} },
+    { "keys": ["ctrl+d"], "command": "editor.duplicate_line" },
+    { "keys": ["ctrl+q"], "command": "" },
+    { "keys": ["ctrl+alt+q"], "command": "app.quit" },
+]' QUIT_KEY=ctrl+alt+q \
+scenario user_keybindings 'TODO: x\nTODO: x'           ctrl+k ctrl+t text:x ctrl+d ctrl+q
 exit $failed

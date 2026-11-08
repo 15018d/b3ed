@@ -30,6 +30,8 @@
 #include "ui/editor_controller.hpp"
 #include "ui/editor_view.hpp"
 #include "ui/font_measurer.hpp"
+#include "ui/app_commands.hpp"
+#include "ui/editor_commands.hpp"
 #include "ui/keymap.hpp"
 #include "workspace/document_file.hpp"
 
@@ -113,7 +115,7 @@ public:
           // последний аргумент читает тот же документ.
           controller_(doc, measurer_, clipboard_, editor_options_from_settings(doc->text(), settings)),
           view_(controller_, measurer_, glyphs_),
-          keymap_(ui::default_keymap()),
+          keymap_(),
           trace_(trace) {
         settings_changed_ = settings_->on_change().connect([this](const std::vector<std::string>& keys) {
             apply_settings(keys);
@@ -121,7 +123,11 @@ public:
         if (options_.settings_file) settings_mtime_ = fs::modification_time(*options_.settings_file);
         layout();
         controller_.scroll_to(0, options_.scroll_lines * measurer_.line_height());
-        for (const std::string& cmd : options_.exec) run_command(cmd);
+        const auto st = ui::register_editor_commands(registry_, [this] { return &controller_; });
+        B3ED_VERIFY_MSG(st.has_value(), "editor commands registered twice");
+        register_app_commands();
+        load_keymap();
+        for (const std::string& cmd : options_.exec) run_exec(cmd);
         window_->start_text_input();
         update_title();
     }
@@ -178,7 +184,7 @@ private:
         }
         if (const auto* f = std::get_if<FocusEvent>(&ev)) {
             focused_ = f->gained;
-            if (f->gained) reload_settings_if_changed();  // поправили конфиг в другом окне
+            if (f->gained) reload_config(false);  // поправили конфиг в другом окне
             force_redraw_ = true;
             return Action::Continue;
         }
@@ -218,32 +224,74 @@ private:
     }
 
     Action on_key(const platform::KeyEvent& k) {
-        const auto command = keymap_.lookup(k);
-        if (!command) return Action::Continue;
-        return run_command(*command);
+        const std::string pending = ui::format_keys(keymap_.pending());
+        const ui::Keymap::Match m = keymap_.feed(k);
+        switch (m.kind) {
+            case ui::Keymap::Match::Kind::kPrefix:
+                set_status(std::format("{} was pressed, waiting for the next key...", ui::format_keys(keymap_.pending())), false);
+                break;
+            case ui::Keymap::Match::Kind::kCommand:
+                if (!pending.empty()) status_.clear();
+                execute(m.binding->command, m.binding->args);
+                break;
+            case ui::Keymap::Match::Kind::kNone:
+                if (m.cancelled_sequence) set_status(std::format("{} {} is not a command", pending, ui::format_chord({k.key, k.ch, k.mods})), true);
+                break;
+        }
+        return quit_ ? Action::Quit : Action::Continue;
     }
 
-    // Выполнить команду по имени (из кеймапа, --exec; позже — палитра команд и плагины).
-    Action run_command(std::string_view command) {
-        if (command.starts_with("type:")) {
-            controller_.type(command.substr(5));
-            return Action::Continue;
+    // Выполнить команду реестра; ошибка — в статус-бар.
+    void execute(std::string_view name, const json::Object& args = {}) {
+        if (auto st = registry_.execute(name, args); !st) set_status(st.error().message, true);
+    }
+
+    // --exec: "имя", "имя {json-аргументы}" или "type:текст" (набор текста).
+    void run_exec(std::string_view spec) {
+        if (spec.starts_with("type:")) {
+            controller_.type(spec.substr(5));
+            return;
         }
-        if (command.starts_with("editor.")) {
-            if (const auto cmd = ui::editor_command_from_name(command)) {
-                controller_.execute(*cmd);
-            } else {
-                set_status(std::format("unknown command: {}", command), true);
+        const std::size_t brace = spec.find('{');
+        const std::string_view name = spec.substr(0, std::min(brace, spec.find(' ')));
+        json::Object args;
+        if (brace != std::string_view::npos) {
+            auto parsed = json::parse(spec.substr(brace));
+            if (!parsed || !parsed->as_object()) {
+                set_status(std::format("--exec {}: invalid arguments", name), true);
+                return;
             }
-            return Action::Continue;
+            args = *parsed->as_object();
         }
-        if (command == "app.save") save();
-        else if (command == "app.quit") return request_quit();
-        else if (command == "app.zoom_in") zoom(1);
-        else if (command == "app.zoom_out") zoom(-1);
-        else if (command == "app.zoom_reset") zoom(0);
-        else set_status(std::format("unknown command: {}", command), true);
-        return Action::Continue;
+        execute(name, args);
+    }
+
+    // Команды приложения (имена — в ui/app_commands.hpp: по ним проверяется кеймап).
+    void register_app_commands() {
+        const auto add = [&](std::string_view name, std::string_view title, auto fn) {
+            const auto st = registry_.add({std::string(name), std::string(title)}, [fn](const json::Object&) -> Status {
+                fn();
+                return {};
+            });
+            B3ED_VERIFY_MSG(st.has_value(), "app command registered twice");
+        };
+        // Все имена из списка должны получить обработчик (проверка при старте).
+        const auto title_of = [](std::string_view name) {
+#define B3ED_TITLE(id, n, t) \
+    if (name == (n)) return std::string_view(t);
+            B3ED_APP_COMMANDS(B3ED_TITLE)
+#undef B3ED_TITLE
+            return std::string_view{};
+        };
+        add("app.save", title_of("app.save"), [this] { save(); });
+        add("app.quit", title_of("app.quit"), [this] { quit_ = request_quit() == Action::Quit; });
+        add("app.zoom_in", title_of("app.zoom_in"), [this] { zoom(1); });
+        add("app.zoom_out", title_of("app.zoom_out"), [this] { zoom(-1); });
+        add("app.zoom_reset", title_of("app.zoom_reset"), [this] { zoom(0); });
+        add("app.reload_config", title_of("app.reload_config"), [this] { reload_config(true); });
+#define B3ED_CHECK(id, n, t) B3ED_VERIFY_MSG(registry_.find(n) != nullptr, "app command without a handler: " n);
+        B3ED_APP_COMMANDS(B3ED_CHECK)
+#undef B3ED_CHECK
     }
 
     void on_mouse_button(const platform::MouseButtonEvent& m) {
@@ -350,12 +398,52 @@ private:
         force_redraw_ = true;
     }
 
-    void reload_settings_if_changed() {
-        if (!options_.settings_file) return;
-        const auto mtime = fs::modification_time(*options_.settings_file);
-        if (mtime == settings_mtime_) return;
-        settings_mtime_ = mtime;
-        report_settings_load(settings_->load_user_file(*options_.settings_file));
+    std::optional<std::filesystem::path> keybindings_file() const {
+        if (!options_.settings_file) return std::nullopt;
+        return options_.settings_file->parent_path() / "keybindings.json";
+    }
+
+    // Встроенный кеймап + пользовательский keybindings.json поверх.
+    void load_keymap() {
+        std::vector<std::string> diags;
+        ui::Keymap k = ui::default_keymap(&registry_, &diags);
+        for (const auto& d : diags) B3ED_ERROR("{}", d);  // ошибка в встроенном файле — баг сборки
+        diags.clear();
+        if (const auto file = keybindings_file()) {
+            keymap_mtime_ = fs::modification_time(*file);
+            std::error_code ec;
+            if (std::filesystem::exists(*file, ec)) {
+                auto text = fs::read_file(*file);
+                const Status st = text ? k.load_json(*text, fs::to_utf8(*file), &registry_, diags) : Status(text.error());
+                if (!st) {
+                    // Синтаксическая ошибка: оставляем прежний кеймап целиком.
+                    report_problem(st.error().message);
+                    return;
+                }
+            }
+        }
+        keymap_ = std::move(k);
+        for (const auto& d : diags) B3ED_WARN("{}", d);
+        if (!diags.empty()) report_problem(diags.front() + (diags.size() > 1 ? std::format(" (+{} more)", diags.size() - 1) : ""));
+    }
+
+    // Перечитать settings.json и keybindings.json (force — без проверки времени изменения).
+    void reload_config(bool force) {
+        if (options_.settings_file) {
+            const auto mtime = fs::modification_time(*options_.settings_file);
+            if (force || mtime != settings_mtime_) {
+                settings_mtime_ = mtime;
+                report_settings_load(settings_->load_user_file(*options_.settings_file));
+            }
+        }
+        if (const auto file = keybindings_file()) {
+            if (force || fs::modification_time(*file) != keymap_mtime_) load_keymap();
+        }
+    }
+
+    void report_problem(const std::string& message) {
+        B3ED_WARN("{}", message);
+        set_status(message, true);
     }
 
     void report_settings_load(const Status& st) {
@@ -384,7 +472,7 @@ private:
         // Правим settings.json в самом b3ed — применяем сразу, не дожидаясь смены фокуса.
         std::error_code ec;
         if (options_.settings_file && std::filesystem::equivalent(path, *options_.settings_file, ec))
-            reload_settings_if_changed();
+            reload_config(true);
         update_title();
     }
 
@@ -503,13 +591,13 @@ private:
         return text.substr(0, cut) + std::string(kEllipsis);
     }
 
-    // Для статус-бара путь к файлу настроек сокращается до имени файла (в логе — полный).
+    // Для статус-бара пути внутри каталога конфигурации сокращаются до имени файла
+    // ("settings.json: ...", "keybindings.json: ..."); в логе — полные пути.
     std::string for_status_bar(std::string msg) const {
         if (options_.settings_file) {
-            const std::string full = fs::to_utf8(*options_.settings_file);
-            const std::string name = fs::to_utf8(options_.settings_file->filename());
-            for (std::size_t pos = msg.find(full); pos != std::string::npos; pos = msg.find(full, pos + name.size()))
-                msg.replace(pos, full.size(), name);
+            std::string dir = fs::to_utf8(options_.settings_file->parent_path());
+            dir.push_back(static_cast<char>(std::filesystem::path::preferred_separator));
+            for (std::size_t pos = msg.find(dir); pos != std::string::npos; pos = msg.find(dir, pos)) msg.erase(pos, dir.size());
         }
         return msg;
     }
@@ -540,7 +628,10 @@ private:
     float zoom_ = 0;  // Ctrl+= / Ctrl+-: поправка к font_size в логических пикселях
     ui::EditorController controller_;
     ui::EditorView view_;
+    commands::CommandRegistry registry_;
     ui::Keymap keymap_;
+    std::optional<std::filesystem::file_time_type> keymap_mtime_;
+    bool quit_ = false;
 
     std::string title_;
     std::string status_;

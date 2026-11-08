@@ -9,26 +9,11 @@
 #include <utility>
 
 #include "core/assert.hpp"
+#include "core/fuzzy.hpp"
 #include "platform/fs.hpp"
 
 namespace b3ed::config {
 namespace {
-
-// Расстояние Левенштейна — для подсказки при опечатке в ключе.
-std::size_t edit_distance(std::string_view a, std::string_view b) {
-    std::vector<std::size_t> prev(b.size() + 1);
-    std::vector<std::size_t> cur(b.size() + 1);
-    for (std::size_t j = 0; j <= b.size(); ++j) prev[j] = j;
-    for (std::size_t i = 1; i <= a.size(); ++i) {
-        cur[0] = i;
-        for (std::size_t j = 1; j <= b.size(); ++j) {
-            const std::size_t subst = prev[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1);
-            cur[j] = std::min({prev[j] + 1, cur[j - 1] + 1, subst});
-        }
-        std::swap(prev, cur);
-    }
-    return prev[b.size()];
-}
 
 std::string format_number(double v) {
     std::string s = std::format("{}", v);
@@ -92,16 +77,10 @@ std::string SettingsSchema::validate(const SettingSpec& spec, const json::Value&
 }
 
 std::string SettingsSchema::suggest(std::string_view unknown) const {
-    std::string best;
-    std::size_t best_d = std::max<std::size_t>(2, unknown.size() / 3) + 1;  // порог: треть длины
-    for (const SettingSpec& s : specs_) {
-        const std::size_t d = edit_distance(unknown, s.key);
-        if (d < best_d) {
-            best_d = d;
-            best = s.key;
-        }
-    }
-    return best;
+    std::vector<std::string_view> keys;
+    keys.reserve(specs_.size());
+    for (const SettingSpec& s : specs_) keys.emplace_back(s.key);
+    return closest_match(unknown, keys);
 }
 
 std::string SettingsSchema::default_settings_text() const {

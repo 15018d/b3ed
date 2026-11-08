@@ -5,6 +5,7 @@ add_library(b3ed_core STATIC
   document.cpp
   editing.cpp
   encoding.cpp
+  fuzzy.cpp
   history.cpp
   indent.cpp
   json.cpp
