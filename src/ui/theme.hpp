@@ -29,6 +29,14 @@ struct EditorTheme {
     render::Color list_selected = render::Color::rgb(0x2E436E);
     render::Color list_match = render::Color::rgb(0x548AF7);  // совпавшие символы нечёткого поиска
     render::Color dim_text = render::Color::rgb(0x6F737A);     // подсказки, сочетания клавиш
+    // Вкладки
+    render::Color tab_bar_background = render::Color::rgb(0x2B2D30);
+    render::Color tab_active_background = render::Color::rgb(0x1E1F22);  // = фон редактора: вкладка «сливается» с ним
+    render::Color tab_hover_background = render::Color::rgb(0x323438);
+    render::Color tab_text = render::Color::rgb(0x8C8F94);
+    render::Color tab_active_text = render::Color::rgb(0xDFE1E5);
+    render::Color tab_accent = render::Color::rgb(0x548AF7);  // полоска активной вкладки в группе с фокусом
+    render::Color tab_separator = render::Color::rgb(0x393B40);
 };
 
 }  // namespace b3ed::ui

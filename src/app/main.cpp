@@ -17,7 +17,7 @@
 namespace {
 
 constexpr std::string_view kUsage =
-    "usage: b3ed [file] [options]\n"
+    "usage: b3ed [file...] [options]\n"
     "  --font <name|path>     font family (fontconfig query) or font file\n"
     "  --font-size <px>       font size in logical pixels (default 15)\n"
     "  --text-contrast <k>    thicken light text on dark themes, 0..1 (default 0.35)\n"
@@ -97,8 +97,8 @@ int main(int argc, char** argv) {
             }
         } else if (a == "--exec" && has_value) {
             options.exec.emplace_back(args[++i]);
-        } else if (!a.starts_with("--") && !options.file) {
-            options.file = std::filesystem::path(a);
+        } else if (!a.starts_with("--")) {
+            options.files.emplace_back(a);
         } else {
             std::fputs("b3ed: unknown option\n", stderr);
             print(stderr, kUsage);

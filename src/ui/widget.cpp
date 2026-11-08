@@ -34,6 +34,24 @@ Widget* Widget::attach(std::unique_ptr<Widget> child) {
     return children_.back().get();
 }
 
+std::unique_ptr<Widget> Widget::remove_child(Widget& child) {
+    const auto it = std::ranges::find_if(children_, [&](const auto& c) { return c.get() == &child; });
+    if (it == children_.end()) return nullptr;
+    if (host_) host_->forget(child);
+    std::unique_ptr<Widget> removed = std::move(*it);
+    children_.erase(it);
+    removed->parent_ = nullptr;
+    removed->set_host(nullptr);
+    request_redraw();
+    return removed;
+}
+
+bool Widget::is_within(const Widget& ancestor) const noexcept {
+    for (const Widget* w = this; w; w = w->parent_)
+        if (w == &ancestor) return true;
+    return false;
+}
+
 void Widget::set_host(WidgetHost* host) {
     host_ = host;
     for (const auto& c : children_) c->set_host(host);
@@ -97,7 +115,12 @@ void WidgetHost::show_overlay(Widget& overlay, std::function<void()> on_outside_
 
 void WidgetHost::hide_overlay() {
     if (!overlay_) return;
-    if (captured_ && (captured_ == overlay_ || captured_->host() == this)) captured_ = nullptr;
+    if (captured_ && captured_->is_within(*overlay_)) captured_ = nullptr;
+    if (hovered_ && hovered_->is_within(*overlay_)) {
+        hovered_->on_hover_leave();
+        hovered_ = nullptr;
+    }
+    if (focus_ && focus_->is_within(*overlay_)) set_focus(nullptr);
     overlay_->set_visible(false);
     overlay_ = nullptr;
     on_outside_click_ = nullptr;
@@ -140,12 +163,34 @@ bool WidgetHost::mouse_button(const platform::MouseButtonEvent& e) {
     return false;
 }
 
+void WidgetHost::forget(const Widget& subtree) {
+    if (focus_ && focus_->is_within(subtree)) focus_ = nullptr;  // без on_focus_changed: виджет уходит
+    if (captured_ && captured_->is_within(subtree)) captured_ = nullptr;
+    if (hovered_ && hovered_->is_within(subtree)) hovered_ = nullptr;
+    if (overlay_ && overlay_->is_within(subtree)) {
+        overlay_ = nullptr;
+        on_outside_click_ = nullptr;
+    }
+    request_redraw();
+}
+
 bool WidgetHost::mouse_move(const platform::MouseMoveEvent& e) {
     if (captured_ && e.left_down) {
         captured_->on_mouse_drag(e);
         return true;
     }
-    return false;
+    // Наведение: виджет под мышью (оверлей перекрывает остальное).
+    Widget* hit = overlay_ ? overlay_->hit_test(e.x, e.y) : root_->hit_test(e.x, e.y);
+    if (hit != hovered_) {
+        if (hovered_) hovered_->on_hover_leave();
+        hovered_ = hit;
+    }
+    if (hovered_) hovered_->on_hover(e);
+    return hovered_ != nullptr;
+}
+
+void WidgetHost::mouse_leave() {
+    if (Widget* h = std::exchange(hovered_, nullptr)) h->on_hover_leave();
 }
 
 bool WidgetHost::wheel(const platform::WheelEvent& e) {

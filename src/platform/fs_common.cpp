@@ -16,6 +16,10 @@ std::string to_utf8(const std::filesystem::path& p) {
     return {reinterpret_cast<const char*>(s.data()), s.size()};
 }
 
+std::filesystem::path from_utf8(std::string_view utf8) {
+    return {std::u8string(utf8.begin(), utf8.end())};
+}
+
 namespace detail {
 
 Result<std::filesystem::path> resolve_write_target(const std::filesystem::path& target) {

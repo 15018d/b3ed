@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#include <doctest/doctest.h>
+
+#include <fstream>
+#include <string>
+
+#include "platform/fs.hpp"
+#include "tests/temp_dir.hpp"
+#include "workspace/workspace.hpp"
+
+using namespace b3ed;
+using namespace std::chrono_literals;
+using R = Buffer::AutoSaveResult;
+
+namespace {
+
+void write(const std::filesystem::path& p, std::string_view text) {
+    std::ofstream(p, std::ios::binary) << text;
+}
+
+std::string read(const std::filesystem::path& p) {
+    auto t = fs::read_file(p);
+    REQUIRE(t);
+    return *t;
+}
+
+// «Другая программа» изменила файл: содержимое и время изменения (заведомо другое).
+void touch_externally(const std::filesystem::path& p, std::string_view text) {
+    const auto before = std::filesystem::last_write_time(p);
+    write(p, text);
+    std::filesystem::last_write_time(p, before + 2s);
+}
+
+}  // namespace
+
+TEST_CASE("buffer: open existing and new files, names") {
+    test::TempDir dir;
+    write(dir.path() / "a.txt", "hello\n");
+    auto a = Buffer::open(dir.path() / "a.txt");
+    REQUIRE(a);
+    CHECK((*a)->document().text().text() == "hello\n");
+    CHECK((*a)->name() == "a.txt");
+    CHECK_FALSE((*a)->changed_on_disk());
+
+    auto n = Buffer::open(dir.path() / "new.txt");  // ещё не существует
+    REQUIRE(n);
+    CHECK((*n)->document().text().empty());
+    CHECK_FALSE((*n)->changed_on_disk());
+    (void)(*n)->document().insert(0, "x");
+    REQUIRE((*n)->save());
+    CHECK(read(dir.path() / "new.txt") == "x");
+
+    const Buffer u(std::make_shared<Document>(), 1);
+    CHECK(u.name() == "untitled");
+    CHECK(Buffer(std::make_shared<Document>(), 3).name() == "untitled 3");
+}
+
+TEST_CASE("buffer: auto save writes, skips untitled and IME, refuses to overwrite external changes") {
+    test::TempDir dir;
+    const auto path = dir.path() / "f.txt";
+    write(path, "one");
+    auto opened = Buffer::open(path);
+    REQUIRE(opened);
+    Buffer& b = **opened;
+    b.auto_save().configure(AutoSave::Mode::kAfterDelay, 100ms);
+    int saved_signals = 0;
+    const Connection c = b.on_saved().connect([&](const std::filesystem::path&) { ++saved_signals; });
+
+    CHECK(b.auto_save_now(Buffer::Clock::now(), false).result == R::kClean);
+    (void)b.document().insert(3, " two");
+    CHECK(b.auto_save().deadline());  // правка запустила таймер
+    CHECK(b.auto_save_now(Buffer::Clock::now(), true).result == R::kPostponed);
+    CHECK(read(path) == "one");
+    CHECK(b.auto_save_now(Buffer::Clock::now(), false).result == R::kSaved);
+    CHECK(read(path) == "one two");
+    CHECK_FALSE(b.is_modified());
+    CHECK(saved_signals == 1);
+
+    // Другая программа переписала файл — наши правки его не затирают.
+    touch_externally(path, "external");
+    CHECK(b.changed_on_disk());
+    (void)b.document().insert(0, "!");
+    const auto outcome = b.auto_save_now(Buffer::Clock::now(), false);
+    CHECK(outcome.result == R::kConflict);
+    CHECK(outcome.message.find("changed on disk") != std::string::npos);
+    CHECK(read(path) == "external");
+    CHECK(b.auto_save().conflict());
+    (void)b.document().insert(0, "?");  // новые правки конфликт не снимают
+    CHECK_FALSE(b.auto_save().deadline());
+    // Явное сохранение — решение пользователя.
+    REQUIRE(b.save());
+    CHECK(read(path) == "?!one two");
+    CHECK_FALSE(b.auto_save().conflict());
+
+    Buffer u(std::make_shared<Document>(), 1);
+    u.auto_save().configure(AutoSave::Mode::kAfterDelay, 100ms);
+    (void)u.document().insert(0, "x");
+    CHECK_FALSE(u.auto_save().deadline());  // безымянный: таймер даже не заводится
+    CHECK(u.auto_save_now(Buffer::Clock::now(), false).result == R::kSkipped);
+    CHECK_FALSE(u.save());
+}
+
+TEST_CASE("buffer: failed auto save pauses until the next edit") {
+    test::TempDir dir;
+    const auto path = dir.path() / "missing-dir" / "f.txt";  // каталога нет — запись не удастся
+    Buffer b(std::make_shared<Document>(), path);
+    b.auto_save().configure(AutoSave::Mode::kAfterDelay, 100ms);
+    (void)b.document().insert(0, "x");
+    const auto outcome = b.auto_save_now(Buffer::Clock::now(), false);
+    CHECK(outcome.result == R::kFailed);
+    CHECK(outcome.message.starts_with("Auto Save failed"));
+    CHECK(b.auto_save().paused());
+    CHECK_FALSE(b.auto_save().deadline());
+    (void)b.document().insert(1, "y");
+    CHECK(b.auto_save().deadline());
+}
+
+TEST_CASE("buffer: save as gives an untitled buffer a name") {
+    test::TempDir dir;
+    Buffer b(std::make_shared<Document>("text"), 2);
+    REQUIRE(b.save_as(dir.path() / "named.txt"));
+    CHECK(b.name() == "named.txt");
+    CHECK(b.untitled_number() == 0);
+    CHECK(read(dir.path() / "named.txt") == "text");
+}
+
+TEST_CASE("workspace: no duplicates, untitled numbering, reopen closed") {
+    test::TempDir dir;
+    write(dir.path() / "a.txt", "a");
+    Workspace ws;
+    auto first = ws.open(dir.path() / "a.txt");
+    REQUIRE(first);
+    CHECK(first->opened);
+    auto again = ws.open(dir.path() / "." / "a.txt");  // другой путь к тому же файлу
+    REQUIRE(again);
+    CHECK_FALSE(again->opened);
+    CHECK(again->buffer == first->buffer);
+    auto fresh = ws.open(dir.path() / "sub" / ".." / "new.txt");  // ещё не существует
+    REQUIRE(fresh);
+    CHECK(ws.find(dir.path() / "new.txt") == fresh->buffer);
+
+    Buffer& u1 = ws.new_untitled();
+    Buffer& u2 = ws.new_untitled("hello");
+    CHECK(u1.name() == "untitled");
+    CHECK(u2.name() == "untitled 2");
+    CHECK(u2.document().text().text() == "hello");
+    ws.close(u1);
+    CHECK(ws.new_untitled().name() == "untitled");  // свободный номер переиспользуется
+    CHECK(ws.find(u2.id()) == &u2);
+
+    CHECK(ws.buffers().size() == 4);
+    CHECK_FALSE(ws.pop_closed());  // безымянные не запоминаются
+    ws.close(*first->buffer);
+    ws.close(*fresh->buffer);
+    auto last = ws.pop_closed();
+    REQUIRE(last);
+    CHECK(same_file(*last, dir.path() / "new.txt"));
+    REQUIRE(ws.open(dir.path() / "a.txt"));
+    CHECK_FALSE(ws.pop_closed());  // a.txt снова открыт — пропускается
+}
+
+TEST_CASE("workspace: auto save settings apply to existing and new buffers") {
+    test::TempDir dir;
+    Workspace ws;
+    auto a = ws.open(dir.path() / "a.txt");
+    REQUIRE(a);
+    ws.configure_auto_save(AutoSave::Mode::kAfterDelay, 200ms);
+    auto b = ws.open(dir.path() / "b.txt");
+    REQUIRE(b);
+    CHECK(b->buffer->auto_save().mode() == AutoSave::Mode::kAfterDelay);
+    CHECK_FALSE(ws.next_auto_save());
+    (void)a->buffer->document().insert(0, "x");
+    (void)b->buffer->document().insert(0, "y");
+    REQUIRE(ws.next_auto_save());
+    CHECK(ws.next_auto_save() == a->buffer->auto_save().deadline());  // a правили раньше
+    CHECK(ws.modified_count() == 2);
+}

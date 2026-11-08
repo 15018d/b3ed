@@ -151,4 +151,8 @@ Keymap default_keymap(const commands::CommandRegistry* registry = nullptr,
 // Текст встроенного кеймапа (для «скопировать в пользовательский файл»).
 std::string_view default_keybindings_text() noexcept;
 
+// Сочетание для людей (меню, палитра, подсказки): "ctrl+shift+p" → "Ctrl+Shift+P",
+// "ctrl+k ctrl+u" → "Ctrl+K Ctrl+U", "ctrl+pagedown" → "Ctrl+PgDn".
+std::string display_keys(std::string_view keys);
+
 }  // namespace b3ed::ui

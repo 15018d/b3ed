@@ -11,7 +11,7 @@
 namespace b3ed::app {
 
 struct GuiOptions {
-    std::optional<std::filesystem::path> file;
+    std::vector<std::filesystem::path> files;  // открываются вкладками; активна последняя
     // Переопределения настроек из командной строки (слой kCommandLine поверх settings.json).
     std::optional<std::string> font;
     std::optional<double> font_size;

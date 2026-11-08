@@ -114,10 +114,14 @@ struct ExposeEvent {};        // нужно перерисовать
 struct FocusEvent { bool gained = true; };
 struct CloseRequestEvent {};  // пользователь закрывает окно (можно спросить про несохранённое)
 struct WakeEvent {};          // Platform::wake() из другого потока
+struct MouseLeaveEvent {};    // указатель ушёл из окна (снять подсветку наведения)
+struct DropFileEvent {        // файл перетащили в окно
+    std::string path;         // UTF-8
+};
 
 using Event = std::variant<KeyEvent, TextInputEvent, TextEditingEvent, MouseButtonEvent,
                            MouseMoveEvent, WheelEvent, ResizeEvent, ExposeEvent, FocusEvent,
-                           CloseRequestEvent, WakeEvent>;
+                           CloseRequestEvent, WakeEvent, MouseLeaveEvent, DropFileEvent>;
 
 // --------------------------------------------------------------------- окно
 

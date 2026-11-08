@@ -58,13 +58,23 @@ platform::KeyEvent key(std::string_view chord) {
 commands::CommandRegistry full_registry() {
     commands::CommandRegistry r;
     REQUIRE(register_editor_commands(r, [] { return static_cast<EditorController*>(nullptr); }));
-#define B3ED_ADD(id, name, title) REQUIRE(r.add({name, title}, [](const json::Object&) { return Status{}; }));
+#define B3ED_ADD(id, name, title) REQUIRE(r.add({name, title, false}, [](const json::Object&) { return Status{}; }));
     B3ED_APP_COMMANDS(B3ED_ADD)
 #undef B3ED_ADD
     return r;
 }
 
 }  // namespace
+
+TEST_CASE("keymap: display form of shortcuts") {
+    CHECK(display_keys("ctrl+shift+p") == "Ctrl+Shift+P");
+    CHECK(display_keys("ctrl+k ctrl+u") == "Ctrl+K Ctrl+U");
+    CHECK(display_keys("ctrl+pagedown") == "Ctrl+PgDn");
+    CHECK(display_keys("alt+up") == "Alt+↑");
+    CHECK(display_keys("ctrl+shift+=") == "Ctrl+Shift+=");
+    CHECK(display_keys("f1") == "F1");
+    CHECK(display_keys("") == "");
+}
 
 TEST_CASE("keymap: single chords, rebinding and unbinding") {
     Keymap k;
@@ -198,14 +208,14 @@ TEST_CASE("commands: registry") {
     commands::CommandRegistry r;
     int calls = 0;
     std::string seen;
-    REQUIRE(r.add({"test.inc", "Increment"}, [&](const json::Object& args) -> Status {
+    REQUIRE(r.add({"test.inc", "Increment", false}, [&](const json::Object& args) -> Status {
         calls += static_cast<int>(args.find("by") ? args.find("by")->as_integer().value_or(1) : 1);
         return {};
     }));
-    REQUIRE(r.add({"test.fail", "Fail"}, [](const json::Object&) -> Status { return Error{0, "boom"}; }));
-    REQUIRE(r.add({"test.loop", "Loop"}, [&](const json::Object&) { return r.execute("test.loop"); }));
-    CHECK_FALSE(r.add({"test.inc", "Dup"}, [](const json::Object&) { return Status{}; }));
-    CHECK_FALSE(r.add({"", "Empty"}, [](const json::Object&) { return Status{}; }));
+    REQUIRE(r.add({"test.fail", "Fail", false}, [](const json::Object&) -> Status { return Error{0, "boom"}; }));
+    REQUIRE(r.add({"test.loop", "Loop", false}, [&](const json::Object&) { return r.execute("test.loop"); }));
+    CHECK_FALSE(r.add({"test.inc", "Dup", false}, [](const json::Object&) { return Status{}; }));
+    CHECK_FALSE(r.add({"", "Empty", false}, [](const json::Object&) { return Status{}; }));
 
     Connection c = r.on_executed().connect([&](std::string_view name, const json::Object&) { seen = name; });
     json::Object args;

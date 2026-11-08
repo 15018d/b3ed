@@ -23,6 +23,7 @@ namespace b3ed::commands {
 struct CommandInfo {
     std::string name = {};   // "editor.cursor_left" — стабильный идентификатор
     std::string title = {};  // "Cursor Left" — для палитры команд
+    bool requires_args = false;  // без аргументов не выполнить — в палитре не показывается
 };
 // NOLINTEND(readability-redundant-member-init)
 

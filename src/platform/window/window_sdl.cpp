@@ -95,6 +95,8 @@ std::optional<Event> translate(const SDL_Event& e, Uint32 wake_type) {
         case SDL_EVENT_WINDOW_EXPOSED: return ExposeEvent{};
         case SDL_EVENT_WINDOW_FOCUS_GAINED: return FocusEvent{true};
         case SDL_EVENT_WINDOW_FOCUS_LOST: return FocusEvent{false};
+        case SDL_EVENT_WINDOW_MOUSE_LEAVE: return MouseLeaveEvent{};
+        case SDL_EVENT_DROP_FILE: return DropFileEvent{e.drop.data ? e.drop.data : ""};
         case SDL_EVENT_KEY_DOWN:
         case SDL_EVENT_KEY_UP: return to_key(e.key);
         case SDL_EVENT_TEXT_INPUT: return TextInputEvent{e.text.text ? e.text.text : ""};

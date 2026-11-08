@@ -40,6 +40,10 @@ public:
         return true;
     }
     void on_focus_changed(bool focused) override { log_->push_back(name_ + (focused ? ":focus" : ":blur")); }
+    void on_hover(const platform::MouseMoveEvent& /*e*/) override { ++hovers; }
+    void on_hover_leave() override { log_->push_back(name_ + ":leave"); }
+
+    int hovers = 0;
 
     std::uint64_t revision = 0;
     std::optional<Clock::time_point> tick_at;
@@ -101,7 +105,10 @@ TEST_CASE("widgets: click focuses the nearest focusable ancestor, events bubble,
     CHECK(f.host->mouse_button(press(90, 50, false)));
     CHECK(f.log == std::vector<std::string>{"field:drag@90", "field:up"});
     f.log.clear();
-    CHECK_FALSE(f.host->mouse_move({.x = 90, .y = 50, .mods = platform::kModNone, .left_down = false}));
+    // Без кнопки — это уже наведение, а не протягивание.
+    CHECK(f.host->mouse_move({.x = 90, .y = 50, .mods = platform::kModNone, .left_down = false}));
+    CHECK(f.panel->hovers == 1);
+    CHECK(f.log.empty());
 
     // Нефокусируемая панель фокус не забирает, текст идёт в фокус.
     CHECK_FALSE(f.host->mouse_button(press(70, 50)));
@@ -134,7 +141,8 @@ TEST_CASE("widgets: overlay gets events first, an outside click closes it and is
 
     CHECK(f.host->mouse_button(press(70, 70)));  // мимо: панель клик не получает
     CHECK(outside == 1);
-    CHECK(f.log.empty());
+    CHECK(f.log == std::vector<std::string>{"overlay:blur"});  // фокус ушёл вместе с оверлеем
+    CHECK(f.host->focus() == nullptr);
     CHECK(f.host->overlay() == nullptr);
     CHECK_FALSE(overlay.visible());
 }
@@ -159,4 +167,35 @@ TEST_CASE("widgets: redraw revision and timers") {
 
     f.host->tick(t0 + std::chrono::milliseconds(20));  // только тот, чей срок наступил
     CHECK(f.log == std::vector<std::string>{"panel:tick"});
+}
+
+TEST_CASE("widgets: hover enter/leave and removing a child forgets focus and capture") {
+    Fixture f;
+    const auto move = [&](float x, float y) {
+        return f.host->mouse_move({.x = x, .y = y, .mods = platform::kModNone, .left_down = false});
+    };
+    CHECK(move(70, 50));
+    CHECK(move(71, 50));
+    CHECK(f.panel->hovers == 2);
+    CHECK(move(30, 50));  // ушли с панели на поле
+    CHECK(f.log == std::vector<std::string>{"panel:leave"});
+    f.log.clear();
+    f.host->mouse_leave();  // мышь покинула окно
+    CHECK(f.log == std::vector<std::string>{"field:leave"});
+    f.log.clear();
+
+    // Удаление поля в момент, когда у него фокус и захват мыши.
+    CHECK(f.host->mouse_button(press(30, 50)));
+    REQUIRE(f.host->focus() == f.field);
+    f.log.clear();
+    auto removed = f.host->root().remove_child(*f.field);
+    REQUIRE(removed);
+    CHECK(removed->parent() == nullptr);
+    CHECK(removed->host() == nullptr);
+    CHECK(f.host->focus() == nullptr);
+    CHECK_FALSE(f.host->mouse_button(press(30, 50, false)));  // захват забыт: отпускание никому
+    CHECK(f.host->root().hit_test(15, 15) == &f.host->root());
+    CHECK(f.log.empty());
+    Probe stranger("stranger", f.log);
+    CHECK_FALSE(f.host->root().remove_child(stranger));
 }

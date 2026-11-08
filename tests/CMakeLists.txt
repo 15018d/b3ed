@@ -21,6 +21,7 @@ add_executable(b3ed_tests
   core/utf8_test.cpp
   platform/fs_test.cpp
   workspace/auto_save_test.cpp
+  workspace/buffer_test.cpp
   workspace/document_file_test.cpp
 )
 target_link_libraries(b3ed_tests PRIVATE b3ed_core b3ed_platform b3ed_workspace b3ed_config doctest::doctest)

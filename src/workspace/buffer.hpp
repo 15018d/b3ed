@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#pragma once
+// Буфер — открытый документ вместе со всем, что связывает его с диском: путь, время
+// изменения файла при последней загрузке/сохранении, автосохранение. Видов (вкладок,
+// сплитов) у буфера может быть несколько — они держат тот же Document.
+//
+// Без UI: сохранение и решения автосохранения тестируются на временных файлах.
+
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+
+#include "core/document.hpp"
+#include "core/result.hpp"
+#include "core/signal.hpp"
+#include "workspace/auto_save.hpp"
+
+namespace b3ed {
+
+class Buffer {
+public:
+    using Clock = AutoSave::Clock;
+
+    // Безымянный (number — «untitled N», 1 — просто «untitled»).
+    Buffer(std::shared_ptr<Document> doc, int untitled_number);
+    // Файл: doc — загруженное содержимое (пустой документ для ещё не существующего файла).
+    Buffer(std::shared_ptr<Document> doc, std::filesystem::path path);
+    // Открыть файл с диска; несуществующий — пустой буфер, файл создастся при сохранении.
+    static Result<std::unique_ptr<Buffer>> open(const std::filesystem::path& path);
+
+    Buffer(const Buffer&) = delete;
+    Buffer& operator=(const Buffer&) = delete;
+    Buffer(Buffer&&) = delete;
+    Buffer& operator=(Buffer&&) = delete;
+    ~Buffer() = default;
+
+    std::uint64_t id() const noexcept { return id_; }
+    Document& document() noexcept { return *doc_; }
+    const Document& document() const noexcept { return *doc_; }
+    const std::shared_ptr<Document>& document_ptr() const noexcept { return doc_; }
+    const std::optional<std::filesystem::path>& path() const noexcept { return path_; }
+    int untitled_number() const noexcept { return untitled_number_; }
+    // Имя для вкладки и заголовка: имя файла или «untitled N».
+    std::string name() const;
+    bool is_modified() const noexcept { return doc_->is_modified(); }
+    // Предупреждения загрузки ("looks like a binary file") — показать пользователю.
+    const std::string& load_warning() const noexcept { return load_warning_; }
+
+    // Файл на диске изменён (или удалён/создан) не нами после загрузки/сохранения.
+    bool changed_on_disk() const;
+
+    // Явное сохранение (решение пользователя: перезаписывает и изменённый на диске файл).
+    Status save();
+    // Сохранить под новым именем: буфер становится этим файлом.
+    Status save_as(const std::filesystem::path& path);
+
+    // ---- автосохранение
+    AutoSave& auto_save() noexcept { return auto_save_; }
+    const AutoSave& auto_save() const noexcept { return auto_save_; }
+
+    enum class AutoSaveResult : std::uint8_t {
+        kClean,      // сохранять нечего (в т. ч. правки отменены до сохранённого текста)
+        kSaved,
+        kPostponed,  // идёт композиция IME — позже
+        kSkipped,    // безымянный: автосохранение не спрашивает имя файла
+        kConflict,   // файл изменён другой программой — не перезаписываем
+        kFailed,     // ошибка записи — пауза до следующей правки
+    };
+    struct AutoSaveOutcome {
+        AutoSaveResult result = AutoSaveResult::kClean;
+        std::string message = {};  // NOLINT(readability-redundant-member-init): для kConflict и kFailed
+    };
+    // Попытаться сохранить сейчас (по сроку автосохранения или при закрытии/выходе).
+    // composing — в одном из видов буфера идёт набор IME.
+    AutoSaveOutcome auto_save_now(Clock::time_point now, bool composing);
+
+    // Успешное сохранение (ручное или авто): путь — для перечитывания settings.json и т. п.
+    Signal<const std::filesystem::path&>& on_saved() noexcept { return saved_; }
+
+private:
+    void connect_document();
+    void after_save(const std::filesystem::path& path);
+
+    std::uint64_t id_;
+    std::shared_ptr<Document> doc_;
+    std::optional<std::filesystem::path> path_;
+    int untitled_number_ = 0;
+    std::optional<std::filesystem::file_time_type> disk_mtime_;  // при последней загрузке/сохранении
+    std::string load_warning_;
+    AutoSave auto_save_;
+    Connection doc_changed_;
+    Signal<const std::filesystem::path&> saved_;
+};
+
+}  // namespace b3ed

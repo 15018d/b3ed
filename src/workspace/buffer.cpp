@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#include "workspace/buffer.hpp"
+
+#include <atomic>
+#include <format>
+#include <utility>
+
+#include "platform/fs.hpp"
+#include "workspace/document_file.hpp"
+
+namespace b3ed {
+namespace {
+
+std::uint64_t next_id() {
+    static std::atomic<std::uint64_t> counter{0};
+    return ++counter;
+}
+
+}  // namespace
+
+Buffer::Buffer(std::shared_ptr<Document> doc, int untitled_number)
+    : id_(next_id()), doc_(std::move(doc)), untitled_number_(untitled_number) {
+    connect_document();
+}
+
+Buffer::Buffer(std::shared_ptr<Document> doc, std::filesystem::path path)
+    : id_(next_id()), doc_(std::move(doc)), path_(std::move(path)) {
+    disk_mtime_ = fs::modification_time(*path_);
+    connect_document();
+}
+
+Result<std::unique_ptr<Buffer>> Buffer::open(const std::filesystem::path& path) {
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) {
+        return std::make_unique<Buffer>(std::make_shared<Document>(), path);  // создастся при сохранении
+    }
+    auto loaded = load_document(path);
+    if (!loaded) return Error{loaded.error()};
+    auto buffer = std::make_unique<Buffer>(std::make_shared<Document>(std::move(loaded->document)), path);
+    if (loaded->info.binary) {
+        buffer->load_warning_ = std::format("{} looks like a binary file", fs::to_utf8(path.filename()));
+    } else if (loaded->info.lossy) {
+        buffer->load_warning_ = std::format("{}: some bytes could not be decoded", fs::to_utf8(path.filename()));
+    }
+    return buffer;
+}
+
+void Buffer::connect_document() {
+    // Правки — для автосохранения (у безымянного его нет, пока не появится имя).
+    doc_changed_ = doc_->on_change().connect([this](const DocumentChange&) {
+        if (path_) auto_save_.on_edit(Clock::now());
+    });
+}
+
+std::string Buffer::name() const {
+    if (path_) return fs::to_utf8(path_->filename());
+    return untitled_number_ <= 1 ? std::string("untitled") : std::format("untitled {}", untitled_number_);
+}
+
+bool Buffer::changed_on_disk() const { return path_ && fs::modification_time(*path_) != disk_mtime_; }
+
+Status Buffer::save() {
+    if (!path_) return Error{0, std::format("{} has no file name", name())};
+    const std::filesystem::path path = *path_;
+    if (auto st = save_document(*doc_, path); !st) return st;
+    after_save(path);
+    return {};
+}
+
+Status Buffer::save_as(const std::filesystem::path& path) {
+    if (auto st = save_document(*doc_, path); !st) return st;
+    path_ = path;
+    untitled_number_ = 0;
+    after_save(path);
+    return {};
+}
+
+void Buffer::after_save(const std::filesystem::path& path) {
+    disk_mtime_ = fs::modification_time(path);
+    auto_save_.on_saved();
+    saved_.emit(path);
+}
+
+Buffer::AutoSaveOutcome Buffer::auto_save_now(Clock::time_point now, bool composing) {
+    if (!doc_->is_modified()) {  // например, отменили правки до сохранённого текста
+        auto_save_.on_saved();
+        return {AutoSaveResult::kClean};
+    }
+    if (!path_) {
+        auto_save_.on_save_failed();
+        return {AutoSaveResult::kSkipped};
+    }
+    if (composing) {
+        auto_save_.postpone(now);
+        return {AutoSaveResult::kPostponed};
+    }
+    const std::filesystem::path path = *path_;
+    if (changed_on_disk()) {
+        auto_save_.on_disk_conflict();
+        return {AutoSaveResult::kConflict,
+                std::format("Auto Save paused: {} was changed on disk by another program. Ctrl+S overwrites it",
+                            fs::to_utf8(path.filename()))};
+    }
+    if (auto st = save_document(*doc_, path); !st) {
+        auto_save_.on_save_failed();  // одно сообщение; повтор — после следующей правки
+        return {AutoSaveResult::kFailed, "Auto Save failed: " + st.error().message};
+    }
+    after_save(path);
+    return {AutoSaveResult::kSaved};
+}
+
+}  // namespace b3ed

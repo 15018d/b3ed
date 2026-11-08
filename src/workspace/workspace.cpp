@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#include "workspace/workspace.hpp"
+
+#include <algorithm>
+#include <utility>
+
+namespace b3ed {
+
+bool same_file(const std::filesystem::path& a, const std::filesystem::path& b) {
+    std::error_code ec;
+    if (std::filesystem::equivalent(a, b, ec)) return true;
+    if (!ec) return false;  // оба существуют и различны
+    // Хотя бы одного ещё нет на диске (новый файл): сравниваем нормализованные пути.
+    const auto na = std::filesystem::weakly_canonical(std::filesystem::absolute(a, ec), ec);
+    const auto nb = std::filesystem::weakly_canonical(std::filesystem::absolute(b, ec), ec);
+    return na == nb;
+}
+
+Result<Workspace::Opened> Workspace::open(const std::filesystem::path& path) {
+    if (Buffer* existing = find(path)) return Opened{existing, false};
+    auto buffer = Buffer::open(path);
+    if (!buffer) return Error{buffer.error()};
+    return Opened{&add(std::move(*buffer)), true};
+}
+
+Buffer& Workspace::new_untitled(std::string_view text) {
+    int number = 1;
+    while (std::ranges::any_of(buffers_, [&](const auto& b) { return b->untitled_number() == number; })) ++number;
+    auto doc = text.empty() ? std::make_shared<Document>() : std::make_shared<Document>(text, LineEnding::LF);
+    return add(std::make_unique<Buffer>(std::move(doc), number));
+}
+
+Buffer& Workspace::add(std::unique_ptr<Buffer> buffer) {
+    buffer->auto_save().configure(mode_, delay_);
+    buffers_.push_back(std::move(buffer));
+    return *buffers_.back();
+}
+
+Buffer* Workspace::find(const std::filesystem::path& path) const {
+    for (const auto& b : buffers_)
+        if (b->path() && same_file(*b->path(), path)) return b.get();
+    return nullptr;
+}
+
+Buffer* Workspace::find(std::uint64_t id) const {
+    for (const auto& b : buffers_)
+        if (b->id() == id) return b.get();
+    return nullptr;
+}
+
+void Workspace::close(const Buffer& buffer) {
+    const auto it = std::ranges::find_if(buffers_, [&](const auto& b) { return b.get() == &buffer; });
+    if (it == buffers_.end()) return;
+    if (const auto& path = (*it)->path()) {
+        std::erase_if(closed_, [&](const auto& p) { return same_file(p, *path); });
+        closed_.push_back(*path);
+        if (closed_.size() > kMaxClosed) closed_.erase(closed_.begin());
+    }
+    buffers_.erase(it);
+}
+
+std::optional<std::filesystem::path> Workspace::pop_closed() {
+    while (!closed_.empty()) {
+        std::filesystem::path p = std::move(closed_.back());
+        closed_.pop_back();
+        if (!find(p)) return p;
+    }
+    return std::nullopt;
+}
+
+std::size_t Workspace::modified_count() const {
+    return static_cast<std::size_t>(std::ranges::count_if(buffers_, [](const auto& b) { return b->is_modified(); }));
+}
+
+void Workspace::configure_auto_save(AutoSave::Mode mode, std::chrono::milliseconds delay) {
+    mode_ = mode;
+    delay_ = delay;
+    for (const auto& b : buffers_) b->auto_save().configure(mode, delay);
+}
+
+std::optional<Buffer::Clock::time_point> Workspace::next_auto_save() const {
+    std::optional<Buffer::Clock::time_point> best;
+    for (const auto& b : buffers_)
+        if (const auto d = b->auto_save().deadline(); d && (!best || *d < *best)) best = d;
+    return best;
+}
+
+}  // namespace b3ed

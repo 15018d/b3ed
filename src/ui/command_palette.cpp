@@ -54,9 +54,9 @@ void CommandPalette::refilter() {
     std::ranges::replace(query, '\n', ' ');
     items_.clear();
     for (const commands::CommandInfo* info : registry_->all()) {
-        if (is_internal(info->name)) continue;
+        if (is_internal(info->name) || info->requires_args) continue;
         Item item{info->name, info->title.empty() ? info->name : info->title,
-                  keymap_->shortcut_for(info->name).value_or(""), {}};
+                  display_keys(keymap_->shortcut_for(info->name).value_or("")), {}};
         if (!query.empty()) {
             auto m = fuzzy_match(query, item.title);
             if (!m) continue;

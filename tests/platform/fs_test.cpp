@@ -149,3 +149,10 @@ TEST_CASE("fs: read-only files are not overwritten") {
     stdfs::permissions(path, stdfs::perms::owner_all);
 }
 #endif
+
+TEST_CASE("fs: UTF-8 path round trip") {
+    const std::string name = "проект/файл ✓.txt";
+    const std::filesystem::path p = fs::from_utf8(name);
+    CHECK(fs::to_utf8(p) == name);
+    CHECK(fs::to_utf8(p.filename()) == "файл ✓.txt");
+}

@@ -6,11 +6,13 @@ add_library(b3ed_ui STATIC
   contexts.cpp
   editor_commands.cpp
   editor_controller.cpp
+  editor_group.cpp
   editor_view.cpp
   editor_widget.cpp
   font_measurer.cpp
   keymap.cpp
   status_bar.cpp
+  tab_bar.cpp
   text_layout.cpp
   widget.cpp
   wrap_map.cpp

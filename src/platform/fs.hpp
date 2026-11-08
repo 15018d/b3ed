@@ -27,6 +27,8 @@ namespace b3ed::fs {
 
 // Путь в UTF-8 (для сообщений и логов).
 std::string to_utf8(const std::filesystem::path& p);
+// Путь из UTF-8 (имена от платформы: перетаскивание файлов, диалоги).
+std::filesystem::path from_utf8(std::string_view utf8);
 
 // Читает файл целиком. Каталог или отсутствующий файл — ошибка.
 Result<std::string> read_file(const std::filesystem::path& path);

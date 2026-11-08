@@ -66,7 +66,11 @@ public:
     T* add_child(std::unique_ptr<T> child) {
         return static_cast<T*>(attach(std::move(child)));
     }
+    // Убрать ребёнка из дерева (фокус, захват мыши и наведение внутри него сбрасываются).
+    std::unique_ptr<Widget> remove_child(Widget& child);
     const std::vector<std::unique_ptr<Widget>>& children() const noexcept { return children_; }
+    // Виджет — потомок ancestor (или он сам).
+    bool is_within(const Widget& ancestor) const noexcept;
 
     // Самый глубокий видимый виджет под точкой (или nullptr).
     Widget* hit_test(float x, float y);
@@ -83,6 +87,9 @@ public:
     virtual bool on_mouse_down(const platform::MouseButtonEvent& /*e*/) { return false; }
     virtual void on_mouse_drag(const platform::MouseMoveEvent& /*e*/) {}
     virtual void on_mouse_up(const platform::MouseButtonEvent& /*e*/) {}
+    // Наведение (кнопки не нажаты): движение над виджетом и уход с него.
+    virtual void on_hover(const platform::MouseMoveEvent& /*e*/) {}
+    virtual void on_hover_leave() {}
     virtual bool on_wheel(const platform::WheelEvent& /*e*/) { return false; }
     virtual bool on_text(std::string_view /*text*/) { return false; }
     virtual bool on_text_editing(const platform::TextEditingEvent& /*e*/) { return false; }
@@ -132,6 +139,7 @@ public:
     // ---- события (true — обработано)
     bool mouse_button(const platform::MouseButtonEvent& e);
     bool mouse_move(const platform::MouseMoveEvent& e);
+    void mouse_leave();  // мышь ушла из окна
     bool wheel(const platform::WheelEvent& e);
     bool text(std::string_view text);
     bool text_editing(const platform::TextEditingEvent& e);
@@ -141,6 +149,8 @@ public:
 
     // ---- перерисовка и таймеры
     void request_redraw() noexcept { ++revision_; }
+    // Виджет уходит из дерева: забыть ссылки на него и его потомков.
+    void forget(const Widget& subtree);
     std::uint64_t revision() const;  // меняется при любом видимом изменении
     std::optional<Widget::Clock::time_point> next_tick() const;
     void tick(Widget::Clock::time_point now);
@@ -151,6 +161,7 @@ private:
     std::function<void()> on_outside_click_;
     Widget* focus_ = nullptr;
     Widget* captured_ = nullptr;  // получает протягивание до отпускания кнопки
+    Widget* hovered_ = nullptr;   // под мышью (для on_hover_leave)
     std::uint64_t revision_ = 1;
 };
 

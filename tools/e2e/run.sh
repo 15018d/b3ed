@@ -146,4 +146,54 @@ live autosave_focus '{ "auto_save": "on_focus_change" }' text:z ctrl+shift+p sle
 live autosave_quit '{ "auto_save": "after_delay", "auto_save_delay": 600000 }' text:q &&
     finish autosave_quit ctrl+q && expect_file autosave_quit 'q'
 
+
+# ---- вкладки: несколько файлов в одном окне
+# tabs <имя> <settings.json или ""> <файлы через пробел> <шаги xkeys...> — запустить с
+# файлами из $WORK/<имя>/ (активен последний) и выполнить шаги; выход — через finish.
+tabs() {
+    local name=$1 settings=$2 files=$3; shift 3
+    TAB_DIR="$WORK/$name"; mkdir -p "$TAB_DIR" "$XDG_CONFIG_HOME/b3ed"
+    rm -f "$XDG_CONFIG_HOME/b3ed/keybindings.json" "$XDG_CONFIG_HOME/b3ed/settings.json"
+    [[ -n "$settings" ]] && printf '%s' "$settings" > "$XDG_CONFIG_HOME/b3ed/settings.json"
+    local args=(); for f in $files; do args+=("$TAB_DIR/$f"); done
+    "$B3ED" "${args[@]}" >"$WORK/$name.log" 2>&1 &
+    LIVE_PID=$!
+    sleep "$STARTUP"
+    python3 "$HERE/xkeys.py" "$@"
+}
+# expect_tab <имя> <файл> <ожидаемое содержимое или "-" — файла нет>
+expect_tab() {
+    local f="$TAB_DIR/$2"
+    if [[ "$3" == "-" ]]; then
+        [[ ! -e "$f" ]] && return 0
+        echo "FAIL $1: $2 should not exist"; failed=1; kill -TERM "$LIVE_PID" 2>/dev/null; return 1
+    fi
+    LIVE_FILE=$f expect_file "$1" "$3"
+}
+
+# Переключение: Ctrl+PgUp — предыдущая вкладка, Alt+1 — первая.
+tabs tabs_switch '' 'a.txt b.txt c.txt' text:C ctrl+s ctrl+Prior text:B ctrl+s alt+1 text:A ctrl+s sleep:0.3 &&
+    expect_tab tabs_switch a.txt 'A' && expect_tab tabs_switch b.txt 'B' && expect_tab tabs_switch c.txt 'C' &&
+    finish tabs_switch ctrl+q
+
+# Закрытие несохранённой вкладки — только по второму Ctrl+W; затем активна прежняя вкладка.
+tabs tabs_close '' 'c.txt' ctrl+n text:lost ctrl+w ctrl+w text:C ctrl+s sleep:0.3 &&
+    expect_tab tabs_close c.txt 'C' && finish tabs_close ctrl+q
+
+# Ctrl+Shift+T возвращает закрытую вкладку.
+tabs tabs_reopen '' 'd.txt e.txt' ctrl+w text:D ctrl+shift+t text:E ctrl+s ctrl+Tab ctrl+s sleep:0.3 &&
+    expect_tab tabs_reopen e.txt 'E' && expect_tab tabs_reopen d.txt 'D' && finish tabs_reopen ctrl+q
+
+# Выход с двумя несохранёнными файлами — подтверждение вторым Ctrl+Q, на диск ничего не пишется.
+tabs tabs_quit '' 'h.txt i.txt' text:I ctrl+Tab text:H ctrl+q sleep:0.3 &&
+    if kill -0 "$LIVE_PID" 2>/dev/null; then
+        finish tabs_quit ctrl+q && expect_tab tabs_quit h.txt - && expect_tab tabs_quit i.txt -
+    else
+        echo "FAIL tabs_quit: quit without confirmation"; failed=1
+    fi
+
+# Автосохранение on_focus_change: переход на другую вкладку сохраняет покинутую.
+tabs tabs_auto_save '{ "auto_save": "on_focus_change" }' 'j.txt k.txt' text:K ctrl+Tab sleep:0.5 &&
+    expect_tab tabs_auto_save k.txt 'K' && expect_tab tabs_auto_save j.txt - && finish tabs_auto_save ctrl+q
+
 exit $failed

@@ -39,7 +39,7 @@ std::optional<EditorCommand> editor_command_from_name(std::string_view name) noe
 
 Status register_editor_commands(commands::CommandRegistry& registry, const std::function<EditorController*()>& active) {
     for (const Entry& e : kCommands) {
-        auto st = registry.add({std::string(e.name), std::string(e.title)},
+        auto st = registry.add({std::string(e.name), std::string(e.title), false},
                                [active, id = e.id, name = e.name](const json::Object& /*args*/) -> Status {
                                    EditorController* ed = active();
                                    if (!ed) return Error{0, std::format("{}: no active editor", name)};
@@ -48,7 +48,7 @@ Status register_editor_commands(commands::CommandRegistry& registry, const std::
                                });
         if (!st) return st;
     }
-    return registry.add({"editor.insert", "Insert Text"}, [active](const json::Object& args) -> Status {
+    return registry.add({"editor.insert", "Insert Text", true}, [active](const json::Object& args) -> Status {
         EditorController* ed = active();
         if (!ed) return Error{0, "editor.insert: no active editor"};
         const json::Value* text = args.find("text");

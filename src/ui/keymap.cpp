@@ -369,6 +369,34 @@ std::optional<std::string> Keymap::shortcut_for(std::string_view command) const 
 
 std::string_view default_keybindings_text() noexcept { return embedded::default_keybindings; }
 
+std::string display_keys(std::string_view keys) {
+    static constexpr std::pair<std::string_view, std::string_view> kSpecial[] = {
+        {"pageup", "PgUp"}, {"pagedown", "PgDn"}, {"escape", "Esc"}, {"backspace", "Backspace"},
+        {"delete", "Del"},  {"insert", "Ins"},     {"super", "Super"}, {"up", "↑"},
+        {"down", "↓"},      {"left", "←"},         {"right", "→"},
+    };
+    std::string out;
+    std::size_t start = 0;
+    while (start <= keys.size()) {
+        // Токен — до '+' или ' ' (но сам '+' как клавиша в начале токена — часть токена).
+        std::size_t end = start;
+        if (end < keys.size() && keys[end] == '+') ++end;
+        while (end < keys.size() && keys[end] != '+' && keys[end] != ' ') ++end;
+        const std::string_view token = keys.substr(start, end - start);
+        const auto* const special = std::ranges::find(kSpecial, token, &std::pair<std::string_view, std::string_view>::first);
+        if (special != std::end(kSpecial)) {
+            out += special->second;
+        } else if (!token.empty()) {
+            out += static_cast<char>(std::toupper(static_cast<unsigned char>(token[0])));
+            out += token.substr(1);
+        }
+        if (end >= keys.size()) break;
+        out += keys[end];
+        start = end + 1;
+    }
+    return out;
+}
+
 Keymap default_keymap(const commands::CommandRegistry* registry, std::vector<std::string>* diagnostics,
                       const ContextProvider* contexts) {
     Keymap k;
