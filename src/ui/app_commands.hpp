@@ -11,6 +11,9 @@
     X(NewFile, "app.new_file", "New File")                                          \
     X(OpenFile, "app.open_file", "Open File...")                                    \
     X(OpenFolder, "app.open_folder", "Open Folder...")                              \
+    X(GotoFile, "app.goto_file", "Go to File...")                                   \
+    X(GotoLine, "app.goto_line", "Go to Line...")                                   \
+    X(RevertFile, "app.revert_file", "Revert File")                                 \
     X(CloseFolder, "app.close_folder", "Close Folder")                              \
     X(Save, "app.save", "Save")                                                     \
     X(SaveAs, "app.save_as", "Save As...")                                          \
@@ -31,6 +34,12 @@
     X(RefreshFolder, "app.refresh_folder", "Refresh Folder")                        \
     X(RevealInSidebar, "app.reveal_in_sidebar", "Reveal in Side Bar")               \
     X(ToggleMenuBar, "app.toggle_menu_bar", "Toggle Menu Bar")                      \
+    X(SplitRight, "app.split_right", "Split Right")                                 \
+    X(SplitDown, "app.split_down", "Split Down")                                    \
+    X(FocusGroup, "app.focus_group", "Focus Group")                                 \
+    X(MoveToGroup, "app.move_file_to_group", "Move File to Group")                  \
+    X(JoinGroups, "app.join_groups", "Close All Splits")                            \
+    X(EqualizeGroups, "app.equalize_groups", "Reset Split Sizes")                   \
     X(OpenMenu, "app.open_menu", "Open Menu")                                       \
     X(ZoomIn, "app.zoom_in", "Zoom In")                                             \
     X(ZoomOut, "app.zoom_out", "Zoom Out")                                          \

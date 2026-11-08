@@ -6,14 +6,14 @@
 //   ┌──────────────────────────────────────┐
 //   │ меню                                 │
 //   ├──────────┬┬──────────────────────────┤
-//   │ дерево   ││ вкладки                  │
-//   │ проекта  ││ редактор                 │
+//   │ дерево   ││ группы вкладок (сплиты)  │
+//   │ проекта  ││                          │
 //   ├──────────┴┴──────────────────────────┤
 //   │ строка состояния                     │
 //   └──────────────────────────────────────┘
 // Меню и боковую панель можно скрыть; ширина панели меняется перетаскиванием границы.
 
-#include "ui/editor_group.hpp"
+#include "ui/split_layout.hpp"
 #include "ui/menu.hpp"
 #include "ui/status_bar.hpp"
 #include "ui/tree_view.hpp"
@@ -27,7 +27,7 @@ public:
 
     ui::MenuBar& menu_bar() noexcept { return *menu_bar_; }
     ui::TreeView& sidebar() noexcept { return *sidebar_; }
-    ui::EditorGroup& group() noexcept { return *group_; }
+    ui::SplitLayout& split() noexcept { return *split_; }
     ui::StatusBar& status_bar() noexcept { return *status_; }
 
     void set_menu_bar_visible(bool visible);
@@ -43,7 +43,7 @@ private:
     ui::MenuBar* menu_bar_;
     ui::TreeView* sidebar_;
     ui::Splitter* splitter_;
-    ui::EditorGroup* group_;
+    ui::SplitLayout* split_;
     ui::StatusBar* status_;
     float sidebar_width_ = 260;
 };

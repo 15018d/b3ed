@@ -19,6 +19,7 @@ add_executable(b3ed_tests
   core/text_nav_test.cpp
   core/text_position_test.cpp
   core/utf8_test.cpp
+  platform/file_watcher_test.cpp
   platform/fs_test.cpp
   workspace/auto_save_test.cpp
   workspace/buffer_test.cpp
@@ -40,6 +41,7 @@ if(B3ED_BUILD_GUI)
     ui/keymap_layout_test.cpp
     ui/menu_test.cpp
     ui/path_picker_test.cpp
+    ui/split_layout_test.cpp
     ui/widget_test.cpp
     ui/wrap_map_test.cpp)
   target_link_libraries(b3ed_tests PRIVATE b3ed_render b3ed_ui)

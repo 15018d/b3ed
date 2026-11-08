@@ -3,13 +3,17 @@
 
 #include <doctest/doctest.h>
 
+#include <atomic>
+#include <condition_variable>
 #include <fstream>
+#include <mutex>
 #include <string>
 #include <vector>
 
 #include "platform/fs.hpp"
 #include "tests/temp_dir.hpp"
 #include "workspace/file_filter.hpp"
+#include "workspace/file_index.hpp"
 #include "workspace/project_tree.hpp"
 
 using namespace b3ed;
@@ -137,4 +141,56 @@ TEST_CASE("project tree: lazy loading, rows, reveal, refresh keeps expansion") {
     CHECK(rows(tree) == std::vector<std::string>{"proj", "  build", "  src", "    app"});
     tree.collapse(tree.root());
     CHECK(rows(tree) == std::vector<std::string>{"proj"});
+}
+
+TEST_CASE("file index: background scan with exclusions, cancellation and stale results") {
+    test::TempDir dir;
+    touch(dir.path() / "src" / "main.cpp");
+    touch(dir.path() / "src" / "deep" / "x.h");
+    touch(dir.path() / "README.md");
+    touch(dir.path() / ".git" / "HEAD");
+    touch(dir.path() / "build" / "out.o");
+    const FileFilter filter{.folder_exclude = {".git"}, .file_exclude = {"*.o"}};
+
+    std::atomic<bool> cancelled{false};
+    bool truncated = true;
+    CHECK(FileIndex::scan(dir.path(), filter, cancelled, truncated) ==
+          std::vector<std::string>{"README.md", "src/deep/x.h", "src/main.cpp"});
+    CHECK_FALSE(truncated);
+    cancelled = true;
+    CHECK(FileIndex::scan(dir.path(), filter, cancelled, truncated).empty());
+
+    std::mutex m;
+    std::condition_variable cv;
+    bool ready = false;
+    FileIndex index([&] {
+        const std::scoped_lock lock(m);
+        ready = true;
+        cv.notify_all();
+    });
+    index.rebuild(dir.path(), filter);
+    CHECK(index.scanning());
+    {
+        std::unique_lock lock(m);
+        REQUIRE(cv.wait_for(lock, std::chrono::seconds(5), [&] { return ready; }));
+    }
+    REQUIRE(index.poll());
+    CHECK_FALSE(index.scanning());
+    CHECK(index.files().size() == 3);
+    CHECK_FALSE(index.poll());  // забирать больше нечего
+
+    index.rebuild({}, filter);  // закрыли папку
+    CHECK(index.files().empty());
+}
+
+TEST_CASE("project tree: refresh a single loaded directory") {
+    test::TempDir dir;
+    touch(dir.path() / "p" / "a.txt");
+    touch(dir.path() / "p" / "sub" / "b.txt");
+    ProjectTree tree(dir.path() / "p");
+    CHECK(tree.loaded_directories() == std::vector<std::filesystem::path>{tree.root_path()});
+    touch(dir.path() / "p" / "c.txt");
+    CHECK_FALSE(tree.refresh_directory(dir.path() / "p" / "sub"));  // не загружен — не трогаем
+    CHECK(tree.refresh_directory(tree.root_path()));
+    CHECK(rows(tree) == std::vector<std::string>{"p", "  sub", "  a.txt", "  c.txt"});
 }

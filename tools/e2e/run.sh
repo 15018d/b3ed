@@ -132,10 +132,10 @@ live autosave_toggle '' ctrl+shift+p 'text:toggle auto save' sleep:0.2 Return te
         echo "FAIL autosave_toggle: settings.json not updated"; failed=1; kill -TERM "$LIVE_PID"
     fi
 
-# Файл изменён другой программой — автосохранение его не перезаписывает.
-live autosave_conflict '{ "auto_save": "after_delay", "auto_save_delay": 200 }' text:a sleep:1 &&
-    expect_file autosave_conflict 'a' && { sleep 0.1; printf 'external' > "$LIVE_FILE"; } &&
-    python3 "$HERE/xkeys.py" text:b sleep:1 &&
+# Файл изменён другой программой, пока есть несохранённые правки, — автосохранение
+# его не перезаписывает (без правок файл просто перечитывается: см. external_reload).
+live autosave_conflict '{ "auto_save": "after_delay", "auto_save_delay": 1500 }' text:a &&
+    { printf 'external' > "$LIVE_FILE"; sleep 2.5; } &&
     expect_file autosave_conflict 'external' && finish autosave_conflict ctrl+q ctrl+q
 
 # on_focus_change: открыли палитру — редактор потерял фокус — сохранено.
@@ -218,7 +218,49 @@ tabs folder_tree '' '.' ctrl+shift+e Down Right Down Return text:C ctrl+s sleep:
 
 # Меню с клавиатуры: Alt+F, вниз до «Save» (разделители пропускаются), Enter. Набранная при
 # открытом меню буква в редактор не попадает.
-tabs menu_keys '' 'x.txt' text:X alt+f text:z Down Down Down Down sleep:0.2 Return sleep:0.3 &&
+tabs menu_keys '' 'x.txt' text:X alt+f text:z Down Down Down Down Down sleep:0.2 Return sleep:0.3 &&
     expect_tab menu_keys x.txt 'X' && finish menu_keys ctrl+q
+
+
+# ---- Ctrl+P, сплиты, внешние изменения
+# Ctrl+P: индекс строится в фоне — даём ему мгновение; нечёткий поиск по имени.
+mkdir -p "$WORK/goto_file/sub/deep" && : > "$WORK/goto_file/sub/deep/target.txt" && : > "$WORK/goto_file/other.txt"
+tabs goto_file '' '.' ctrl+p sleep:0.5 text:targ sleep:0.3 Return text:T ctrl+s sleep:0.3 &&
+    expect_tab goto_file sub/deep/target.txt 'T' && finish goto_file ctrl+q
+
+# Ctrl+G: ":строка" в текущем файле.
+mkdir -p "$WORK/goto_line" && printf 'a\nb\nc\n' > "$WORK/goto_line/f.txt"
+tabs goto_line '' 'f.txt' ctrl+g text:3 sleep:0.2 Return text:X ctrl+s sleep:0.3 &&
+    expect_tab goto_line f.txt 'a\nb\nXc\n' && finish goto_line ctrl+q
+
+# Сплит одного файла: оба вида правят один документ.
+tabs split_view '' 's.txt' text:A ctrl+backslash ctrl+End text:B ctrl+1 ctrl+End text:C ctrl+s sleep:0.3 &&
+    expect_tab split_view s.txt 'ABC' && finish split_view ctrl+q
+
+# Перенос вкладки в новую группу справа и переход между группами (Ctrl+1 / Ctrl+2).
+tabs split_move '' 'x.txt y.txt' ctrl+alt+Right ctrl+1 text:X ctrl+s ctrl+2 text:Y ctrl+s sleep:0.3 &&
+    expect_tab split_move x.txt 'X' && expect_tab split_move y.txt 'Y' && finish split_move ctrl+q
+
+# Файл изменён снаружи, правок нет — перечитывается сам (наблюдатель, без смены фокуса).
+mkdir -p "$WORK/external_reload" && printf 'old' > "$WORK/external_reload/w.txt"
+tabs external_reload '' 'w.txt' sleep:0.3 &&
+    { printf 'new' > "$WORK/external_reload/w.txt"; sleep 0.7; } &&
+    python3 "$HERE/xkeys.py" ctrl+End 'text:!' ctrl+s sleep:0.3 &&
+    expect_tab external_reload w.txt 'new!' && finish external_reload ctrl+q
+
+# Изменён снаружи при несохранённых правках — правки не теряются; Revert File берёт версию с диска.
+mkdir -p "$WORK/external_revert" && printf 'old' > "$WORK/external_revert/v.txt"
+tabs external_revert '' 'v.txt' text:mine sleep:0.3 &&
+    { printf 'theirs' > "$WORK/external_revert/v.txt"; sleep 0.7; } &&
+    expect_tab external_revert v.txt 'theirs' &&
+    python3 "$HERE/xkeys.py" ctrl+shift+p 'text:revert file' sleep:0.2 Return ctrl+s sleep:0.3 &&
+    expect_tab external_revert v.txt 'theirs' && finish external_revert ctrl+q
+
+# Новый файл, созданный снаружи, появляется в дереве сам.
+mkdir -p "$WORK/tree_watch" && : > "$WORK/tree_watch/a.txt"
+tabs tree_watch '' '.' sleep:0.3 &&
+    { : > "$WORK/tree_watch/zzz.txt"; sleep 0.7; } &&
+    python3 "$HERE/xkeys.py" ctrl+shift+e End Return text:Z ctrl+s sleep:0.3 &&
+    expect_tab tree_watch zzz.txt 'Z' && finish tree_watch ctrl+q
 
 exit $failed

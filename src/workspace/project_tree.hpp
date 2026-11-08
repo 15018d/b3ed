@@ -42,6 +42,10 @@ public:
     void toggle(Node& node);
     // Перечитать загруженные каталоги (файлы появились/исчезли), раскрытые — остаются.
     void refresh();
+    // Перечитать один каталог (событие наблюдателя), если он загружен. true — перечитан.
+    bool refresh_directory(const std::filesystem::path& dir);
+    // Загруженные каталоги (за ними стоит следить: их содержимое видно или будет видно).
+    std::vector<std::filesystem::path> loaded_directories() const;
     // Раскрыть предков файла и вернуть его узел (nullptr — вне папки или исключён).
     Node* reveal(const std::filesystem::path& path);
 

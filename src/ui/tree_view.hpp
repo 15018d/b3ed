@@ -70,14 +70,15 @@ private:
     float scroll_ = 0;  // пиксели
 };
 
-// Перетаскиваемая граница между панелями: сообщает новое положение по x.
+// Перетаскиваемая граница между панелями: сообщает положение мыши (x — для вертикальной
+// границы между колонками, y — для горизонтальной между строками).
 class Splitter final : public Widget {
 public:
-    std::function<void(float x)> on_drag;
+    std::function<void(float x, float y)> on_drag;
 
     bool on_mouse_down(const platform::MouseButtonEvent& e) override { return e.button == platform::MouseButton::Left; }
     void on_mouse_drag(const platform::MouseMoveEvent& e) override {
-        if (on_drag) on_drag(e.x);
+        if (on_drag) on_drag(e.x, e.y);
     }
     void on_hover(const platform::MouseMoveEvent& /*e*/) override;
     void on_hover_leave() override;

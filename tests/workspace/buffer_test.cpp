@@ -183,3 +183,32 @@ TEST_CASE("workspace: auto save settings apply to existing and new buffers") {
     CHECK(ws.next_auto_save() == a->buffer->auto_save().deadline());  // a правили раньше
     CHECK(ws.modified_count() == 2);
 }
+
+TEST_CASE("buffer: reload from disk is one undoable edit of the changed middle") {
+    test::TempDir dir;
+    const auto path = dir.path() / "r.txt";
+    write(path, "alpha\nбета\ngamma\n");
+    auto opened = Buffer::open(path);
+    REQUIRE(opened);
+    Buffer& b = **opened;
+    std::vector<std::pair<std::size_t, std::size_t>> edits;  // (offset, удалено)
+    const Connection c = b.document().on_change().connect([&](const DocumentChange& ch) {
+        for (const TextChange& t : ch.changes) edits.emplace_back(t.offset, t.old_length);
+    });
+    touch_externally(path, "alpha\nбуква\ngamma\n");
+    CHECK(b.changed_on_disk());
+    REQUIRE(b.reload());
+    CHECK(b.document().text().text() == "alpha\nбуква\ngamma\n");
+    CHECK_FALSE(b.is_modified());
+    CHECK_FALSE(b.changed_on_disk());
+    REQUIRE(edits.size() == 1);
+    CHECK(edits[0].first >= 6);  // «alpha\n» и общий префикс «б» не тронуты
+    CHECK(edits[0].first <= 8);
+    REQUIRE(b.document().undo());  // Ctrl+Z возвращает текст до перезагрузки
+    CHECK(b.document().text().text() == "alpha\nбета\ngamma\n");
+
+    std::filesystem::remove(path);
+    CHECK(b.deleted_on_disk());
+    CHECK_FALSE(b.reload());
+    CHECK(b.document().text().text() == "alpha\nбета\ngamma\n");
+}

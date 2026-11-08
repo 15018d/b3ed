@@ -13,9 +13,9 @@ MainLayout::MainLayout(ui::FontMeasurer& measurer)
       menu_bar_(add_child(std::make_unique<ui::MenuBar>(measurer))),
       sidebar_(add_child(std::make_unique<ui::TreeView>(measurer))),
       splitter_(add_child(std::make_unique<ui::Splitter>())),
-      group_(add_child(std::make_unique<ui::EditorGroup>(measurer))),
+      split_(add_child(std::make_unique<ui::SplitLayout>(measurer))),
       status_(add_child(std::make_unique<ui::StatusBar>())) {
-    splitter_->on_drag = [this](float x) { set_sidebar_width(x - bounds().x); };
+    splitter_->on_drag = [this](float x, float /*y*/) { set_sidebar_width(x - bounds().x); };
     sidebar_->set_visible(false);
     splitter_->set_visible(false);
 }
@@ -59,7 +59,7 @@ void MainLayout::layout() {
         splitter_->set_bounds({left + sidebar_width_, top, split, middle_h});
         left += sidebar_width_ + split;
     }
-    group_->set_bounds({left, top, std::max(0.0F, b.right() - left), middle_h});
+    split_->set_bounds({left, top, std::max(0.0F, b.right() - left), middle_h});
 }
 
 }  // namespace b3ed::app

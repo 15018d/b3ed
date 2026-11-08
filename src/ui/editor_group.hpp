@@ -48,6 +48,12 @@ public:
 
     std::function<void(EditorWidget&)> on_close_requested;
     std::function<void()> on_new_requested;
+    std::function<void()> on_clicked;  // щелчок по пустой группе — сделать её активной
+
+    bool on_mouse_down(const platform::MouseButtonEvent& /*e*/) override {
+        if (on_clicked) on_clicked();
+        return false;
+    }
 
     void layout() override;
     void paint(PaintContext& ctx) override;

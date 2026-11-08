@@ -70,6 +70,16 @@ int position_bonus(const std::vector<Char>& c, std::size_t j) {
 
 }  // namespace
 
+bool fuzzy_may_match(std::string_view query, std::string_view candidate) noexcept {
+    const auto lower = [](unsigned char ch) { return (ch >= 'A' && ch <= 'Z') ? static_cast<unsigned char>(ch - 'A' + 'a') : ch; };
+    std::size_t k = 0;
+    for (const char qc : query)
+        if ((static_cast<unsigned char>(qc) & 0x80U) != 0) return true;  // не-ASCII: свёртка регистра сложнее
+    for (std::size_t j = 0; j < candidate.size() && k < query.size(); ++j)
+        if (lower(static_cast<unsigned char>(candidate[j])) == lower(static_cast<unsigned char>(query[k]))) ++k;
+    return k == query.size();
+}
+
 std::optional<FuzzyMatch> fuzzy_match(std::string_view query, std::string_view candidate) {
     const std::vector<Char> q = decode(query);
     const std::vector<Char> c = decode(candidate);

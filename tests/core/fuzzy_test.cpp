@@ -69,3 +69,14 @@ TEST_CASE("fuzzy: ranking prefers word starts and consecutive runs") {
     CHECK(best("sal", commands) == "Select All");
     CHECK(best("save", commands) == "Save");
 }
+
+TEST_CASE("fuzzy: cheap prefilter never rejects a real match") {
+    CHECK(fuzzy_may_match("gapp", "src/app/gui_app.cpp"));
+    CHECK(fuzzy_may_match("GAPP", "src/app/gui_app.cpp"));
+    CHECK_FALSE(fuzzy_may_match("zzz", "src/app/gui_app.cpp"));
+    CHECK(fuzzy_may_match("", "x"));
+    CHECK(fuzzy_may_match("Файл", "файл.txt"));  // не-ASCII — решает fuzzy_match
+    for (const std::string_view c : {"Select All", "Toggle Word Wrap", "README.md", "a/b/c.txt"})
+        for (const std::string_view q : {"sa", "twr", "rd", "abc", "q", "ALL"})
+            if (fuzzy_match(q, c)) CHECK(fuzzy_may_match(q, c));
+}

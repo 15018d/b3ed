@@ -14,6 +14,7 @@ add_library(b3ed_ui STATIC
   path_picker.cpp
   quick_panel.cpp
   status_bar.cpp
+  split_layout.cpp
   tab_bar.cpp
   text_layout.cpp
   tree_view.cpp

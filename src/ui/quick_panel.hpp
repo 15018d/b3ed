@@ -65,6 +65,7 @@ public:
     std::string query() const;
     void set_query(std::string_view text);  // заменить текст поля, каретка — в конец
     void refresh();                         // перезапросить элементы (тот же запрос)
+    void set_empty_text(std::string text);  // «Indexing files...» → «No matching files»
     void set_message(std::string text, bool error);  // строка под полем ввода (ошибка, подсказка)
 
     // Разместить панель в окне (сверху по центру).

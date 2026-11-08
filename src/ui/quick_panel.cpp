@@ -78,6 +78,11 @@ void QuickPanel::refresh() {
     if (open_) refilter();
 }
 
+void QuickPanel::set_empty_text(std::string text) {
+    spec_.empty_text = std::move(text);
+    ++revision_;
+}
+
 void QuickPanel::set_message(std::string text, bool error) {
     message_ = std::move(text);
     message_error_ = error;

@@ -42,4 +42,9 @@ struct FuzzyMatch {
 };
 std::optional<FuzzyMatch> fuzzy_match(std::string_view query, std::string_view candidate);
 
+// Быстрый отсев без выделения памяти: может ли кандидат подойти (ASCII-запрос — проверка
+// подпоследовательности без учёта регистра; не-ASCII — всегда true, решит fuzzy_match).
+// Для больших списков (Ctrl+P по сотням тысяч путей): fuzzy_match — только для прошедших.
+bool fuzzy_may_match(std::string_view query, std::string_view candidate) noexcept;
+
 }  // namespace b3ed

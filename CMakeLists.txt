@@ -9,6 +9,10 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(B3ED_BUILD_TESTS "Build unit tests" ON)
 option(B3ED_SANITIZE   "Enable ASan + UBSan (GCC/Clang)" OFF)
+option(B3ED_TSAN       "Enable ThreadSanitizer (GCC/Clang; exclusive with B3ED_SANITIZE)" OFF)
+if(B3ED_SANITIZE AND B3ED_TSAN)
+  message(FATAL_ERROR "B3ED_SANITIZE and B3ED_TSAN cannot be combined")
+endif()
 option(B3ED_WERROR     "Treat compiler warnings as errors (used in CI)" OFF)
 
 include(cmake/Warnings.cmake)

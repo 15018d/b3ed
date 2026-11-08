@@ -1,0 +1,11 @@
+# ThreadSanitizer: подавления для чужих неинструментированных библиотек.
+#   TSAN_OPTIONS="suppressions=$PWD/tools/sanitizers/tsan.supp" build/tsan/src/app/b3ed ...
+#
+# libX11, libGLX (Mesa) и libdbus (через SDL) берут свои внутренние мьютексы в разном порядке в главном потоке
+# (XLockDisplay ↔ блокировка GLX) — TSan считает это возможной взаимоблокировкой. Это код
+# драйвера, а не b3ed; подавлен только класс deadlock и только для этих библиотек:
+# гонки данных (race) в них и в нашем коде по-прежнему сообщаются.
+deadlock:libX11.so
+deadlock:libGLX.so
+deadlock:libGLX_mesa.so
+deadlock:libdbus-1.so

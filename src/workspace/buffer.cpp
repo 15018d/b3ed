@@ -3,6 +3,7 @@
 
 #include "workspace/buffer.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <format>
 #include <utility>
@@ -91,6 +92,45 @@ void Buffer::after_save(const std::filesystem::path& path) {
     disk_mtime_ = fs::modification_time(path);
     auto_save_.on_saved();
     saved_.emit(path);
+}
+
+bool Buffer::deleted_on_disk() const {
+    if (!path_ || !disk_mtime_) return false;
+    std::error_code ec;
+    return !std::filesystem::exists(*path_, ec);
+}
+
+Status Buffer::reload() {
+    if (!path_) return Error{0, std::format("{} has no file name", name())};
+    auto loaded = load_document(*path_);
+    if (!loaded) return Error{loaded.error()};
+    const std::string fresh = loaded->document.text().text();
+    const std::string current = doc_->text().text();
+    // Общие начало и конец не трогаем: правка — только изменившаяся середина.
+    std::size_t prefix = 0;
+    const std::size_t limit = std::min(fresh.size(), current.size());
+    while (prefix < limit && fresh[prefix] == current[prefix]) ++prefix;
+    std::size_t suffix = 0;
+    while (suffix < limit - prefix && fresh[fresh.size() - 1 - suffix] == current[current.size() - 1 - suffix]) ++suffix;
+    // Не резать многобайтовый символ UTF-8 посередине: правка по границам кодовых точек.
+    const auto continuation = [](char c) { return (static_cast<unsigned char>(c) & 0xC0U) == 0x80U; };
+    while (prefix > 0 && ((prefix < current.size() && continuation(current[prefix])) ||
+                          (prefix < fresh.size() && continuation(fresh[prefix]))))
+        --prefix;
+    while (suffix > 0 && (continuation(current[current.size() - suffix]) ||
+                          continuation(fresh[fresh.size() - suffix]))) --suffix;
+    if (prefix + suffix < std::max(fresh.size(), current.size())) {
+        if (auto st = doc_->replace(prefix, current.size() - prefix - suffix,
+                                    std::string_view(fresh).substr(prefix, fresh.size() - prefix - suffix));
+            !st)
+            return st;
+    }
+    doc_->set_line_ending(loaded->document.line_ending());
+    doc_->set_encoding(loaded->document.encoding(), loaded->document.has_bom());
+    doc_->mark_saved();
+    disk_mtime_ = fs::modification_time(*path_);
+    auto_save_.on_saved();  // с диском совпадаем: конфликт и ожидание сняты
+    return {};
 }
 
 Buffer::AutoSaveOutcome Buffer::auto_save_now(Clock::time_point now, bool composing) {

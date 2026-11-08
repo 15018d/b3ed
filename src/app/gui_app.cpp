@@ -12,6 +12,8 @@
 #include <chrono>
 #include <cmath>
 #include <format>
+#include <charconv>
+#include <set>
 #include <iterator>
 #include <memory>
 #include <string>
@@ -43,6 +45,8 @@
 #include "ui/path_picker.hpp"
 #include "ui/quick_panel.hpp"
 #include "ui/widget.hpp"
+#include "platform/file_watcher.hpp"
+#include "workspace/file_index.hpp"
 #include "workspace/project_tree.hpp"
 #include "workspace/workspace.hpp"
 
@@ -127,6 +131,9 @@ public:
           options_(std::move(options)),
           trace_(trace) {
         build_widgets();
+        // Фоновые потоки будят цикл событий через Platform::wake (потокобезопасно).
+        watcher_ = std::make_unique<platform::FileWatcher>([p = platform_] { p->wake(); });
+        index_ = std::make_unique<FileIndex>([p = platform_] { p->wake(); });
         settings_changed_ = settings_->on_change().connect([this](const std::vector<std::string>& keys) {
             apply_settings(keys);
         });
@@ -192,11 +199,11 @@ private:
     void build_widgets() {
         auto root = std::make_unique<MainLayout>(measurer_);
         layout_ = root.get();
-        group_ = &root->group();
+        split_ = &root->split();
         host_ = std::make_unique<ui::WidgetHost>(std::move(root));
-        group_->set_tab_provider([this](const ui::EditorWidget& e) { return tab_info(e); });
-        group_->on_close_requested = [this](ui::EditorWidget& e) { close_view(e); };
-        group_->on_new_requested = [this] { new_file(); };
+        split_->on_group_created = [this](ui::EditorGroup& g) { configure_group(g); };
+        group_ = split_->groups().front();
+        configure_group(*group_);
 
         quick_ = std::make_unique<ui::QuickPanel>(measurer_, glyphs_, clipboard_);
         quick_->on_mouse_accept = [this] { pending_overlay_accept_ = true; };
@@ -212,6 +219,112 @@ private:
         ui::TreeView& tree = layout_->sidebar();
         tree.on_toggle = [this](std::size_t i) { sidebar_toggle(i); };
         tree.on_activate = [this](std::size_t i) { sidebar_open(i); };
+    }
+
+    // Новая группа (сплит): заголовки вкладок, закрытие по ×, подсказка пустой группы.
+    void configure_group(ui::EditorGroup& g) {
+        g.set_tab_provider([this](const ui::EditorWidget& e) { return tab_info(e); });
+        g.on_close_requested = [this](ui::EditorWidget& e) { close_view(e); };
+        g.on_new_requested = [this, &g] {
+            group_ = &g;
+            new_file();
+        };
+        g.on_clicked = [this, &g] { group_ = &g; };
+        g.set_empty_hint(empty_hint_);
+    }
+
+    // ---- сплиты
+    static std::optional<ui::SplitDirection> parse_direction(const json::Object& args) {
+        const json::Value* v = args.find("direction");
+        const std::string* s = v ? v->as_string() : nullptr;
+        if (!s) return std::nullopt;
+        if (*s == "left") return ui::SplitDirection::kLeft;
+        if (*s == "right") return ui::SplitDirection::kRight;
+        if (*s == "up") return ui::SplitDirection::kUp;
+        if (*s == "down") return ui::SplitDirection::kDown;
+        return std::nullopt;
+    }
+
+    // Новый вид показывает то же место, что исходный (курсоры, прокрутка).
+    static void copy_view_state(const ui::EditorWidget& from, ui::EditorWidget& to) {
+        to.controller().set_selections(from.controller().selections());
+        to.controller().scroll_to(from.controller().scroll_x(), from.controller().scroll_y());
+    }
+
+    // Разделить активную группу: в новой — второй вид того же файла (как в VS Code).
+    void split_active(ui::SplitDirection direction) {
+        const ui::EditorWidget* source = group_->active();
+        ui::EditorGroup& created = split_->split(*group_, direction);
+        group_ = &created;
+        if (Buffer* b = buffer_of(source)) {
+            ui::EditorWidget& view = open_view(*b);
+            copy_view_state(*source, view);
+        }
+        host_->set_focus(created.active());
+    }
+
+    void focus_group(ui::EditorGroup* g) {
+        if (!g) return;
+        group_ = g;
+        host_->set_focus(g->active());  // пустая группа — фокуса нет, но новые файлы откроются в ней
+    }
+
+    // Перенести активную вкладку в соседнюю группу (нет соседа — создать сплит).
+    void move_view(ui::SplitDirection direction) {
+        ui::EditorWidget* view = group_->active();
+        if (!buffer_of(view)) return;
+        ui::EditorGroup* target = split_->neighbor(*group_, direction);
+        if (!target) {
+            if (group_->editors().size() < 2) return;  // единственную вкладку переносить некуда
+            target = &split_->split(*group_, direction);
+        }
+        move_view_to(*view, *target);
+    }
+
+    void move_view_to(ui::EditorWidget& view, ui::EditorGroup& target) {
+        Buffer* b = buffer_of(&view);
+        if (!b || group_of(&view) == &target) return;
+        group_ = &target;
+        ui::EditorWidget* moved = nullptr;
+        for (ui::EditorWidget* v : views_of(*b))
+            if (group_of(v) == &target) moved = v;  // в группе уже есть вид этого файла
+        if (moved) {
+            target.activate(*moved);
+        } else {
+            moved = &open_view(*b);
+            copy_view_state(view, *moved);
+        }
+        remove_view(view);  // буфер остаётся открытым; пустая группа закроется
+        host_->set_focus(moved);
+    }
+
+    // Все вкладки — в первую группу, сплиты закрываются.
+    void join_groups() {
+        const auto groups = split_->groups();
+        ui::EditorGroup* first = groups.front();
+        for (std::size_t i = 1; i < groups.size(); ++i)
+            for (ui::EditorWidget* v : std::vector<ui::EditorWidget*>(groups[i]->editors())) {
+                bool duplicate = false;
+                for (const ui::EditorWidget* other : views_of(*buffer_of(v))) duplicate |= group_of(other) == first;
+                if (duplicate) {
+                    remove_view(*v);
+                } else {
+                    move_view_to(*v, *first);
+                }
+            }
+        focus_group(first);
+    }
+
+    // Группа, в которой лежит вид (редактор — прямой ребёнок группы).
+    static ui::EditorGroup* group_of(const ui::EditorWidget* view) {
+        return view ? dynamic_cast<ui::EditorGroup*>(view->parent()) : nullptr;
+    }
+
+    // Все виды (вкладки) во всех группах.
+    std::vector<ui::EditorWidget*> all_views() const {
+        std::vector<ui::EditorWidget*> out;
+        for (const ui::EditorGroup* g : split_->groups()) out.insert(out.end(), g->editors().begin(), g->editors().end());
+        return out;
     }
 
     void register_contexts() {
@@ -257,7 +370,7 @@ private:
 
     std::vector<ui::EditorWidget*> views_of(const Buffer& b) const {
         std::vector<ui::EditorWidget*> out;
-        std::ranges::copy_if(group_->editors(), std::back_inserter(out),
+        std::ranges::copy_if(all_views(), std::back_inserter(out),
                              [&](const ui::EditorWidget* e) { return buffer_of(e) == &b; });
         return out;
     }
@@ -293,14 +406,28 @@ private:
             return;
         }
         Buffer& b = *opened->buffer;
-        if (!opened->opened) {
-            if (const auto views = views_of(b); !views.empty()) {
-                group_->activate(*views.front());
-                return;
-            }
-        }
+        if (!opened->opened && activate_existing_view(b)) return;
         open_view(b);
         if (!b.load_warning().empty()) report_problem(b.load_warning());
+    }
+
+    // Уже открыт: вид в активной группе — переключиться на него; иначе — перейти в группу,
+    // где он открыт. false — видов нет.
+    bool activate_existing_view(const Buffer& b) {
+        const auto views = views_of(b);
+        if (views.empty()) return false;
+        ui::EditorWidget* target = views.front();
+        for (ui::EditorWidget* v : views)
+            if (group_of(v) == group_) target = v;
+        activate_view(*target);
+        return true;
+    }
+
+    void activate_view(ui::EditorWidget& view) {
+        if (ui::EditorGroup* g = group_of(&view)) {
+            group_ = g;
+            g->activate(view);
+        }
     }
 
     void new_file() { open_view(workspace_.new_untitled()); }
@@ -324,15 +451,26 @@ private:
         if (focus_before_blur_ == &view) focus_before_blur_ = nullptr;
         if (focus_before_menu_ == &view) focus_before_menu_ = nullptr;
         if (last_primary_owner_ == &view.controller()) last_primary_owner_ = nullptr;
-        (void)group_->remove(view);  // активной становится последняя использованная
+        ui::EditorGroup* g = group_of(&view);
+        if (!g) return;
+        (void)g->remove(view);  // активной становится последняя использованная
         buffer_of_.erase(&view);
+        // Опустевший сплит закрывается (последняя группа остаётся всегда).
+        if (g->empty() && split_->groups().size() > 1) {
+            ui::EditorGroup* next = split_->neighbor(*g, ui::SplitDirection::kLeft);
+            if (!next) next = split_->neighbor(*g, ui::SplitDirection::kUp);
+            split_->remove(*g);
+            if (!next) next = split_->groups().front();
+            if (group_ == g) group_ = next;
+            if (!host_->focus() && !overlay_open()) host_->set_focus(next->active());
+        }
     }
 
     void close_all() {
         std::vector<Buffer*> all;
         for (const auto& b : workspace_.buffers()) all.push_back(b.get());
         if (!may_discard(all, "close_all", "app.close_all")) return;
-        while (ui::EditorWidget* e = group_->active()) close_view(*e, true);
+        for (ui::EditorWidget* e : all_views()) close_view(*e, true);
     }
 
     // Можно ли закрыть буферы без потери правок? С автосохранением — сначала сохраняем.
@@ -393,6 +531,8 @@ private:
             return;
         }
         project_ = std::make_unique<ProjectTree>(path, file_filter_from_settings(*settings_));
+        index_->rebuild(project_->root_path(), file_filter_from_settings(*settings_));
+        index_dirty_ = false;
         sidebar_key_ = {};
         layout_->set_sidebar_visible(true);
         set_status(std::format("Opened folder {}", project_->root().name), false);
@@ -402,6 +542,7 @@ private:
         if (!project_) return;
         if (host_->focus() == &layout_->sidebar()) host_->set_focus(group_->active());
         project_.reset();
+        index_->rebuild({}, {});
         layout_->set_sidebar_visible(false);
         sidebar_key_ = {};
     }
@@ -529,7 +670,10 @@ private:
             host_->set_focus(focus_before_blur_ ? focus_before_blur_ : group_->active());
             focus_before_blur_ = nullptr;
             reload_config(false);
+            // Страховка (и единственный способ без наблюдателя): что поменялось, пока нас не было.
             if (project_) project_->refresh();
+            index_dirty_ = true;
+            for (const auto& b : workspace_.buffers()) check_external_change(*b);
         } else {
             // Без фокуса окна каретка не мигает (процессор спит) и не рисуется.
             focus_before_blur_ = host_->focus();
@@ -626,6 +770,9 @@ private:
         add_command("app.open_file", [this] { show_file_dialog(ui::PathPickerMode::kOpenFile); });
         add_command("app.open_folder", [this] { show_file_dialog(ui::PathPickerMode::kOpenFolder); });
         add_command("app.close_folder", [this] { close_folder(); });
+        add_command("app.goto_file", [this] { open_goto_file(""); });
+        add_command("app.goto_line", [this] { open_goto_file(":"); });
+        add_command("app.revert_file", [this] { revert_file(); });
         add_command("app.save", [this] { save(); });
         add_command("app.save_as", [this] { save_as(); });
         add_command("app.save_all", [this] { save_all(); });
@@ -666,6 +813,29 @@ private:
             if (project_) project_->refresh();
         });
         add_command("app.reveal_in_sidebar", [this] { reveal_in_sidebar(); });
+        add_command("app.split_right", [this] { split_active(ui::SplitDirection::kRight); });
+        add_command("app.split_down", [this] { split_active(ui::SplitDirection::kDown); });
+        add_command_with_args("app.focus_group", true, [this](const json::Object& args) -> Status {
+            if (const auto dir = parse_direction(args)) {
+                focus_group(split_->neighbor(*group_, *dir));
+                return {};
+            }
+            const json::Value* index = args.find("index");
+            if (!index || !index->as_integer() || *index->as_integer() < 0)
+                return Error{0, R"(app.focus_group: "index" (non-negative integer) or "direction" ("left", "right", "up", "down") is required)"};
+            const auto groups = split_->groups();
+            const auto i = static_cast<std::size_t>(*index->as_integer());
+            if (i < groups.size()) focus_group(groups[i]);
+            return {};
+        });
+        add_command_with_args("app.move_file_to_group", true, [this](const json::Object& args) -> Status {
+            const auto dir = parse_direction(args);
+            if (!dir) return Error{0, R"(app.move_file_to_group: "direction" ("left", "right", "up", "down") is required)"};
+            move_view(*dir);
+            return {};
+        });
+        add_command("app.join_groups", [this] { join_groups(); });
+        add_command("app.equalize_groups", [this] { split_->equalize(); });
         add_command("app.toggle_menu_bar", [this] { write_setting("menu_bar", json::Value(!settings_->get_bool("menu_bar"))); });
         add_command_with_args("app.open_menu", false, [this](const json::Object& args) -> Status {
             std::size_t index = 0;
@@ -878,6 +1048,210 @@ private:
         show_quick_panel(std::move(spec));
     }
 
+    // ---- Ctrl+P: файлы папки и открытые файлы; "имя:строка", ":строка" — строка в текущем
+    static constexpr std::size_t kMaxGotoItems = 500;
+
+    // "src/main.cpp:42" → {"src/main.cpp", 42}; без числа после ':' — строка не задана.
+    static std::pair<std::string_view, std::optional<std::size_t>> split_line_suffix(std::string_view q) {
+        const std::size_t colon = q.rfind(':');
+        if (colon == std::string_view::npos) return {q, std::nullopt};
+        const std::string_view digits = q.substr(colon + 1);
+        std::size_t line = 0;
+        const auto [end, ec] = std::from_chars(digits.data(), digits.data() + digits.size(), line);
+        if (digits.empty()) return {q.substr(0, colon), std::nullopt};
+        if (ec != std::errc() || end != digits.data() + digits.size()) return {q, std::nullopt};
+        return {q.substr(0, colon), line};
+    }
+
+    // Путь для показа: относительно папки проекта, иначе полный.
+    std::string display_dir(const std::filesystem::path& file) const {
+        const std::filesystem::path dir = file.parent_path();
+        if (project_) {
+            const std::filesystem::path rel = dir.lexically_relative(project_->root_path());
+            if (!rel.empty() && *rel.begin() != "..") return rel == "." ? std::string() : rel.generic_string();
+        }
+        return fs::to_utf8(dir);
+    }
+
+    void open_goto_file(std::string_view initial) {
+        if (project_ && index_dirty_) {
+            index_->rebuild(project_->root_path(), file_filter_from_settings(*settings_));
+            index_dirty_ = false;
+        }
+        ui::QuickPanelSpec spec;
+        spec.name = "goto_file";
+        spec.placeholder = "Go to file  (name:line — to a line,  :line — line in this file)";
+        spec.initial_text = std::string(initial);
+        spec.empty_text = index_->scanning() ? "Indexing files..." : "No matching files";
+        spec.items = [this](std::string_view query) { return goto_items(query); };
+        spec.on_accept = [this](const ui::QuickItem* item, std::string_view query) {
+            const std::optional<std::size_t> target_line = split_line_suffix(query).second;
+            if (!item) return ui::QuickAccept::kKeepOpen;
+            defer([this, id = item->id, line = target_line] {
+                if (id.starts_with('#')) {  // открытый безымянный буфер: "#<id>"
+                    if (const Buffer* b = workspace_.find(static_cast<std::uint64_t>(std::stoull(id.substr(1)))))
+                        activate_existing_view(*b);
+                } else if (!id.empty()) {
+                    open_file(fs::from_utf8(id));
+                }
+                if (line) goto_line(*line);
+            });
+            return ui::QuickAccept::kClose;
+        };
+        show_quick_panel(std::move(spec));
+    }
+
+    std::vector<ui::QuickItem> goto_items(std::string_view query) const {
+        const auto [name_query, line] = split_line_suffix(query);
+        std::vector<ui::QuickItem> items;
+        if (name_query.empty() && line) {
+            const Buffer* b = active_buffer();
+            items.push_back({.id = "", .label = std::format("Go to line {}", *line), .detail = b ? b->name() : ""});
+            return items;
+        }
+        // Оценка: совпадение в имени файла весит больше, чем где-то в пути.
+        struct Scored {
+            ui::QuickItem item;
+            int score;
+            std::size_t path_len;
+        };
+        std::vector<Scored> scored;
+        const auto consider = [&](ui::QuickItem item, std::string_view rel, int bonus) {
+            if (name_query.empty()) {
+                scored.push_back({std::move(item), bonus, rel.size()});
+                return;
+            }
+            if (!fuzzy_may_match(name_query, rel)) return;
+            if (auto m = fuzzy_match(name_query, item.label)) {
+                const int s = m->score + 1000 + bonus;
+                item.match = std::move(*m);
+                scored.push_back({std::move(item), s, rel.size()});
+            } else if (auto mp = fuzzy_match(name_query, rel)) {
+                scored.push_back({std::move(item), mp->score + bonus, rel.size()});
+            }
+        };
+        std::set<std::string> open_paths;
+        for (const auto& b : workspace_.buffers()) {  // открытые — первыми при пустом запросе
+            std::string rel = b->name();
+            if (b->path()) {
+                if (std::string dir = display_dir(*b->path()); !dir.empty()) rel = std::move(dir.append(1, '/').append(rel));
+            }
+            std::string id = b->path() ? fs::to_utf8(*b->path()) : std::format("#{}", b->id());
+            if (b->path()) open_paths.insert(id);
+            consider({.id = std::move(id), .label = b->name(), .detail = b->path() ? display_dir(*b->path()) : "",
+                      .hint = "open"},
+                     rel, 2000);
+        }
+        if (project_) {
+            const std::filesystem::path& root = index_->root();
+            for (const std::string& rel : index_->files()) {
+                if (!name_query.empty() && !fuzzy_may_match(name_query, rel)) continue;  // быстрый отсев
+                std::string abs = fs::to_utf8(root / fs::from_utf8(rel));
+                if (open_paths.contains(abs)) continue;
+                const std::size_t slash = rel.rfind('/');
+                ui::QuickItem item{.id = std::move(abs),
+                                   .label = slash == std::string::npos ? rel : rel.substr(slash + 1),
+                                   .detail = slash == std::string::npos ? std::string() : rel.substr(0, slash)};
+                consider(std::move(item), rel, 0);
+                if (name_query.empty() && scored.size() >= kMaxGotoItems) break;
+            }
+        }
+        const std::size_t keep = std::min(scored.size(), kMaxGotoItems);
+        std::partial_sort(scored.begin(), scored.begin() + static_cast<std::ptrdiff_t>(keep), scored.end(),
+                          [](const Scored& a, const Scored& b) {
+                              if (a.score != b.score) return a.score > b.score;
+                              return a.path_len < b.path_len;  // при равенстве — ближе к корню
+                          });
+        items.reserve(keep);
+        for (std::size_t i = 0; i < keep; ++i) items.push_back(std::move(scored[i].item));
+        return items;
+    }
+
+    // Перейти к строке (1-based) в активном редакторе.
+    void goto_line(std::size_t line) {
+        ui::EditorController* c = active_editor();
+        if (!c) return;
+        const TextSnapshot& text = c->document().text();
+        const std::size_t target = std::clamp<std::size_t>(line, 1, text.line_count()) - 1;
+        c->set_selections(SelectionSet(Selection::caret(text.line_start(target))));
+        c->reveal_primary();
+    }
+
+    // ---- внешние изменения файлов (наблюдатель; без него — при возврате фокуса)
+    void process_file_changes() {
+        auto changes = watcher_->take_changes();
+        if (changes.empty()) return;
+        std::set<std::filesystem::path> dirs;
+        bool overflow = false;
+        for (const platform::FileChange& c : changes) {
+            if (c.kind == platform::FileChange::Kind::kOverflow) {
+                overflow = true;
+                continue;
+            }
+            dirs.insert(c.dir);
+            if (c.kind != platform::FileChange::Kind::kModified) index_dirty_ = true;
+            if (Buffer* b = workspace_.find(c.dir / fs::from_utf8(c.name))) check_external_change(*b);
+        }
+        if (overflow) {  // событий было слишком много — перечитать всё
+            index_dirty_ = true;
+            if (project_) project_->refresh();
+            for (const auto& b : workspace_.buffers()) check_external_change(*b);
+            return;
+        }
+        if (project_)
+            for (const auto& d : dirs) project_->refresh_directory(d);
+    }
+
+    // Файл изменён снаружи: без несохранённых правок — перечитать (как Sublime/VS Code);
+    // с правками — ничего не терять: предупредить, автосохранение на паузе.
+    void check_external_change(Buffer& b) {
+        if (b.deleted_on_disk()) {
+            set_status(std::format("{} was deleted on disk; {} saves it again", b.name(), key_hint("app.save")), true);
+            return;
+        }
+        if (!b.changed_on_disk()) return;  // наше собственное сохранение или ничего не изменилось
+        if (!b.is_modified()) {
+            if (auto st = b.reload(); !st) {
+                set_status(st.error().message, true);
+            } else {
+                set_status(std::format("Reloaded {}: changed on disk", b.name()), false);
+            }
+            return;
+        }
+        b.auto_save().on_disk_conflict();
+        set_status(std::format("{} changed on disk. Unsaved changes kept: {} reloads it (undo restores), {} overwrites it",
+                               b.name(), key_hint("app.revert_file"), key_hint("app.save")),
+                   true);
+    }
+
+    void revert_file() {
+        Buffer* b = active_buffer();
+        if (!b || !b->path()) return;
+        if (auto st = b->reload(); !st) {
+            set_status(st.error().message, true);
+            return;
+        }
+        set_status(std::format("Reverted {} to the file on disk (undo restores your changes)", b->name()), false);
+    }
+
+    // Наблюдаем загруженные каталоги дерева и каталоги открытых файлов.
+    void update_watches() {
+        if (!watcher_->available()) return;
+        std::vector<std::filesystem::path> dirs;
+        for (const auto& b : workspace_.buffers())
+            if (b->path()) dirs.push_back(b->path()->parent_path());
+        WatchKey key{project_.get(), project_ ? project_->revision() : 0, dirs};
+        if (key == watch_key_) return;
+        watch_key_ = std::move(key);
+        if (project_)
+            for (auto& d : project_->loaded_directories()) dirs.push_back(std::move(d));
+        std::ranges::sort(dirs);
+        dirs.erase(std::ranges::unique(dirs).begin(), dirs.end());
+        for (const auto& w : watcher_->watched())
+            if (!std::ranges::binary_search(dirs, w)) watcher_->unwatch(w);
+        for (const auto& d : dirs) (void)watcher_->watch(d);
+    }
+
     // ---- файловые диалоги: системный (по настройке) или встроенный
     std::filesystem::path dialog_start_dir() const {
         if (const Buffer* b = active_buffer(); b && b->path()) return b->path()->parent_path();
@@ -1071,10 +1445,17 @@ private:
     // ================================================================ цикл
     // После пачки событий: отложенные действия, автосохранение, вкладки, дерево, заголовок, IME.
     void after_events() {
+        process_file_changes();
+        // Индекс файлов готов — открытая Ctrl+P показывает полный список.
+        if (index_->poll() && quick_->is_open() && quick_->name() == "goto_file") {
+            quick_->set_empty_text("No matching files");
+            quick_->refresh();
+        }
         if (std::exchange(pending_overlay_accept_, false)) overlay_accept();  // выбор мышью
         // Вкладка потеряла фокус (палитра, другая вкладка, окно) — повод для on_focus_change.
         auto* focused_view = dynamic_cast<ui::EditorWidget*>(host_->focus());
         if (!buffer_of(focused_view)) focused_view = nullptr;  // поле ввода панели — не вкладка
+        if (ui::EditorGroup* g = group_of(focused_view)) group_ = g;  // щелчок в другой сплит
         if (last_focused_view_ && last_focused_view_ != focused_view) {
             if (Buffer* b = buffer_of(last_focused_view_)) b->auto_save().on_editor_blur(Clock::now());
         }
@@ -1083,8 +1464,13 @@ private:
         // таймаут ожидания может вообще не наступать.
         on_timers();
 
-        group_->refresh_tabs();  // ● изменённых, имена после сохранения (сравнение — внутри)
+        // ● изменённых, имена после сохранения; акцент — у группы с фокусом (сравнение — внутри).
+        for (ui::EditorGroup* g : split_->groups()) {
+            g->refresh_tabs();
+            g->tab_bar().set_focused_group(g == group_);
+        }
         update_sidebar();
+        update_watches();
         update_title();
         const ui::EditorController* active = active_editor();
         if (auto* w = dynamic_cast<ui::EditorWidget*>(host_->focus())) {
@@ -1188,9 +1574,11 @@ private:
         if (changed("menu_bar")) layout_->set_menu_bar_visible(settings_->get_bool("menu_bar"));
         if (changed("sidebar_width"))
             layout_->set_sidebar_width(static_cast<float>(settings_->get_int("sidebar_width")) * window_->display_scale());
-        if (project_ && (changed("folder_exclude_patterns") || changed("file_exclude_patterns")))
+        if (project_ && (changed("folder_exclude_patterns") || changed("file_exclude_patterns"))) {
             project_->set_filter(file_filter_from_settings(*settings_));
-        for (ui::EditorWidget* e : group_->editors()) {
+            index_dirty_ = true;
+        }
+        for (ui::EditorWidget* e : all_views()) {
             if (changed("caret_blink")) e->set_caret_blink(settings_->get_bool("caret_blink"));
             ui::EditorController& c = e->controller();
             c.set_options(editor_options_from_settings(c.document().text(), *settings_));
@@ -1227,7 +1615,7 @@ private:
     void open_text_view(std::string name, std::string_view text) {
         for (const auto& b : workspace_.buffers()) {
             if (!b->path() && b->name() == name) {  // уже открыт — переключиться
-                if (const auto views = views_of(*b); !views.empty()) group_->activate(*views.front());
+                activate_existing_view(*b);
                 return;
             }
         }
@@ -1266,7 +1654,8 @@ private:
             if (const auto keys = keymap_.shortcut_for(cmd); info && keys)
                 hint.push_back(std::format("{}   {}", info->title, ui::display_keys(*keys)));
         }
-        group_->set_empty_hint(std::move(hint));
+        empty_hint_ = std::move(hint);
+        for (ui::EditorGroup* g : split_->groups()) g->set_empty_hint(empty_hint_);
         sidebar_key_ = {};  // подсказка дерева тоже показывает сочетание
     }
 
@@ -1370,7 +1759,7 @@ private:
         fonts_ = std::move(*fonts);
         measurer_.set_fonts(fonts_);
         // Ширина символов изменилась — перенос и пределы прокрутки тоже.
-        for (ui::EditorWidget* e : group_->editors()) e->controller().invalidate_layout();
+        for (ui::EditorWidget* e : all_views()) e->controller().invalidate_layout();
         quick_->input().controller().invalidate_layout();
         layout_->menu_bar().layout();
         force_redraw_ = true;
@@ -1499,6 +1888,17 @@ private:
     Workspace workspace_;
     std::unordered_map<std::uint64_t, Connection> saved_connections_;  // id буфера → on_saved
     std::unique_ptr<ProjectTree> project_;  // открытая папка
+    std::unique_ptr<FileIndex> index_;      // файлы папки для Ctrl+P (фоновый обход)
+    bool index_dirty_ = false;              // файлы появились/исчезли — перестроить при Ctrl+P
+    std::unique_ptr<platform::FileWatcher> watcher_;
+    // Что сейчас наблюдаем: набор пересчитывается, только когда дерево или файлы изменились.
+    struct WatchKey {
+        const ProjectTree* tree = nullptr;
+        std::uint64_t revision = 0;
+        std::vector<std::filesystem::path> buffer_dirs;
+        friend bool operator==(const WatchKey&, const WatchKey&) = default;
+    };
+    WatchKey watch_key_;
     commands::CommandRegistry registry_;
     ui::Keymap keymap_;
     std::optional<std::filesystem::file_time_type> keymap_mtime_;
@@ -1506,7 +1906,9 @@ private:
     std::optional<std::filesystem::file_time_type> menu_mtime_;
     std::unique_ptr<ui::WidgetHost> host_;
     MainLayout* layout_ = nullptr;
-    ui::EditorGroup* group_ = nullptr;
+    ui::SplitLayout* split_ = nullptr;
+    ui::EditorGroup* group_ = nullptr;  // активная группа: новые файлы открываются в ней
+    std::vector<std::string> empty_hint_;
     std::unordered_map<const ui::EditorWidget*, Buffer*> buffer_of_;  // вид (вкладка) → буфер
     std::unique_ptr<ui::QuickPanel> quick_;  // оверлеи
     std::unique_ptr<ui::MenuPopup> popup_;

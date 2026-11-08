@@ -81,6 +81,16 @@ cmake --preset release && cmake --build --preset release
 [ { "id": "file", "children": [ { "caption": "-" }, { "caption": "Go to Tab 3", "command": "app.select_file", "args": { "index": 2 } } ] } ]
 ```
 
+### Сплиты и внешние изменения
+
+- Сетка групп вкладок любой формы (меню Layout): каждую границу можно тянуть мышью,
+  пустая группа закрывается сама, «Close All Splits» собирает всё в одну.
+- Файл изменили снаружи (git checkout, форматтер, другой редактор): без несохранённых
+  правок он перечитывается сам — одной правкой, Ctrl+Z вернёт прежний текст; с правками —
+  ничего не теряется: предупреждение, автосохранение на паузе, File > Revert File берёт
+  версию с диска. Дерево проекта тоже обновляется само (Linux — inotify; на других
+  системах пока — при возврате в окно).
+
 ### Автосохранение
 
 Включается одной командой: Ctrl+Shift+P → **Toggle Auto Save** (записывает `"auto_save"`
@@ -132,7 +142,12 @@ cmake --preset release && cmake --build --preset release
 |---|---|
 | Ctrl+Shift+P, F1 | палитра команд (нечёткий поиск по всем командам) |
 | Alt+F / E / S / V / P / H, F10 | меню |
+| Ctrl+P | перейти к файлу папки (нечёткий поиск; `имя:42` — сразу к строке) |
+| Ctrl+G | перейти к строке |
 | Ctrl+O / Ctrl+K Ctrl+O | открыть файл / папку |
+| Ctrl+\\ / Ctrl+K Ctrl+\\ | разделить вправо / вниз (второй вид того же файла) |
+| Ctrl+1…9, Ctrl+K Ctrl+стрелка | перейти в группу по номеру / в соседнюю |
+| Ctrl+Alt+← / → | перенести вкладку в соседнюю группу (нет её — создать) |
 | Ctrl+Shift+S | сохранить как |
 | Ctrl+B, Ctrl+Shift+E | боковая панель: показать/скрыть, перейти в неё |
 | Ctrl+, | настройки (settings.json) |
@@ -159,6 +174,12 @@ cmake --preset release && cmake --build --preset release
 ```bash
 ctest --preset debug          # юнит-тесты
 tools/e2e/run.sh              # end-to-end GUI в изолированном Xvfb (B3ED_E2E_LIVE=1 — на живом дисплее)
+
+# ThreadSanitizer (фоновые потоки: наблюдатель за файлами, индекс Ctrl+P)
+CC=clang CXX=clang++ cmake --preset debug -B build/tsan -DB3ED_SANITIZE=OFF -DB3ED_TSAN=ON
+cmake --build build/tsan
+export TSAN_OPTIONS="suppressions=$PWD/tools/sanitizers/tsan.supp"
+build/tsan/tests/b3ed_tests && tools/e2e/run.sh build/tsan/src/app/b3ed
 ```
 
 ## Структура

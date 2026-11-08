@@ -83,6 +83,34 @@ void ProjectTree::refresh() {
     changed();
 }
 
+bool ProjectTree::refresh_directory(const std::filesystem::path& dir) {
+    Node* node = nullptr;
+    const std::function<void(Node&)> find = [&](Node& n) {
+        if (node || !n.is_dir || !n.loaded) return;
+        if (n.path == dir) {
+            node = &n;
+            return;
+        }
+        for (auto& c : n.children) find(*c);
+    };
+    find(*root_);
+    if (!node) return false;
+    load(*node);
+    changed();
+    return true;
+}
+
+std::vector<std::filesystem::path> ProjectTree::loaded_directories() const {
+    std::vector<std::filesystem::path> out;
+    const std::function<void(const Node&)> visit = [&](const Node& n) {
+        if (!n.is_dir || !n.loaded) return;
+        out.push_back(n.path);
+        for (const auto& c : n.children) visit(*c);
+    };
+    visit(*root_);
+    return out;
+}
+
 ProjectTree::Node* ProjectTree::reveal(const std::filesystem::path& path) {
     std::error_code ec;
     const std::filesystem::path abs = std::filesystem::absolute(path, ec).lexically_normal();

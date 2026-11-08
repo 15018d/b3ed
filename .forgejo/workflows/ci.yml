@@ -107,6 +107,30 @@ jobs:
         # Фильтр — регулярка по абсолютному пути: иначе 'src/' зацепит _deps/pcre2-src/src.
         run: run-clang-tidy -p build/debug -quiet -warnings-as-errors='*' "^$PWD/src/"
 
+  tsan:
+    name: ThreadSanitizer (unit tests)
+    runs-on: codeberg-medium
+    container:
+      image: ubuntu:26.04
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            ca-certificates git cmake ninja-build clang $GUI_PACKAGES
+      - name: Checkout
+        run: eval "$CHECKOUT"
+      - name: Configure
+        working-directory: src
+        run: CC=clang CXX=clang++ cmake --preset debug -B build/tsan -DB3ED_SANITIZE=OFF -DB3ED_TSAN=ON -DB3ED_WERROR=ON
+      - name: Build
+        working-directory: src
+        run: cmake --build build/tsan
+      - name: Test
+        working-directory: src
+        # Фоновые потоки: наблюдатель за файлами, индекс файлов.
+        run: TSAN_OPTIONS="suppressions=$PWD/tools/sanitizers/tsan.supp" build/tsan/tests/b3ed_tests
+
   windows-cross:
     name: windows-mingw (compile only)
     runs-on: codeberg-medium
