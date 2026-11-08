@@ -71,4 +71,11 @@ KEYBINDINGS='[
     { "keys": ["ctrl+alt+q"], "command": "app.quit" },
 ]' QUIT_KEY=ctrl+alt+q \
 scenario user_keybindings 'TODO: x\nTODO: x'           ctrl+k ctrl+t text:x ctrl+d ctrl+q
+
+# Контекст: Tab после буквы вставляет "()", в остальных случаях — обычный отступ.
+KEYBINDINGS='[
+    { "keys": ["tab"], "command": "editor.insert", "args": {"text": "()"},
+      "context": [{ "key": "preceding_text", "operator": "regex_match", "operand": ".*\\w$", "match_all": true }] },
+]' \
+scenario context_tab    '    ab()'                      text:ab Tab Home Tab
 exit $failed

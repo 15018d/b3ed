@@ -7,9 +7,14 @@
 #include <array>
 #include <cctype>
 #include <format>
+#include <memory>
+#include <unordered_map>
 #include <ranges>
 #include <utility>
 
+#include "core/fuzzy.hpp"
+#include "core/piece_tree.hpp"
+#include "core/regex.hpp"
 #include "core/utf8.hpp"
 
 namespace b3ed::embedded {
@@ -108,8 +113,74 @@ std::string format_keys(const std::vector<KeyChord>& keys) {
     return out;
 }
 
+std::optional<ContextCondition::Op> parse_context_operator(std::string_view name) noexcept {
+    using Op = ContextCondition::Op;
+    if (name == "equal") return Op::kEqual;
+    if (name == "not_equal") return Op::kNotEqual;
+    if (name == "regex_match") return Op::kRegexMatch;
+    if (name == "not_regex_match") return Op::kNotRegexMatch;
+    if (name == "regex_contains") return Op::kRegexContains;
+    if (name == "not_regex_contains") return Op::kNotRegexContains;
+    return std::nullopt;
+}
+
+namespace {
+
+bool is_regex_op(ContextCondition::Op op) noexcept {
+    using Op = ContextCondition::Op;
+    return op != Op::kEqual && op != Op::kNotEqual;
+}
+
+// Скомпилированный шаблон условия (кеш: условия проверяются на каждое нажатие).
+const Regex* context_regex(const std::string& pattern, bool full_match) {
+    thread_local std::unordered_map<std::string, std::unique_ptr<Regex>> cache;
+    const std::string key = (full_match ? "F" : "C") + pattern;
+    if (const auto it = cache.find(key); it != cache.end()) return it->second.get();
+    // regex_match — вся строка: \A(?:...)\z; regex_contains — любое вхождение.
+    auto rx = Regex::compile(full_match ? "\\A(?:" + pattern + ")\\z" : pattern);
+    auto& slot = cache[key];
+    if (rx) slot = std::make_unique<Regex>(std::move(*rx));
+    return slot.get();
+}
+
+}  // namespace
+
+bool test_condition(const ContextCondition& c, const json::Value& actual) {
+    using Op = ContextCondition::Op;
+    if (!is_regex_op(c.op)) {
+        bool eq = actual == c.operand;
+        if (!eq && actual.is_number() && c.operand.is_number()) eq = actual.as_number() == c.operand.as_number();
+        return c.op == Op::kEqual ? eq : !eq;
+    }
+    const std::string* text = actual.as_string();
+    const std::string* pattern = c.operand.as_string();
+    if (!text || !pattern) return false;
+    const bool full = c.op == Op::kRegexMatch || c.op == Op::kNotRegexMatch;
+    const Regex* rx = context_regex(*pattern, full);
+    if (!rx) return false;
+    const PieceTree subject(*text);
+    const auto found = regex_find_next(subject, *rx, 0);
+    const bool match = found && found->has_value();
+    return (c.op == Op::kRegexMatch || c.op == Op::kRegexContains) ? match : !match;
+}
+
+std::optional<bool> ContextChain::evaluate(const ContextCondition& c) const {
+    for (const ContextProvider* p : providers_)
+        if (auto r = p->evaluate(c)) return r;
+    return std::nullopt;
+}
+
+std::vector<std::string> ContextChain::keys() const {
+    std::vector<std::string> all;
+    for (const ContextProvider* p : providers_) {
+        auto k = p->keys();
+        all.insert(all.end(), k.begin(), k.end());
+    }
+    return all;
+}
+
 void Keymap::bind(Binding binding) {
-    std::erase_if(bindings_, [&](const Binding& b) { return b.keys == binding.keys; });
+    std::erase_if(bindings_, [&](const Binding& b) { return b.keys == binding.keys && b.context == binding.context; });
     if (!binding.command.empty() && !binding.keys.empty()) bindings_.push_back(std::move(binding));
 }
 
@@ -120,8 +191,74 @@ bool Keymap::bind(std::string_view chord, std::string command, json::Object args
     return true;
 }
 
+namespace {
+
+// "context": [ {key, operator, operand, match_all}, ... ]. false — запись отвергнута.
+bool parse_context(const json::Value& value, const std::string& where, const std::vector<std::string>& known_keys,
+                   bool check_keys, std::vector<ContextCondition>& out, std::vector<std::string>& diagnostics) {
+    const json::Array* list = value.as_array();
+    if (!list) {
+        diagnostics.push_back(std::format(R"({}: "context" must be an array)", where));
+        return false;
+    }
+    for (const json::Value& item : *list) {
+        const json::Object* o = item.as_object();
+        const json::Value* key = o ? o->find("key") : nullptr;
+        if (!key || !key->as_string()) {
+            diagnostics.push_back(std::format(R"({}: each context entry needs a "key" string)", where));
+            return false;
+        }
+        ContextCondition c;
+        c.key = *key->as_string();
+        if (check_keys && std::ranges::find(known_keys, c.key) == known_keys.end()) {
+            const std::string hint = closest_match(c.key, known_keys);
+            diagnostics.push_back(hint.empty() ? std::format(R"({}: unknown context key "{}")", where, c.key)
+                                               : std::format(R"({}: unknown context key "{}" (did you mean "{}"?))", where, c.key, hint));
+            return false;
+        }
+        if (const json::Value* op = o->find("operator")) {
+            const std::string* name = op->as_string();
+            const auto parsed = name ? parse_context_operator(*name) : std::nullopt;
+            if (!parsed) {
+                diagnostics.push_back(std::format("{}: unknown context operator {}", where, json::write(*op, {.indent = 0})));
+                return false;
+            }
+            c.op = *parsed;
+        }
+        if (const json::Value* operand = o->find("operand")) c.operand = *operand;
+        if (const json::Value* all = o->find("match_all")) {
+            if (!all->as_bool()) {
+                diagnostics.push_back(std::format(R"({}: "match_all" must be a boolean)", where));
+                return false;
+            }
+            c.match_all = *all->as_bool();
+        }
+        if (is_regex_op(c.op)) {
+            // Шаблон проверяется сразу: ошибка — предупреждение при загрузке, а не
+            // тихое «никогда не срабатывает» при нажатии.
+            const std::string* pattern = c.operand.as_string();
+            if (!pattern) {
+                diagnostics.push_back(std::format(R"({}: regex operator needs a string "operand")", where));
+                return false;
+            }
+            if (auto rx = Regex::compile(*pattern); !rx) {
+                diagnostics.push_back(std::format("{}: invalid regex in context: {}", where, rx.error().message));
+                return false;
+            }
+        }
+        for (const auto& [k, v] : *o)
+            if (k != "key" && k != "operator" && k != "operand" && k != "match_all")
+                diagnostics.push_back(std::format(R"({}: unknown context field "{}")", where, k));
+        out.push_back(std::move(c));
+    }
+    return true;
+}
+
+}  // namespace
+
 Status Keymap::load_json(std::string_view text, std::string_view source, const commands::CommandRegistry* registry,
-                         std::vector<std::string>& diagnostics) {
+                         std::vector<std::string>& diagnostics, const ContextProvider* contexts) {
+    const std::vector<std::string> known_keys = contexts ? contexts->keys() : std::vector<std::string>{};
     auto parsed = json::parse(text);
     if (!parsed) return Error{0, std::format("{}:{}", source, parsed.error().message)};
     const json::Array* list = parsed->as_array();
@@ -164,8 +301,11 @@ Status Keymap::load_json(std::string_view text, std::string_view source, const c
             }
             b.args = *args->as_object();
         }
+        if (const json::Value* ctx = entry->find("context")) {
+            if (!parse_context(*ctx, where(), known_keys, contexts != nullptr, b.context, diagnostics)) continue;
+        }
         for (const auto& [key, value] : *entry) {
-            if (key != "keys" && key != "command" && key != "args")
+            if (key != "keys" && key != "command" && key != "args" && key != "context")
                 diagnostics.push_back(std::format(R"({}: unknown field "{}")", where(), key));
         }
         if (registry && !command->empty() && !registry->find(*command)) {
@@ -181,20 +321,29 @@ Status Keymap::load_json(std::string_view text, std::string_view source, const c
     return {};
 }
 
-Keymap::Match Keymap::feed(const platform::KeyEvent& ev) {
+Keymap::Match Keymap::feed(const platform::KeyEvent& ev, const ContextProvider* contexts) {
     // Отпускания и «голые» модификаторы не меняют начатую последовательность.
     if (!ev.down || ev.key == Key::Unknown) return {};
     std::vector<KeyChord> seq = pending_;
     seq.push_back({ev.key, ev.key == Key::Char ? ev.ch : 0, ev.mods});
 
+    // Привязка активна, если выполнены все условия её контекста.
+    const auto active = [&](const Binding& b) {
+        if (b.context.empty()) return true;
+        if (!contexts) return false;
+        return std::ranges::all_of(b.context, [&](const ContextCondition& c) { return contexts->evaluate(c).value_or(false); });
+    };
     const Binding* exact = nullptr;
     bool longer = false;
     for (const Binding& b : bindings_) {
-        if (b.keys == seq) exact = &b;
-        if (b.keys.size() > seq.size() && std::equal(seq.begin(), seq.end(), b.keys.begin())) longer = true;
+        const bool is_exact = b.keys == seq;
+        const bool is_longer = b.keys.size() > seq.size() && std::equal(seq.begin(), seq.end(), b.keys.begin());
+        if ((!is_exact && !is_longer) || !active(b)) continue;
+        if (is_exact) exact = &b;  // последняя подходящая побеждает
+        if (is_longer) longer = true;
     }
     const bool was_pending = !pending_.empty();
-    // Есть более длинная последовательность с этим началом — ждём (как в VS Code:
+    // Есть более длинная (активная) последовательность с этим началом — ждём (как в VS Code:
     // одиночная привязка того же сочетания перекрывается аккордом).
     if (longer) {
         pending_ = std::move(seq);
@@ -213,10 +362,11 @@ std::optional<std::string> Keymap::shortcut_for(std::string_view command) const 
 
 std::string_view default_keybindings_text() noexcept { return embedded::default_keybindings; }
 
-Keymap default_keymap(const commands::CommandRegistry* registry, std::vector<std::string>* diagnostics) {
+Keymap default_keymap(const commands::CommandRegistry* registry, std::vector<std::string>* diagnostics,
+                      const ContextProvider* contexts) {
     Keymap k;
     std::vector<std::string> diags;
-    if (auto st = k.load_json(default_keybindings_text(), "default_keybindings.json", registry, diags); !st)
+    if (auto st = k.load_json(default_keybindings_text(), "default_keybindings.json", registry, diags, contexts); !st)
         diags.push_back(st.error().message);
     if (diagnostics) *diagnostics = std::move(diags);
     return k;

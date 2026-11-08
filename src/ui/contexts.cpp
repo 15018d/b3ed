@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#include "ui/contexts.hpp"
+
+#include <algorithm>
+#include <cstdint>
+
+namespace b3ed::ui {
+namespace {
+
+// Сколько текста вокруг выделения отдаём условиям (защита от гигантских строк).
+constexpr std::size_t kMaxContextText = 4096;
+
+}  // namespace
+
+std::optional<bool> EditorContext::evaluate(const ContextCondition& c) const {
+    const SelectionSet& sels = editor_->selections();
+    const TextSnapshot& text = editor_->document().text();
+
+    // Ключи «по выделению»: match_all — все выделения, иначе — хотя бы одно.
+    const auto per_selection = [&](const auto& value_of) {
+        const auto test = [&](const Selection& s) { return test_condition(c, value_of(s)); };
+        return c.match_all ? std::ranges::all_of(sels, test) : std::ranges::any_of(sels, test);
+    };
+    if (c.key == "selection_empty") return per_selection([](const Selection& s) { return json::Value(s.empty()); });
+    if (c.key == "preceding_text") {
+        return per_selection([&](const Selection& s) {
+            const std::size_t ls = text.line_start(text.line_of_offset(s.start()));
+            const std::size_t from = std::max(ls, s.start() > kMaxContextText ? s.start() - kMaxContextText : 0);
+            return json::Value(text.substr(from, s.start() - from));
+        });
+    }
+    if (c.key == "following_text") {
+        return per_selection([&](const Selection& s) {
+            const std::size_t le = text.line_end(text.line_of_offset(s.end()));
+            return json::Value(text.substr(s.end(), std::min(le - s.end(), kMaxContextText)));
+        });
+    }
+    if (c.key == "text") {
+        return per_selection([&](const Selection& s) { return json::Value(text.substr(s.start(), std::min(s.length(), kMaxContextText))); });
+    }
+    if (c.key == "num_selections") return test_condition(c, json::Value(static_cast<std::int64_t>(sels.size())));
+    if (c.key == "has_multiple_selections") return test_condition(c, json::Value(sels.size() > 1));
+    if (c.key == "word_wrap") return test_condition(c, json::Value(editor_->word_wrap_active()));
+    return std::nullopt;
+}
+
+std::vector<std::string> EditorContext::keys() const {
+    return {"selection_empty", "num_selections", "has_multiple_selections", "preceding_text",
+            "following_text", "text", "word_wrap"};
+}
+
+std::optional<bool> SettingsContext::evaluate(const ContextCondition& c) const {
+    constexpr std::string_view kPrefix = "setting.";
+    if (!c.key.starts_with(kPrefix)) return std::nullopt;
+    const std::string_view name = std::string_view(c.key).substr(kPrefix.size());
+    if (!settings_->schema().find(name)) return false;  // неизвестная настройка — условие не выполнено
+    return test_condition(c, settings_->get(name));
+}
+
+std::vector<std::string> SettingsContext::keys() const {
+    std::vector<std::string> out;
+    for (const auto& spec : settings_->schema().all()) out.push_back("setting." + spec.key);
+    return out;
+}
+
+}  // namespace b3ed::ui

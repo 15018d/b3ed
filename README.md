@@ -73,6 +73,19 @@ cmake --preset release && cmake --build --preset release
 Неизвестная команда, неверное сочетание или опечатка в имени — предупреждение с подсказкой;
 остальные привязки работают.
 
+Привязка может быть условной — `"context"`, как в Sublime. Привязки одного сочетания
+с разными контекстами сосуществуют, срабатывает последняя подходящая:
+
+```jsonc
+// Tab сразу после буквы вставляет "()", в остальных случаях — обычный отступ.
+{ "keys": ["tab"], "command": "editor.insert", "args": {"text": "()"},
+  "context": [{ "key": "preceding_text", "operator": "regex_match", "operand": ".*\\w$", "match_all": true }] }
+```
+
+Ключи: `selection_empty`, `num_selections`, `has_multiple_selections`, `preceding_text`,
+`following_text`, `text`, `word_wrap`, `setting.<имя>`. Операторы: `equal`, `not_equal`,
+`regex_match`, `not_regex_match`, `regex_contains`, `not_regex_contains`.
+
 ## Клавиши
 
 | | |

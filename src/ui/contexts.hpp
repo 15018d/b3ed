@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#pragma once
+// Провайдеры контекста для привязок клавиш.
+//
+// EditorContext — состояние редактора (ключи «по выделению» учитывают match_all):
+//   selection_empty         bool    выделение пустое (каретка)
+//   num_selections          int     число выделений
+//   has_multiple_selections bool    больше одного выделения
+//   preceding_text          string  текст строки до начала выделения
+//   following_text          string  текст строки после конца выделения
+//   text                    string  выделенный текст
+//   word_wrap               bool    включён мягкий перенос
+// SettingsContext — "setting.<имя>": значение настройки.
+
+#include <string>
+#include <vector>
+
+#include "config/settings.hpp"
+#include "ui/editor_controller.hpp"
+#include "ui/keymap.hpp"
+
+namespace b3ed::ui {
+
+class EditorContext final : public ContextProvider {
+public:
+    explicit EditorContext(const EditorController& editor) noexcept : editor_(&editor) {}
+    std::optional<bool> evaluate(const ContextCondition& c) const override;
+    std::vector<std::string> keys() const override;
+
+private:
+    const EditorController* editor_;
+};
+
+class SettingsContext final : public ContextProvider {
+public:
+    explicit SettingsContext(const config::Settings& settings) noexcept : settings_(&settings) {}
+    std::optional<bool> evaluate(const ContextCondition& c) const override;
+    std::vector<std::string> keys() const override;
+
+private:
+    const config::Settings* settings_;
+};
+
+}  // namespace b3ed::ui

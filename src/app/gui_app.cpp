@@ -31,6 +31,7 @@
 #include "ui/editor_view.hpp"
 #include "ui/font_measurer.hpp"
 #include "ui/app_commands.hpp"
+#include "ui/contexts.hpp"
 #include "ui/editor_commands.hpp"
 #include "ui/keymap.hpp"
 #include "workspace/document_file.hpp"
@@ -126,6 +127,8 @@ public:
         const auto st = ui::register_editor_commands(registry_, [this] { return &controller_; });
         B3ED_VERIFY_MSG(st.has_value(), "editor commands registered twice");
         register_app_commands();
+        contexts_.add(editor_context_);
+        contexts_.add(settings_context_);
         load_keymap();
         for (const std::string& cmd : options_.exec) run_exec(cmd);
         window_->start_text_input();
@@ -225,7 +228,7 @@ private:
 
     Action on_key(const platform::KeyEvent& k) {
         const std::string pending = ui::format_keys(keymap_.pending());
-        const ui::Keymap::Match m = keymap_.feed(k);
+        const ui::Keymap::Match m = keymap_.feed(k, &contexts_);
         switch (m.kind) {
             case ui::Keymap::Match::Kind::kPrefix:
                 set_status(std::format("{} was pressed, waiting for the next key...", ui::format_keys(keymap_.pending())), false);
@@ -406,7 +409,7 @@ private:
     // Встроенный кеймап + пользовательский keybindings.json поверх.
     void load_keymap() {
         std::vector<std::string> diags;
-        ui::Keymap k = ui::default_keymap(&registry_, &diags);
+        ui::Keymap k = ui::default_keymap(&registry_, &diags, &contexts_);
         for (const auto& d : diags) B3ED_ERROR("{}", d);  // ошибка в встроенном файле — баг сборки
         diags.clear();
         if (const auto file = keybindings_file()) {
@@ -414,7 +417,8 @@ private:
             std::error_code ec;
             if (std::filesystem::exists(*file, ec)) {
                 auto text = fs::read_file(*file);
-                const Status st = text ? k.load_json(*text, fs::to_utf8(*file), &registry_, diags) : Status(text.error());
+                const Status st =
+                    text ? k.load_json(*text, fs::to_utf8(*file), &registry_, diags, &contexts_) : Status(text.error());
                 if (!st) {
                     // Синтаксическая ошибка: оставляем прежний кеймап целиком.
                     report_problem(st.error().message);
@@ -629,6 +633,10 @@ private:
     ui::EditorController controller_;
     ui::EditorView view_;
     commands::CommandRegistry registry_;
+    // Контекст привязок: состояние редактора и настройки (позже — панели, язык файла).
+    ui::EditorContext editor_context_{controller_};
+    ui::SettingsContext settings_context_{*settings_};
+    ui::ContextChain contexts_;
     ui::Keymap keymap_;
     std::optional<std::filesystem::file_time_type> keymap_mtime_;
     bool quit_ = false;
