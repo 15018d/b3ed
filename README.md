@@ -48,6 +48,7 @@ cmake --preset release && cmake --build --preset release
 | Ctrl+C / X / V | копировать / вырезать / вставить (без выделения — вся строка) |
 | Ctrl+D | выделить слово / следующее вхождение |
 | Ctrl+Alt+↑/↓, Ctrl+клик | добавить курсор |
+| Alt+Shift+протягивание | колоночное выделение |
 | Ctrl+L, Ctrl+Shift+L | выделить строку / разбить выделение на строки |
 | Ctrl+Shift+K / Ctrl+Shift+D | удалить / дублировать строку |
 | Tab / Shift+Tab | отступ |

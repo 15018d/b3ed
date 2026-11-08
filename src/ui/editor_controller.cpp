@@ -582,10 +582,43 @@ bool EditorController::execute(EditorCommand cmd) {
 
 // ------------------------------------------------------------------ мышь
 
+std::size_t EditorController::row_at(float y) const {
+    const float doc_y = std::max(0.0F, y + scroll_y_);
+    return std::min(static_cast<std::size_t>(doc_y / measurer_->line_height()), wrap_.total_rows() - 1);
+}
+
+SelectionSet EditorController::column_selection(std::size_t row_a, float x_a, std::size_t row_b, float x_b) {
+    const std::size_t lo = std::min(row_a, row_b);
+    const std::size_t hi = std::max(row_a, row_b);
+    std::vector<Selection> v;
+    v.reserve(hi - lo + 1);
+    std::size_t primary = 0;
+    for (std::size_t row = lo; row <= hi; ++row) {
+        // Ряд короче левого края прямоугольника даёт пустую каретку в своём конце
+        // (как в VS Code): набор текста в колонку получает курсор в каждом ряду.
+        const std::size_t anchor = offset_at_row(row, x_a);
+        const std::size_t head = offset_at_row(row, x_b);
+        if (row == row_b) primary = v.size();
+        v.push_back({anchor, head, goal_from_x(x_b)});
+    }
+    return SelectionSet(std::move(v), primary);
+}
+
 void EditorController::mouse_down(float x, float y, int clicks, platform::Modifiers mods) {
     const TextSnapshot& t = doc_->text();
     const std::size_t off = offset_at(x, y);
     occurrence_whole_word_ = false;
+
+    // Alt+Shift проверяется раньше Shift: более специфичное сочетание — первым.
+    if ((mods & platform::kModAlt) != 0 && (mods & platform::kModShift) != 0) {
+        // Колоночное выделение: угол прямоугольника — в координатах документа (с прокруткой).
+        const std::size_t row = row_at(y);
+        const float doc_x = std::max(0.0F, x + scroll_x_);
+        drag_ = Drag{DragMode::Column, {off, off}, false, {}, row, doc_x};
+        sels_ = column_selection(row, doc_x, row, doc_x);
+        touch();
+        return;
+    }
 
     if ((mods & platform::kModShift) != 0 && clicks == 1) {
         // Shift+клик расширяет основное выделение.
@@ -643,6 +676,12 @@ bool EditorController::drag_autoscroll(float x, float y, float dt_seconds) {
 void EditorController::drag_to(float x, float y, std::optional<float> reveal_margin) {
     if (!drag_) return;
     const Drag& drag = *drag_;  // drag_ не меняется до конца функции
+    if (drag.mode == DragMode::Column) {
+        sels_ = column_selection(drag.column_row, drag.column_x, row_at(y), std::max(0.0F, x + scroll_x_));
+        reveal_primary(reveal_margin);
+        touch();
+        return;
+    }
     const TextSnapshot& t = doc_->text();
     const std::size_t off = offset_at(x, y);
     TextRange cur{off, off};

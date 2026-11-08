@@ -366,3 +366,42 @@ TEST_CASE("controller: soft wrap") {
         CHECK(f.ed->scroll_x() > 0);  // снова прокручивается вбок
     }
 }
+
+TEST_CASE("controller: column selection with Alt+Shift+drag") {
+    // Колоночные выделения хранят goal (колонку для движения ↑/↓) — сравниваем концы.
+    const auto ends = [](const Selection& s) { return std::pair{s.anchor, s.head}; };
+    using P = std::pair<std::size_t, std::size_t>;
+    Fixture f("abcdef\nab\na\nabcdefgh");
+    const auto mods = static_cast<platform::Modifiers>(platform::kModAlt | platform::kModShift);
+    f.ed->mouse_down(10, 5, 1, mods);  // строка 0, колонка 1
+    f.ed->mouse_drag(40, 65);          // строка 3, колонка 4
+    const SelectionSet& s = f.ed->selections();
+    REQUIRE(s.size() == 4);
+    CHECK(ends(s[0]) == P{1, 4});
+    CHECK(ends(s[1]) == P{8, 9});    // «ab» короче правого края — до конца строки
+    CHECK(ends(s[2]) == P{11, 11});  // «a» короче левого края — каретка в конце строки
+    CHECK(ends(s[3]) == P{13, 16});
+    CHECK(s.primary_index() == 3);   // основное — где мышь
+    CHECK(s[0].goal != Selection::kNoGoal);
+
+    f.ed->mouse_up();
+    f.ed->type("X");
+    CHECK(f.text() == "aXef\naX\naX\naXefgh");
+
+    SUBCASE("dragging leftwards reverses the selections") {
+        Fixture g("abcdef\nabcdef");
+        g.ed->mouse_down(50, 5, 1, mods);
+        g.ed->mouse_drag(10, 25);
+        REQUIRE(g.ed->selections().size() == 2);
+        CHECK(ends(g.ed->selections()[1]) == P{12, 8});
+        CHECK(g.ed->selections()[1].reversed());
+    }
+    SUBCASE("zero-width column gives a caret per row") {
+        Fixture g("aaaa\nbbbb\ncccc");
+        g.ed->mouse_down(20, 5, 1, mods);
+        g.ed->mouse_drag(20, 45);
+        CHECK(g.ed->selections().size() == 3);
+        g.ed->type("|");
+        CHECK(g.text() == "aa|aa\nbb|bb\ncc|cc");
+    }
+}

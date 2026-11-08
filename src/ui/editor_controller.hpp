@@ -100,6 +100,8 @@ public:
     const std::string& last_error() const noexcept { return last_error_; }
 
     // ---- мышь
+    // Модификаторы: Shift — расширить основное выделение, Ctrl — добавить курсор,
+    // Alt+Shift — колоночное (прямоугольное) выделение.
     void mouse_down(float x, float y, int clicks, platform::Modifiers mods);
     void mouse_drag(float x, float y);
     void mouse_up();
@@ -137,13 +139,20 @@ public:
     std::size_t offset_at(float x, float y);
 
 private:
-    enum class DragMode { Char, Word, Line };
+    enum class DragMode { Char, Word, Line, Column };
     struct Drag {
         DragMode mode;
         TextRange anchor;  // исходное слово/строка (для Word/Line) или каретка (Char)
         bool add;          // выделение добавляется к существующим (Ctrl+клик)
         SelectionSet base; // выделения до начала протягивания (для add)
+        // Column: угол прямоугольника — визуальный ряд и x в координатах документа.
+        std::size_t column_row = 0;
+        float column_x = 0;
     };
+    // Прямоугольник между (row_a, x_a) и (row_b, x_b): по выделению на каждый визуальный
+    // ряд; основное — в ряду row_b (где мышь).
+    SelectionSet column_selection(std::size_t row_a, float x_a, std::size_t row_b, float x_b);
+    std::size_t row_at(float y) const;
 
     std::string line_text(std::size_t line) const;
     float line_x(std::size_t offset);              // x в строке (без учёта переноса)
