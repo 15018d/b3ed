@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#include <fontconfig/fontconfig.h>
+
+#include <memory>
+#include <string>
+
+#include "render/text/font_locator.hpp"
+
+namespace b3ed::render {
+
+std::optional<FontFile> find_font(std::string_view query) {
+    if (!FcInit()) return std::nullopt;
+    const std::string q(query);
+    const std::unique_ptr<FcPattern, decltype(&FcPatternDestroy)> pattern(
+        FcNameParse(reinterpret_cast<const FcChar8*>(q.c_str())), &FcPatternDestroy);
+    if (!pattern) return std::nullopt;
+    FcConfigSubstitute(nullptr, pattern.get(), FcMatchPattern);
+    FcDefaultSubstitute(pattern.get());
+
+    FcResult result = FcResultNoMatch;
+    const std::unique_ptr<FcPattern, decltype(&FcPatternDestroy)> match(
+        FcFontMatch(nullptr, pattern.get(), &result), &FcPatternDestroy);
+    if (!match || result != FcResultMatch) return std::nullopt;
+
+    FcChar8* file = nullptr;  // NOLINT(misc-const-correctness): FcPatternGetString принимает FcChar8**
+    if (FcPatternGetString(match.get(), FC_FILE, 0, &file) != FcResultMatch || !file) return std::nullopt;
+    int index = 0;
+    FcPatternGetInteger(match.get(), FC_INDEX, 0, &index);
+    return FontFile{reinterpret_cast<const char*>(file), index};
+}
+
+}  // namespace b3ed::render

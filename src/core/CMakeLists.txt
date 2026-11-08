@@ -6,9 +6,12 @@ add_library(b3ed_core STATIC
   editing.cpp
   encoding.cpp
   history.cpp
+  indent.cpp
   line_endings.cpp
   log.cpp
   piece_tree.cpp
+  regex.cpp
+  replace.cpp
   search.cpp
   selection.cpp
   text_nav.cpp
@@ -16,5 +19,7 @@ add_library(b3ed_core STATIC
   utf8.cpp
 )
 target_include_directories(b3ed_core PUBLIC ${PROJECT_SOURCE_DIR}/src)
+# PCRE2 — деталь реализации (regex.cpp): наружу не торчит ни один его заголовок.
+target_link_libraries(b3ed_core PRIVATE pcre2-8-static)
 target_compile_definitions(b3ed_core PUBLIC B3ED_VERSION="${PROJECT_VERSION}")
 b3ed_set_warnings(b3ed_core)

@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#include <doctest/doctest.h>
+
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "ui/editor_controller.hpp"
+
+using namespace b3ed;
+using namespace b3ed::ui;
+using C = EditorCommand;
+
+namespace {
+
+// Редактор на сетке: ячейка 10 px, строка 20 px, вид 400x200 (10 строк).
+struct Fixture {
+    std::shared_ptr<Document> doc;
+    CellMeasurer measurer{10, 20};
+    MemoryClipboard clipboard;
+    std::unique_ptr<EditorController> ed;
+
+    explicit Fixture(std::string_view text, EditorOptions opts = {}) {
+        doc = std::make_shared<Document>(text, LineEnding::LF);
+        ed = std::make_unique<EditorController>(doc, measurer, clipboard, opts);
+        ed->set_viewport(400, 200);
+    }
+    std::string text() const { return doc->text().text(); }
+    void caret(std::size_t pos) { ed->set_selections(SelectionSet(Selection::caret(pos))); }
+    void carets(std::initializer_list<std::size_t> ps) {
+        std::vector<Selection> v;
+        for (auto p : ps) v.push_back(Selection::caret(p));
+        ed->set_selections(SelectionSet(std::move(v)));
+    }
+    std::vector<std::size_t> heads() const {
+        std::vector<std::size_t> out;
+        for (const auto& s : ed->selections()) out.push_back(s.head);
+        return out;
+    }
+    std::size_t head() const { return ed->selections().primary().head; }
+};
+
+}  // namespace
+
+TEST_CASE("controller: typing and newline with auto-indent") {
+    Fixture f("    foo\nbar");
+    f.caret(7);
+    f.ed->type("(");
+    CHECK(f.text() == "    foo(\nbar");
+    CHECK(f.ed->execute(C::Newline));
+    CHECK(f.text() == "    foo(\n    \nbar");
+    CHECK(f.head() == 13);
+
+    SUBCASE("enter inside the indentation does not double it") {
+        f.caret(2);
+        f.ed->execute(C::Newline);
+        // Слева от курсора 2 пробела — они и повторяются; 2 справа уезжают на новую строку.
+        CHECK(f.text().starts_with("  \n    foo("));
+    }
+    SUBCASE("auto-indent can be disabled") {
+        f.ed->set_options({.auto_indent = false});
+        f.ed->execute(C::Newline);
+        CHECK(f.text() == "    foo(\n    \n\nbar");
+    }
+}
+
+TEST_CASE("controller: vertical movement keeps the goal column") {
+    Fixture f("long line here\nab\nanother long line");
+    f.caret(10);  // колонка 10 первой строки
+    f.ed->execute(C::CursorDown);
+    CHECK(f.head() == 17);  // короткая строка: в её конец (15 + 2)
+    f.ed->execute(C::CursorDown);
+    CHECK(f.head() == 18 + 10);  // колонка 10 восстановилась
+    f.ed->execute(C::CursorUp);
+    f.ed->execute(C::CursorUp);
+    CHECK(f.head() == 10);
+    f.ed->execute(C::CursorUp);  // выше первой строки — в начало документа
+    CHECK(f.head() == 0);
+
+    f.caret(20);
+    f.ed->execute(C::SelectDown);
+    const Selection s = f.ed->selections().primary();
+    CHECK(s.anchor == 20);
+    CHECK(s.head == f.doc->text().size());  // ниже последней — в конец, с выделением
+    f.ed->execute(C::CursorLeft);  // горизонтальное движение сбрасывает goal
+    CHECK(f.ed->selections().primary().goal == Selection::kNoGoal);
+}
+
+TEST_CASE("controller: page down moves by a screen and scrolls") {
+    std::string text;
+    for (int i = 0; i < 100; ++i) text += "line " + std::to_string(i) + "\n";
+    Fixture f(text);
+    f.caret(0);
+    f.ed->execute(C::CursorPageDown);  // 10 видимых строк → шаг 9
+    CHECK(f.doc->text().line_of_offset(f.head()) == 9);
+    CHECK(f.ed->scroll_y() == doctest::Approx(180));
+    f.ed->execute(C::CursorDocumentEnd);
+    const auto [first, last] = f.ed->visible_lines();
+    CHECK(last == 100);  // курсор в конце виден
+    CHECK(first > 80);
+}
+
+TEST_CASE("controller: tab and shift+tab") {
+    SUBCASE("caret: spaces up to the next indent stop") {
+        Fixture f("a\nb");
+        f.caret(1);
+        f.ed->execute(C::Indent);
+        CHECK(f.text() == "a   \nb");  // колонка 1 → до колонки 4
+    }
+    SUBCASE("tabs style") {
+        Fixture f("a", {.indent = {.use_tabs = true, .width = 4}});
+        f.caret(0);
+        f.ed->execute(C::Indent);
+        CHECK(f.text() == "\ta");
+    }
+    SUBCASE("multi-line selection indents lines, skipping empty ones") {
+        Fixture f("one\n\ntwo\nthree");
+        f.ed->set_selections(SelectionSet(Selection::range(1, 7)));
+        f.ed->execute(C::Indent);
+        CHECK(f.text() == "    one\n\n    two\nthree");
+        f.ed->execute(C::Outdent);
+        CHECK(f.text() == "one\n\ntwo\nthree");
+        f.ed->execute(C::Outdent);  // отступать нечего — ничего не меняется
+        CHECK(f.text() == "one\n\ntwo\nthree");
+    }
+    SUBCASE("outdent removes one tab or up to one indent of spaces") {
+        Fixture f("\t\tx\n      y");
+        f.ed->set_selections(SelectionSet(Selection::range(0, f.doc->text().size())));
+        f.ed->execute(C::Outdent);
+        CHECK(f.text() == "\tx\n  y");
+    }
+}
+
+TEST_CASE("controller: delete and duplicate lines") {
+    Fixture f("a\nb\nc");
+    f.caret(2);
+    f.ed->execute(C::DuplicateLine);
+    CHECK(f.text() == "a\nb\nb\nc");
+    CHECK(f.head() == 4);  // курсор в нижней копии
+    f.ed->execute(C::DeleteLine);
+    CHECK(f.text() == "a\nb\nc");
+    f.caret(4);  // последняя строка без '\n'
+    f.ed->execute(C::DeleteLine);
+    CHECK(f.text() == "a\nb");
+    f.ed->set_selections(SelectionSet(Selection::range(0, 3)));
+    f.ed->execute(C::DeleteLine);
+    CHECK(f.text().empty());
+}
+
+TEST_CASE("controller: clipboard") {
+    SUBCASE("copy and paste a selection") {
+        Fixture f("hello world");
+        f.ed->set_selections(SelectionSet(Selection::range(0, 5)));
+        f.ed->execute(C::Copy);
+        CHECK(f.clipboard.text() == "hello");
+        f.caret(11);
+        f.ed->execute(C::Paste);
+        CHECK(f.text() == "hello worldhello");
+    }
+    SUBCASE("copy without selection copies the line; paste goes above the caret line") {
+        Fixture f("first\nsecond");
+        f.caret(2);
+        f.ed->execute(C::Copy);
+        CHECK(f.clipboard.text() == "first\n");
+        f.caret(9);
+        f.ed->execute(C::Paste);
+        CHECK(f.text() == "first\nfirst\nsecond");
+        CHECK(f.head() == 15);  // курсор остался на своём месте в «second»
+    }
+    SUBCASE("cut without selection cuts the line") {
+        Fixture f("a\nb\nc");
+        f.caret(2);
+        f.ed->execute(C::Cut);
+        CHECK(f.text() == "a\nc");
+        CHECK(f.clipboard.text() == "b\n");
+    }
+    SUBCASE("multi-cursor copy spreads back on paste") {
+        Fixture f("x1 x2 x3");
+        f.ed->set_selections(SelectionSet({Selection::range(0, 2), Selection::range(3, 5), Selection::range(6, 8)}));
+        f.ed->execute(C::Copy);
+        CHECK(f.clipboard.text() == "x1\nx2\nx3");
+        f.carets({0, 3, 6});
+        f.ed->execute(C::Paste);
+        CHECK(f.text() == "x1x1 x2x2 x3x3");
+    }
+    SUBCASE("external text with N lines spreads over N cursors") {
+        Fixture f("a\nb");
+        f.carets({1, 3});
+        f.clipboard.set_text("1\n2\n");
+        f.ed->execute(C::Paste);
+        CHECK(f.text() == "a1\nb2");
+    }
+}
+
+TEST_CASE("controller: mouse") {
+    Fixture f("alpha beta\ngamma");
+    f.ed->mouse_down(32, 5, 1, platform::kModNone);  // строка 0, x 32 → ближе к колонке 3
+    CHECK(f.ed->selections().primary() == Selection::caret(3));
+    f.ed->mouse_drag(85, 25);  // строка 1, колонка 8 → конец строки (5)
+    CHECK(f.ed->selections().primary() == Selection::range(3, 16));
+    f.ed->mouse_up();
+    CHECK_FALSE(f.ed->dragging());
+
+    SUBCASE("shift+click extends") {
+        f.caret(2);
+        f.ed->mouse_down(70, 5, 1, platform::kModShift);
+        CHECK(f.ed->selections().primary() == Selection::range(2, 7));
+    }
+    SUBCASE("double click selects a word, dragging extends by words") {
+        f.ed->mouse_down(15, 5, 2, platform::kModNone);
+        CHECK(f.ed->selections().primary() == Selection::range(0, 5));
+        f.ed->mouse_drag(72, 5);
+        CHECK(f.ed->selections().primary() == Selection::range(0, 10));
+    }
+    SUBCASE("triple click selects the line") {
+        f.ed->mouse_down(15, 5, 3, platform::kModNone);
+        CHECK(f.ed->selections().primary() == Selection::range(0, 11));
+    }
+    SUBCASE("ctrl+click adds a cursor") {
+        f.caret(0);
+        f.ed->mouse_down(20, 25, 1, platform::kModCtrl);
+        CHECK(f.ed->selections().size() == 2);
+        CHECK(f.ed->selections().primary() == Selection::caret(13));
+    }
+    SUBCASE("clicks below the text land on the last line") {
+        f.ed->mouse_down(1000, 1000, 1, platform::kModNone);
+        CHECK(f.head() == f.doc->text().size());
+    }
+}
+
+TEST_CASE("controller: reveal keeps the caret visible") {
+    std::string text;
+    for (int i = 0; i < 50; ++i) text += std::string(60, 'x') + "\n";
+    Fixture f(text);
+    f.caret(0);
+    for (int i = 0; i < 20; ++i) f.ed->execute(C::CursorDown);
+    const auto r = f.ed->primary_caret_rect();
+    CHECK(r.y >= 0);
+    CHECK(r.y + r.h <= 200);
+    CHECK(r.y + r.h + (3 * 20) <= 200 + 0.01);  // и поле в 3 строки снизу
+    f.ed->execute(C::CursorEnd);  // колонка 60 → 600 px > ширины вида 400
+    CHECK(f.ed->scroll_x() > 0);
+    const auto r2 = f.ed->primary_caret_rect();
+    CHECK(r2.x <= 400);
+    f.ed->scroll_by(0, -1e6F);
+    CHECK(f.ed->scroll_y() == 0);
+}
+
+TEST_CASE("controller: Ctrl+D starts with the word, then matches whole words") {
+    Fixture f("foo foobar foo");
+    f.caret(1);
+    f.ed->execute(C::AddNextOccurrence);
+    CHECK(f.ed->selections().primary() == Selection::range(0, 3));
+    f.ed->execute(C::AddNextOccurrence);
+    CHECK(f.ed->selections().primary() == Selection::range(11, 14));  // "foobar" пропущен
+    CHECK(f.ed->execute(C::CollapseSelections));
+    CHECK(f.ed->selections().size() == 1);
+    CHECK(f.ed->execute(C::CollapseSelections));   // непустое → каретка
+    CHECK_FALSE(f.ed->execute(C::CollapseSelections));  // уже нечего
+}
+
+TEST_CASE("controller: undo restores carets; external edits move them") {
+    Fixture f("abc");
+    f.caret(3);
+    f.ed->type("d");
+    f.ed->execute(C::Undo);
+    CHECK(f.text() == "abc");
+    CHECK(f.head() == 3);
+
+    const std::uint64_t rev = f.ed->revision();
+    REQUIRE(f.doc->insert(0, ">>"));  // правка «снаружи» (другой вид, плагин)
+    CHECK(f.head() == 5);
+    CHECK(f.ed->revision() > rev);
+}
+
+TEST_CASE("controller: IME preedit does not touch the document") {
+    Fixture f("x");
+    f.caret(1);
+    f.ed->set_preedit("にほ", 2);
+    CHECK(f.text() == "x");
+    CHECK(f.ed->preedit() == "にほ");
+    f.ed->type("日本");
+    CHECK(f.text() == "x日本");
+    CHECK(f.ed->preedit().empty());
+}

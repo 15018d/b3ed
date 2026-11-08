@@ -7,7 +7,8 @@
 но без Electron: нативный код, собственный GPU-рендер, плагины на Lua.
 
 > ⚠️ Проект на ранней стадии. Готово ядро: хранение текста, документы, undo/redo,
-> кодировки, атомарное сохранение. GUI ещё нет.
+> мультикурсоры, поиск и замена (в т. ч. regex), кодировки, атомарное сохранение.
+> GUI: редактирование одного файла — мультикурсоры, undo, буфер обмена, сохранение (`b3ed <файл>`).
 > План — в [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Принципы
@@ -38,17 +39,49 @@ cmake --preset release && cmake --build --preset release
 ./build/release/bench/b3ed_bench 256   # бенчмарк piece tree на 256 МБ
 ```
 
+## Клавиши
+
+| | |
+|---|---|
+| Ctrl+S / Ctrl+Q | сохранить / выйти |
+| Ctrl+Z, Ctrl+Shift+Z | отменить / повторить |
+| Ctrl+C / X / V | копировать / вырезать / вставить (без выделения — вся строка) |
+| Ctrl+D | выделить слово / следующее вхождение |
+| Ctrl+Alt+↑/↓, Ctrl+клик | добавить курсор |
+| Ctrl+L, Ctrl+Shift+L | выделить строку / разбить выделение на строки |
+| Ctrl+Shift+K / Ctrl+Shift+D | удалить / дублировать строку |
+| Tab / Shift+Tab | отступ |
+| Ctrl+= / Ctrl+- / Ctrl+0 | масштаб |
+
+`B3ED_LOG=debug` — подробный лог (в т. ч. время этапов запуска).
+
+## Тесты
+
+```bash
+ctest --preset debug          # юнит-тесты
+tools/e2e/run.sh              # end-to-end в живом окне (нужен X11: рабочий стол, WSLg или xvfb-run)
+```
+
 ## Структура
 
 ```
 src/core/       ядро: piece tree, Document, undo, кодировки, UTF-8, лог, Result
-src/platform/   платформенный слой: файлы (POSIX / Win32)
+src/platform/   платформенный слой: файлы (POSIX / Win32), окно и ввод (SDL3)
+src/render/     OpenGL-рендер, шрифты и текст
+src/ui/         виджет редактора: логика (контроллер, кеймап, раскладка) и отрисовка
+tools/e2e/      end-to-end тесты GUI
 src/workspace/  загрузка и сохранение документов
 src/app/        исполняемый файл b3ed
 tests/          тесты (doctest)
 bench/          бенчмарки
 docs/           roadmap и архитектура
 ```
+
+## Зависимости
+
+Подтягиваются CMake автоматически, версии зафиксированы: PCRE2, SDL3, FreeType, HarfBuzz;
+doctest — только для тестов. Системные: fontconfig и заголовки X11/Wayland (Linux).
+Подробности и порядок обновления — [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md).
 
 ## Лицензия
 

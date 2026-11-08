@@ -3,6 +3,8 @@
 
 #include "core/utf8.hpp"
 
+#include <cstring>
+
 namespace b3ed::utf8 {
 
 Decoded decode(std::string_view s, std::size_t pos) noexcept {
@@ -66,6 +68,15 @@ void append(std::string& s, char32_t cp) {
 
 bool is_valid(std::string_view s) noexcept {
     for (std::size_t i = 0; i < s.size();) {
+        // Быстрый путь: 8 байт ASCII за раз (исходный код почти целиком ASCII).
+        if (i + 8 <= s.size()) {
+            std::uint64_t word = 0;
+            std::memcpy(&word, s.data() + i, 8);
+            if ((word & 0x8080808080808080ULL) == 0) {
+                i += 8;
+                continue;
+            }
+        }
         const Decoded d = decode(s, i);
         // U+FFFD, честно закодированный в тексте, занимает 3 байта — это валидно.
         if (d.cp == kReplacement && d.len == 1) return false;

@@ -1,0 +1,595 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#include "ui/editor_controller.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+#include "core/editing.hpp"
+#include "core/replace.hpp"
+#include "core/text_nav.hpp"
+
+namespace b3ed::ui {
+namespace {
+
+// Сколько байт строки передаём на раскладку (измеритель сам режет ещё короче).
+constexpr std::size_t kMaxLineCopy = std::size_t{256} * 1024;
+
+std::size_t goal_from_x(float x) noexcept { return static_cast<std::size_t>(std::lround(std::max(0.0F, x) * 64.0F)); }
+float x_from_goal(std::size_t goal) noexcept { return static_cast<float>(goal) / 64.0F; }
+
+std::vector<std::string_view> split_lines(std::string_view text) {
+    std::vector<std::string_view> out;
+    if (text.ends_with('\n')) text.remove_suffix(1);
+    std::size_t pos = 0;
+    for (;;) {
+        const std::size_t nl = text.find('\n', pos);
+        out.push_back(text.substr(pos, nl == std::string_view::npos ? std::string_view::npos : nl - pos));
+        if (nl == std::string_view::npos) break;
+        pos = nl + 1;
+    }
+    return out;
+}
+
+// RAII-флаг «правка идёт от нас» — чтобы не переносить свои же курсоры дважды.
+class ScopedFlag {
+public:
+    explicit ScopedFlag(bool& f) noexcept : f_(&f) { *f_ = true; }
+    ScopedFlag(const ScopedFlag&) = delete;
+    ScopedFlag& operator=(const ScopedFlag&) = delete;
+    ScopedFlag(ScopedFlag&&) = delete;
+    ScopedFlag& operator=(ScopedFlag&&) = delete;
+    ~ScopedFlag() { *f_ = false; }
+
+private:
+    bool* f_;
+};
+
+}  // namespace
+
+EditorController::EditorController(std::shared_ptr<Document> doc, TextMeasurer& measurer, Clipboard& clipboard,
+                                   EditorOptions options)
+    : doc_(std::move(doc)), measurer_(&measurer), clipboard_(&clipboard), options_(options) {
+    // Правки документа из других мест (другой вид, плагин, перезагрузка с диска):
+    // переносим свои курсоры через изменения.
+    doc_changed_ = doc_->on_change().connect([this](const DocumentChange& c) {
+        if (own_edit_) return;
+        sels_.map_through(c.changes);
+        sels_.clamp(doc_->text().size());
+        touch();
+    });
+}
+
+void EditorController::set_selections(SelectionSet sels) {
+    sels_ = std::move(sels);
+    sels_.clamp(doc_->text().size());
+    occurrence_whole_word_ = false;
+    touch();
+}
+
+// ------------------------------------------------------------------ геометрия
+
+std::string EditorController::line_text(std::size_t line) const {
+    const TextSnapshot& t = doc_->text();
+    const std::size_t start = t.line_start(line);
+    return t.substr(start, std::min(t.line_end(line) - start, kMaxLineCopy));
+}
+
+float EditorController::x_at(std::size_t offset) {
+    const TextSnapshot& t = doc_->text();
+    const std::size_t line = t.line_of_offset(offset);
+    const std::string text = line_text(line);
+    return measurer_->layout(text).x_of(offset - t.line_start(line));
+}
+
+std::size_t EditorController::offset_at_x(std::size_t line, float x) {
+    const TextSnapshot& t = doc_->text();
+    const std::string text = line_text(line);
+    return t.line_start(line) + std::min(measurer_->layout(text).hit(x), t.line_end(line) - t.line_start(line));
+}
+
+float EditorController::line_top(std::size_t line) const {
+    return static_cast<float>(line) * measurer_->line_height();
+}
+
+std::size_t EditorController::line_at_y(float doc_y) const {
+    const std::size_t last = doc_->text().line_count() - 1;
+    if (doc_y <= 0) return 0;
+    const auto line = static_cast<std::size_t>(doc_y / measurer_->line_height());
+    return std::min(line, last);
+}
+
+std::pair<std::size_t, std::size_t> EditorController::visible_lines() const {
+    return {line_at_y(scroll_y_), line_at_y(scroll_y_ + view_h_)};
+}
+
+std::size_t EditorController::offset_at(float x, float y) {
+    return offset_at_x(line_at_y(y + scroll_y_), x + scroll_x_);
+}
+
+EditorController::CaretRect EditorController::primary_caret_rect() {
+    const std::size_t head = sels_.primary().head;
+    const std::size_t line = doc_->text().line_of_offset(head);
+    return {x_at(head) - scroll_x_, line_top(line) - scroll_y_, 2, measurer_->line_height()};
+}
+
+void EditorController::set_viewport(float width, float height) {
+    if (width == view_w_ && height == view_h_) return;
+    view_w_ = width;
+    view_h_ = height;
+    scroll_to(scroll_x_, scroll_y_);  // перепроверить пределы
+    touch();
+}
+
+void EditorController::scroll_to(float x, float y) {
+    const float lh = measurer_->line_height();
+    const auto lines = static_cast<float>(doc_->text().line_count());
+    const float max_y = options_.scroll_beyond_last_line ? (lines - 1) * lh : std::max(0.0F, (lines * lh) - view_h_);
+    const float nx = std::max(0.0F, x);
+    const float ny = std::clamp(y, 0.0F, std::max(0.0F, max_y));
+    if (nx != scroll_x_ || ny != scroll_y_) {
+        scroll_x_ = nx;
+        scroll_y_ = ny;
+        touch();
+    }
+}
+
+void EditorController::scroll_by(float dx, float dy) { scroll_to(scroll_x_ + dx, scroll_y_ + dy); }
+
+void EditorController::reveal_primary(std::optional<float> margin_lines) {
+    if (view_h_ <= 0 || view_w_ <= 0) return;
+    const std::size_t head = sels_.primary().head;
+    const float lh = measurer_->line_height();
+    const float top = line_top(doc_->text().line_of_offset(head));
+    const float margin =
+        std::max(0.0F, std::min(margin_lines.value_or(options_.scroll_margin_lines) * lh, (view_h_ - lh) / 2));
+    float y = std::min(scroll_y_, top - margin);
+    if (top + lh + margin > y + view_h_) y = top + lh + margin - view_h_;
+
+    const float x = x_at(head);
+    const float margin_x = std::min(4 * measurer_->cell_width(), view_w_ / 3);
+    float sx = std::min(scroll_x_, x - margin_x);
+    if (x + margin_x > sx + view_w_) sx = x + margin_x - view_w_;
+    scroll_to(sx, y);
+}
+
+// ------------------------------------------------------------------ команды
+
+bool EditorController::commit(const Status& st) {
+    if (!st) {
+        last_error_ = st.error().message;
+        touch();
+        return false;
+    }
+    last_error_.clear();
+    after_edit();
+    return true;
+}
+
+void EditorController::after_edit() {
+    occurrence_whole_word_ = occurrence_whole_word_ && sels_.size() > 1;
+    reveal_primary();
+    touch();
+}
+
+void EditorController::type(std::string_view text) {
+    preedit_.clear();
+    preedit_cursor_ = 0;
+    if (text.empty()) {
+        touch();
+        return;
+    }
+    const ScopedFlag own(own_edit_);
+    commit(editing::insert_text(*doc_, sels_, text, editing::kTypingGroup));
+}
+
+void EditorController::set_preedit(std::string text, int cursor) {
+    preedit_ = std::move(text);
+    preedit_cursor_ = cursor;
+    touch();
+}
+
+void EditorController::apply_motion(EditorCommand cmd, bool extend) {
+    using editing::Motion;
+    Motion m = Motion::CharLeft;
+    switch (cmd) {
+        case EditorCommand::CursorLeft: case EditorCommand::SelectLeft: m = Motion::CharLeft; break;
+        case EditorCommand::CursorRight: case EditorCommand::SelectRight: m = Motion::CharRight; break;
+        case EditorCommand::CursorWordLeft: case EditorCommand::SelectWordLeft: m = Motion::WordLeft; break;
+        case EditorCommand::CursorWordRight: case EditorCommand::SelectWordRight: m = Motion::WordRight; break;
+        case EditorCommand::CursorHome: case EditorCommand::SelectHome: m = Motion::SmartHome; break;
+        case EditorCommand::CursorEnd: case EditorCommand::SelectEnd: m = Motion::LineEnd; break;
+        case EditorCommand::CursorDocumentStart: case EditorCommand::SelectDocumentStart: m = Motion::DocumentStart; break;
+        case EditorCommand::CursorDocumentEnd: case EditorCommand::SelectDocumentEnd: m = Motion::DocumentEnd; break;
+        default: return;
+    }
+    sels_ = editing::move(doc_->text(), sels_, m, extend);
+    occurrence_whole_word_ = false;
+    reveal_primary();
+    touch();
+}
+
+void EditorController::move_vertical(int lines, bool extend, std::optional<float> reveal_margin) {
+    const TextSnapshot& t = doc_->text();
+    const std::size_t last = t.line_count() - 1;
+    std::vector<Selection> out;
+    out.reserve(sels_.size());
+    for (const Selection& s : sels_) {
+        const float x = s.goal != Selection::kNoGoal ? x_from_goal(s.goal) : x_at(s.head);
+        const auto line = static_cast<long long>(t.line_of_offset(s.head));
+        const long long target = line + lines;
+        std::size_t head = 0;
+        if (target < 0) {
+            head = 0;  // выше первой строки — в начало документа
+        } else if (std::cmp_greater(target, last)) {
+            head = t.size();  // ниже последней — в конец
+        } else {
+            head = offset_at_x(static_cast<std::size_t>(target), x);
+        }
+        out.push_back({extend ? s.anchor : head, head, goal_from_x(x)});
+    }
+    sels_ = SelectionSet(std::move(out), sels_.primary_index());
+    occurrence_whole_word_ = false;
+    reveal_primary(reveal_margin);
+    touch();
+}
+
+void EditorController::add_cursor_vertical(int dir) {
+    const TextSnapshot& t = doc_->text();
+    const Selection& base = dir < 0 ? sels_[0] : sels_[sels_.size() - 1];
+    const float x = base.goal != Selection::kNoGoal ? x_from_goal(base.goal) : x_at(base.head);
+    const auto line = static_cast<long long>(t.line_of_offset(base.head)) + dir;
+    if (line < 0 || std::cmp_greater_equal(line, t.line_count())) return;
+    const std::size_t head = offset_at_x(static_cast<std::size_t>(line), x);
+    sels_.add({head, head, goal_from_x(x)});
+    reveal_primary();
+    touch();
+}
+
+std::vector<std::size_t> EditorController::touched_lines() const {
+    const TextSnapshot& t = doc_->text();
+    std::vector<std::size_t> lines;
+    for (const Selection& s : sels_) {
+        const std::size_t first = t.line_of_offset(s.start());
+        std::size_t last = t.line_of_offset(s.end());
+        // Выделение, кончающееся в начале строки, эту строку не захватывает (как в редакторах).
+        if (last > first && s.end() == t.line_start(last)) --last;
+        for (std::size_t l = first; l <= last; ++l)
+            if (lines.empty() || lines.back() < l) lines.push_back(l);
+    }
+    return lines;
+}
+
+void EditorController::newline() {
+    const TextSnapshot& t = doc_->text();
+    std::vector<std::string> texts;
+    texts.reserve(sels_.size());
+    for (const Selection& s : sels_) {
+        std::string text = "\n";
+        if (options_.auto_indent) {
+            const TextRange ws = leading_whitespace(t, t.line_of_offset(s.start()));
+            // Отступ — не дальше позиции курсора (Enter внутри отступа не удваивает его).
+            text += t.substr(ws.start, std::min(ws.end, s.start()) - ws.start);
+        }
+        texts.push_back(std::move(text));
+    }
+    std::vector<std::string_view> views(texts.begin(), texts.end());
+    doc_->seal_undo_group();  // перевод строки — новый шаг undo
+    const ScopedFlag own(own_edit_);
+    commit(editing::insert_texts(*doc_, sels_, views, editing::kTypingGroup));
+}
+
+void EditorController::indent() {
+    const TextSnapshot& t = doc_->text();
+    const bool multiline = std::ranges::any_of(sels_, [&](const Selection& s) {
+        return t.line_of_offset(s.start()) != t.line_of_offset(s.end());
+    });
+    const std::string unit = options_.indent.unit();
+    const ScopedFlag own(own_edit_);
+    if (multiline) {
+        std::vector<TextReplacement> plan;
+        for (const std::size_t line : touched_lines()) {
+            if (t.line_start(line) == t.line_end(line)) continue;  // пустые строки не трогаем
+            plan.push_back({{t.line_start(line), t.line_start(line)}, unit});
+        }
+        commit(apply_replacements(*doc_, sels_, plan));
+        return;
+    }
+    // Вставка отступа до следующей позиции отступа (по визуальной колонке).
+    std::vector<std::string> texts;
+    for (const Selection& s : sels_) {
+        if (options_.indent.use_tabs) {
+            texts.emplace_back("\t");
+            continue;
+        }
+        const auto column = static_cast<int>(std::lround(x_at(s.start()) / measurer_->cell_width()));
+        const int w = std::max(1, options_.indent.width);
+        texts.emplace_back(static_cast<std::size_t>(w - (column % w)), ' ');
+    }
+    std::vector<std::string_view> views(texts.begin(), texts.end());
+    commit(editing::insert_texts(*doc_, sels_, views, editing::kTypingGroup));
+}
+
+void EditorController::outdent() {
+    const TextSnapshot& t = doc_->text();
+    std::vector<TextReplacement> plan;
+    const auto w = static_cast<std::size_t>(std::max(1, options_.indent.width));
+    for (const std::size_t line : touched_lines()) {
+        const TextRange ws = leading_whitespace(t, line);
+        if (ws.empty()) continue;
+        std::size_t remove = 0;
+        if (t.at(ws.start) == '\t') {
+            remove = 1;
+        } else {
+            while (remove < w && remove < ws.length() && t.at(ws.start + remove) == ' ') ++remove;
+        }
+        plan.push_back({{ws.start, ws.start + remove}, {}});
+    }
+    if (plan.empty()) return;
+    const ScopedFlag own(own_edit_);
+    commit(apply_replacements(*doc_, sels_, plan));
+}
+
+void EditorController::delete_lines() {
+    const TextSnapshot& t = doc_->text();
+    const std::vector<std::size_t> lines = touched_lines();
+    std::vector<TextReplacement> plan;
+    for (std::size_t i = 0; i < lines.size();) {
+        std::size_t j = i;
+        while (j + 1 < lines.size() && lines[j + 1] == lines[j] + 1) ++j;
+        const std::size_t first = lines[i];
+        const std::size_t last = lines[j];
+        if (last + 1 < t.line_count()) {
+            plan.push_back({{t.line_start(first), t.line_start(last + 1)}, {}});
+        } else if (first > 0) {
+            // Последняя строка без '\n' — удаляем перевод строки перед блоком.
+            plan.push_back({{t.line_end(first - 1), t.size()}, {}});
+        } else {
+            plan.push_back({{0, t.size()}, {}});
+        }
+        i = j + 1;
+    }
+    const ScopedFlag own(own_edit_);
+    commit(apply_replacements(*doc_, sels_, plan));
+}
+
+void EditorController::duplicate_lines() {
+    const TextSnapshot& t = doc_->text();
+    const std::vector<std::size_t> lines = touched_lines();
+    std::vector<TextReplacement> plan;
+    for (std::size_t i = 0; i < lines.size();) {
+        std::size_t j = i;
+        while (j + 1 < lines.size() && lines[j + 1] == lines[j] + 1) ++j;
+        const std::size_t start = t.line_start(lines[i]);
+        // Копия вставляется НАД блоком: курсоры (Bias::After) уходят в нижнюю копию.
+        plan.push_back({{start, start}, t.substr(start, t.line_end(lines[j]) - start) + "\n"});
+        i = j + 1;
+    }
+    const ScopedFlag own(own_edit_);
+    commit(apply_replacements(*doc_, sels_, plan));
+}
+
+void EditorController::copy(bool cut) {
+    const TextSnapshot& t = doc_->text();
+    CopyInfo info;
+    const bool all_empty = std::ranges::all_of(sels_, [](const Selection& s) { return s.empty(); });
+    if (all_empty) {
+        // Без выделения копируется строка целиком (с переводом строки).
+        info.whole_lines = true;
+        for (const std::size_t line : touched_lines()) {
+            std::string part = t.substr(t.line_start(line), t.line_end(line) - t.line_start(line)) + "\n";
+            info.text += part;
+            info.parts.push_back(std::move(part));
+        }
+    } else {
+        for (const Selection& s : sels_) {
+            if (s.empty()) continue;
+            if (!info.parts.empty()) info.text += '\n';
+            info.parts.push_back(t.substr(s.start(), s.length()));
+            info.text += info.parts.back();
+        }
+    }
+    clipboard_->set_text(info.text);
+    last_copy_ = std::move(info);
+    if (!cut) return;
+    if (last_copy_.whole_lines) {
+        delete_lines();
+        return;
+    }
+    std::vector<TextReplacement> plan;
+    for (const Selection& s : sels_)
+        if (!s.empty()) plan.push_back({{s.start(), s.end()}, {}});
+    const ScopedFlag own(own_edit_);
+    commit(apply_replacements(*doc_, sels_, plan));
+}
+
+void EditorController::paste() {
+    const std::string text = clipboard_->text();
+    if (text.empty()) return;
+    const ScopedFlag own(own_edit_);
+    const TextSnapshot& t = doc_->text();
+    const bool ours = text == last_copy_.text;
+    const bool all_empty = std::ranges::all_of(sels_, [](const Selection& s) { return s.empty(); });
+
+    if (ours && last_copy_.whole_lines && all_empty) {
+        // Скопированные целиком строки вставляются над строкой курсора, а не в его позицию.
+        const bool spread = last_copy_.parts.size() == sels_.size();
+        std::vector<TextReplacement> plan;
+        for (std::size_t i = 0; i < sels_.size(); ++i) {
+            const std::size_t at = t.line_start(t.line_of_offset(sels_[i].head));
+            if (!plan.empty() && plan.back().range.start == at) continue;  // два курсора в строке
+            plan.push_back({{at, at}, spread ? last_copy_.parts[i] : last_copy_.text});
+        }
+        commit(apply_replacements(*doc_, sels_, plan));
+        return;
+    }
+
+    // Мультикурсорная вставка: по части на курсор, если количества совпадают.
+    std::vector<std::string_view> parts;
+    if (ours && last_copy_.parts.size() == sels_.size() && sels_.size() > 1) {
+        parts.assign(last_copy_.parts.begin(), last_copy_.parts.end());
+    } else if (sels_.size() > 1) {
+        if (auto lines = split_lines(text); lines.size() == sels_.size()) parts = std::move(lines);
+    }
+    if (!parts.empty()) {
+        commit(editing::insert_texts(*doc_, sels_, parts, kNoUndoGroup));
+    } else {
+        commit(editing::insert_text(*doc_, sels_, text, kNoUndoGroup));
+    }
+}
+
+bool EditorController::execute(EditorCommand cmd) {
+    using C = EditorCommand;
+    const float lh = measurer_->line_height();
+    const int page = std::max(1, static_cast<int>(view_h_ / lh) - 1);
+    switch (cmd) {
+        case C::CursorLeft: case C::CursorRight: case C::CursorWordLeft: case C::CursorWordRight:
+        case C::CursorHome: case C::CursorEnd: case C::CursorDocumentStart: case C::CursorDocumentEnd:
+            apply_motion(cmd, false);
+            return true;
+        case C::SelectLeft: case C::SelectRight: case C::SelectWordLeft: case C::SelectWordRight:
+        case C::SelectHome: case C::SelectEnd: case C::SelectDocumentStart: case C::SelectDocumentEnd:
+            apply_motion(cmd, true);
+            return true;
+        case C::CursorUp: move_vertical(-1, false); return true;
+        case C::CursorDown: move_vertical(1, false); return true;
+        case C::SelectUp: move_vertical(-1, true); return true;
+        case C::SelectDown: move_vertical(1, true); return true;
+        // Страница: вид и курсор сдвигаются вместе — курсор остаётся на той же строке
+        // экрана; прокрутка вмешивается, только если курсор ушёл за край.
+        case C::CursorPageUp: case C::SelectPageUp:
+            scroll_by(0, -static_cast<float>(page) * lh);
+            move_vertical(-page, cmd == C::SelectPageUp, 0.0F);
+            return true;
+        case C::CursorPageDown: case C::SelectPageDown:
+            scroll_by(0, static_cast<float>(page) * lh);
+            move_vertical(page, cmd == C::SelectPageDown, 0.0F);
+            return true;
+        case C::ScrollLineUp: scroll_by(0, -lh); return true;
+        case C::ScrollLineDown: scroll_by(0, lh); return true;
+
+        case C::SelectAll: set_selections(editing::select_all(doc_->text())); return true;
+        case C::ExpandToLine: set_selections(editing::expand_to_lines(doc_->text(), sels_)); reveal_primary(); return true;
+        case C::SplitIntoLines: set_selections(editing::split_into_lines(doc_->text(), sels_)); return true;
+        case C::AddNextOccurrence: {
+            const bool from_caret = sels_.primary().empty();
+            const SelectionSet next = editing::add_next_occurrence(
+                doc_->text(), sels_, {.case_sensitive = true, .whole_word = occurrence_whole_word_});
+            sels_ = next;
+            // Как в Sublime: начали со слова под курсором — дальше ищем только целые слова.
+            if (from_caret) occurrence_whole_word_ = true;
+            reveal_primary();
+            touch();
+            return true;
+        }
+        case C::AddCursorAbove: add_cursor_vertical(-1); return true;
+        case C::AddCursorBelow: add_cursor_vertical(1); return true;
+        case C::CollapseSelections: {
+            if (sels_.size() > 1) {
+                sels_.collapse_to_primary();
+            } else if (!sels_.primary().empty()) {
+                sels_ = SelectionSet(Selection::caret(sels_.primary().head));
+            } else {
+                return false;  // нечего сворачивать — Esc может обработать кто-то ещё
+            }
+            occurrence_whole_word_ = false;
+            touch();
+            return true;
+        }
+
+        case C::DeleteBackward: { const ScopedFlag own(own_edit_); return commit(editing::delete_backward(*doc_, sels_)); }
+        case C::DeleteForward: { const ScopedFlag own(own_edit_); return commit(editing::delete_forward(*doc_, sels_)); }
+        case C::DeleteWordBackward: { const ScopedFlag own(own_edit_); return commit(editing::delete_word_backward(*doc_, sels_)); }
+        case C::DeleteWordForward: { const ScopedFlag own(own_edit_); return commit(editing::delete_word_forward(*doc_, sels_)); }
+        case C::DeleteLine: delete_lines(); return true;
+        case C::DuplicateLine: duplicate_lines(); return true;
+        case C::Newline: newline(); return true;
+        case C::Indent: indent(); return true;
+        case C::Outdent: outdent(); return true;
+
+        case C::Undo: case C::Redo: {
+            const ScopedFlag own(own_edit_);
+            const bool done = cmd == C::Undo ? editing::undo(*doc_, sels_) : editing::redo(*doc_, sels_);
+            if (done) after_edit();
+            return done;
+        }
+        case C::Copy: copy(false); return true;
+        case C::Cut: copy(true); return true;
+        case C::Paste: paste(); return true;
+    }
+    return false;
+}
+
+// ------------------------------------------------------------------ мышь
+
+void EditorController::mouse_down(float x, float y, int clicks, platform::Modifiers mods) {
+    const TextSnapshot& t = doc_->text();
+    const std::size_t off = offset_at(x, y);
+    occurrence_whole_word_ = false;
+
+    if ((mods & platform::kModShift) != 0 && clicks == 1) {
+        // Shift+клик расширяет основное выделение.
+        std::vector<Selection> v(sels_.begin(), sels_.end());
+        Selection& p = v[sels_.primary_index()];
+        p = Selection::range(p.anchor, off);
+        const std::size_t anchor = p.anchor;
+        sels_ = SelectionSet(std::move(v), sels_.primary_index());
+        drag_ = Drag{DragMode::Char, {anchor, anchor}, false, {}};
+        touch();
+        return;
+    }
+
+    DragMode mode = DragMode::Char;
+    if (clicks == 2) mode = DragMode::Word;
+    if (clicks >= 3) mode = DragMode::Line;
+    TextRange range{off, off};
+    if (mode == DragMode::Word) range = word_at(t, off);
+    if (mode == DragMode::Line) {
+        const std::size_t line = t.line_of_offset(off);
+        range = {t.line_start(line), t.line_start(line + 1)};
+    }
+    const bool add = (mods & platform::kModCtrl) != 0;
+    drag_ = Drag{mode, range, add, sels_};
+    const Selection sel = Selection::range(range.start, range.end);
+    if (add) {
+        sels_.add(sel);
+    } else {
+        sels_ = SelectionSet(sel);
+    }
+    touch();
+}
+
+void EditorController::mouse_drag(float x, float y) {
+    if (!drag_) return;
+    const Drag& drag = *drag_;  // drag_ не меняется до конца функции
+    const TextSnapshot& t = doc_->text();
+    const std::size_t off = offset_at(x, y);
+    TextRange cur{off, off};
+    if (drag.mode == DragMode::Word) {
+        cur = word_at(t, off);
+    } else if (drag.mode == DragMode::Line) {
+        const std::size_t line = t.line_of_offset(off);
+        cur = {t.line_start(line), t.line_start(line + 1)};
+    }
+    const TextRange& a = drag.anchor;
+    // Объединение исходного слова/строки и текущего; направление — к мыши.
+    const Selection sel = cur.start < a.start ? Selection::range(a.end, cur.start)
+                                              : Selection::range(a.start, std::max(a.end, cur.end));
+    if (drag.add) {
+        SelectionSet s = drag.base;
+        s.add(sel);
+        sels_ = std::move(s);
+    } else {
+        std::vector<Selection> v(sels_.begin(), sels_.end());
+        v[sels_.primary_index()] = sel;
+        sels_ = SelectionSet(std::move(v), sels_.primary_index());
+    }
+    reveal_primary();
+    touch();
+}
+
+void EditorController::mouse_up() { drag_.reset(); }
+
+}  // namespace b3ed::ui

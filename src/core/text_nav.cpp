@@ -135,6 +135,12 @@ TextRange word_at(const TextSnapshot& text, std::size_t pos) {
     return {start, end};
 }
 
+bool is_whole_word(const TextSnapshot& text, TextRange range) {
+    TextReader r(text);
+    if (range.start > 0 && r.class_before(range.start) == CharClass::Word) return false;
+    return range.end >= r.size() || r.class_at(range.end) != CharClass::Word;
+}
+
 std::size_t line_start_at(const TextSnapshot& text, std::size_t pos) {
     return text.line_start(text.line_of_offset(pos));
 }

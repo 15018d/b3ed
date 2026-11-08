@@ -7,6 +7,7 @@ add_executable(b3ed_tests
   core/line_endings_test.cpp
   core/log_test.cpp
   core/piece_tree_test.cpp
+  core/regex_test.cpp
   core/result_test.cpp
   core/search_test.cpp
   core/selection_test.cpp
@@ -19,5 +20,14 @@ add_executable(b3ed_tests
 )
 target_link_libraries(b3ed_tests PRIVATE b3ed_core b3ed_platform b3ed_workspace doctest::doctest)
 b3ed_set_warnings(b3ed_tests)
+b3ed_link_sanitizer_support(b3ed_tests)
 add_test(NAME b3ed_tests COMMAND b3ed_tests)
 target_include_directories(b3ed_tests PRIVATE ${PROJECT_SOURCE_DIR})
+if(B3ED_BUILD_GUI)
+  target_sources(b3ed_tests PRIVATE
+    render/font_test.cpp
+    render/png_test.cpp
+    ui/editor_controller_test.cpp
+    ui/keymap_layout_test.cpp)
+  target_link_libraries(b3ed_tests PRIVATE b3ed_render b3ed_ui)
+endif()

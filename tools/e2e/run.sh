@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# End-to-end проверки редактора: живое окно, настоящий ввод с клавиатуры (XTEST),
+# сохранение на диск, сравнение файла с ожидаемым.
+#   tools/e2e/run.sh [путь к b3ed]     (нужен X11-дисплей: рабочий стол, WSLg или Xvfb)
+set -uo pipefail
+
+B3ED=${1:-build/debug/src/app/b3ed}
+HERE=$(cd "$(dirname "$0")" && pwd)
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+STARTUP=${B3ED_E2E_STARTUP:-3}  # секунд на появление окна и получение фокуса
+failed=0
+
+# scenario <имя> <ожидаемое содержимое (printf-формат)> <шаги xkeys...>
+scenario() {
+    local name=$1 expected=$2; shift 2
+    local file="$WORK/$name.txt"
+    "$B3ED" "$file" >"$WORK/$name.log" 2>&1 &
+    local pid=$!
+    sleep "$STARTUP"
+    python3 "$HERE/xkeys.py" "$@" ctrl+s sleep:0.5 ctrl+q
+    for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 0.3; done
+    if kill -0 "$pid" 2>/dev/null; then
+        echo "FAIL $name: editor did not quit"; kill -TERM "$pid"; failed=1; return
+    fi
+    wait "$pid"; local code=$?
+    local got; got=$(cat "$file" 2>/dev/null; printf x); got=${got%x}
+    local want; want=$(printf "$expected"; printf x); want=${want%x}
+    if [[ $code -ne 0 || "$got" != "$want" ]] || grep -q Sanitizer "$WORK/$name.log"; then
+        echo "FAIL $name (exit $code)"; echo "  want: $(printf %q "$want")"; echo "  got:  $(printf %q "$got")"
+        failed=1
+    else
+        echo "ok   $name"
+    fi
+}
+
+scenario typing         'Hello, World!\nsecond line'   'text:Hello, World!' Return 'text:second line'
+scenario undo_by_word   'one '                         'text:one two' ctrl+z
+scenario auto_indent    '    x\n    y'                 Tab text:x Return text:y
+scenario multi_cursor   'aa!\nbb!\ncc!'                text:aa Return text:bb Return text:cc ctrl+Home ctrl+alt+Down ctrl+alt+Down End 'text:!'
+scenario next_occurrence 'Z Z x'                       'text:ab ab x' Home ctrl+d ctrl+d text:Z
+scenario line_ops       'b\na\nb'                      text:a Return text:b ctrl+shift+d ctrl+Home ctrl+shift+k End Return text:a
+scenario copy_line      'a\na\nb'                      text:a Return text:b ctrl+Home ctrl+c ctrl+v
+exit $failed

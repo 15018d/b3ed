@@ -53,6 +53,9 @@ std::size_t word_start_left(const TextSnapshot& text, std::size_t pos);
 // Пустой диапазон в pos, если рядом нет символов класса Word.
 TextRange word_at(const TextSnapshot& text, std::size_t pos);
 
+// Диапазон не граничит слева и справа с символами класса Word («целое слово»).
+bool is_whole_word(const TextSnapshot& text, TextRange range);
+
 // Начало строки, содержащей pos, и её конец (позиция '\n' или конец текста).
 std::size_t line_start_at(const TextSnapshot& text, std::size_t pos);
 std::size_t line_end_at(const TextSnapshot& text, std::size_t pos);

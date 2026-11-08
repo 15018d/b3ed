@@ -10,6 +10,8 @@
 #include <vector>
 
 #include "core/editing.hpp"
+#include "core/regex.hpp"
+#include "core/replace.hpp"
 #include "core/search.hpp"
 
 namespace {
@@ -56,13 +58,25 @@ int main(int argc, char** argv) {
                     (void)editing::undo(doc, sels);
                     (void)editing::redo(doc, sels);
                 }));
-    std::printf("find_all \"value_\":   %8.1f ms (%zu matches)\n", time_ms([&] {
-                    sels = SelectionSet();
-                    (void)find_all(doc.text(), "value_");
-                }),
-                find_all(doc.text(), "value_").size());
+    std::size_t plain_matches = 0;
+    const double plain_ms = time_ms([&] { plain_matches = find_all(doc.text(), "value_").size(); });
+    std::printf("find_all \"value_\":   %8.1f ms (%zu matches)\n", plain_ms, plain_matches);
     std::printf("find_all ci+word:     %8.1f ms\n", time_ms([&] {
                     (void)find_all(doc.text(), "VALUE_1", {.case_sensitive = false, .whole_word = true});
+                }));
+    auto rx = Regex::compile("value_(\\d+)7 = ");
+    if (!rx) return 1;
+    std::size_t n = 0;
+    // Замер — в отдельной переменной: порядок вычисления аргументов printf не определён.
+    const double regex_ms = time_ms([&] {
+        (void)for_each_regex_match(doc.text(), *rx, {0, doc.text().size()},
+                                   [&](const RegexMatch&) { return ++n > 0; });
+    });
+    std::printf("regex find_all:       %8.1f ms (%zu matches, jit=%d)\n", regex_ms, n, rx->jit() ? 1 : 0);
+    auto plan = plan_regex_replace(doc.text(), *rx, "v$1", {0, doc.text().size()});
+    std::printf("regex replace all:    %8.1f ms\n", time_ms([&] {
+                    SelectionSet s;
+                    (void)apply_replacements(doc, s, plan ? *plan : std::vector<TextReplacement>{});
                 }));
     return 0;
 }

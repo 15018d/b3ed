@@ -49,3 +49,17 @@ TEST_CASE("utf8: encode/decode roundtrip") {
     CHECK(utf8::encode(0xD800, buf) == 0);
     CHECK(utf8::encode(0x110000, buf) == 0);
 }
+
+TEST_CASE("utf8: is_valid fast ASCII path does not skip invalid bytes") {
+    for (std::size_t prefix = 0; prefix < 24; ++prefix) {
+        std::string s(prefix, 'a');
+        CHECK(utf8::is_valid(s));
+        s += "\xFF";
+        s += std::string(9, 'b');
+        CHECK_FALSE(utf8::is_valid(s));  // плохой байт на любой позиции относительно 8-байтового блока
+        std::string ok(prefix, 'a');
+        ok += "\xD0\xAF";  // «Я» сразу после ASCII-блока
+        ok += std::string(9, 'b');
+        CHECK(utf8::is_valid(ok));
+    }
+}

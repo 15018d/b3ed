@@ -10,16 +10,6 @@
 #include "core/case_fold.hpp"
 
 namespace b3ed {
-namespace {
-
-bool is_whole_word(const TextSnapshot& text, TextRange m) {
-    if (m.start > 0 && classify(code_point_at(text, prev_char(text, m.start)).cp) == CharClass::Word)
-        return false;
-    return m.end >= text.size() || classify(code_point_at(text, m.end).cp) != CharClass::Word;
-}
-
-}  // namespace
-
 void for_each_match(const TextSnapshot& text, std::string_view needle, TextRange range,
                     const SearchOptions& options, bool overlapping,
                     const std::function<bool(TextRange)>& fn) {

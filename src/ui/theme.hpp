@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#pragma once
+// Цвета интерфейса. TODO(фаза 4): загрузка тем из JSON, светлая тема.
+
+#include "render/renderer.hpp"
+
+namespace b3ed::ui {
+
+struct EditorTheme {
+    render::Color background = render::Color::rgb(0x1E1F22);
+    render::Color gutter_background = render::Color::rgb(0x1E1F22);
+    render::Color line_number = render::Color::rgb(0x4B5059);
+    render::Color line_number_current = render::Color::rgb(0xA1A3AB);
+    render::Color text = render::Color::rgb(0xBCBEC4);
+    render::Color current_line = render::Color::rgb(0x26282E);
+    render::Color selection = render::Color::rgb(0x214283);
+    render::Color caret = render::Color::rgb(0xCED0D6);
+    render::Color preedit_background = render::Color::rgb(0x2B2D30);
+    render::Color preedit_underline = render::Color::rgb(0xCED0D6);
+    render::Color status_background = render::Color::rgb(0x2B2D30);
+    render::Color status_text = render::Color::rgb(0x8C8F94);
+    render::Color status_error = render::Color::rgb(0xE06C75);
+};
+
+}  // namespace b3ed::ui
