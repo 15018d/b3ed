@@ -6,6 +6,7 @@
 #include <span>
 #include <string_view>
 
+#include "config/settings.hpp"
 #include "core/log.hpp"
 
 #ifdef B3ED_HAS_GUI
@@ -19,6 +20,8 @@ constexpr std::string_view kUsage =
     "  --font <name|path>     font family (fontconfig query) or font file\n"
     "  --font-size <px>       font size in logical pixels (default 15)\n"
     "  --text-contrast <k>    thicken light text on dark themes, 0..1 (default 0.35)\n"
+    "  --settings <file>      user settings file (default: <config dir>/b3ed/settings.json)\n"
+    "  --print-default-settings  print all settings with descriptions and defaults\n"
     "  --screenshot <file>    render one frame to PNG and exit\n"
     "  --scroll <lines>       initial scroll position (with --screenshot)\n"
     "  --exec <command>       run a command before the first frame (repeatable;\n"
@@ -49,6 +52,10 @@ int main(int argc, char** argv) {
             std::fputs("b3ed " B3ED_VERSION "\n", stdout);
             return 0;
         }
+        if (a == "--print-default-settings") {
+            print(stdout, b3ed::config::builtin_schema().default_settings_text());
+            return 0;
+        }
         if (a == "--help" || a == "-h") {
             print(stdout, kUsage);
             return 0;
@@ -58,15 +65,21 @@ int main(int argc, char** argv) {
         if (a == "--font" && has_value) {
             options.font = args[++i];
         } else if (a == "--font-size" && has_value) {
-            if (!parse_float(args[++i], options.font_size) || options.font_size < 4 || options.font_size > 200) {
+            float v = 0;
+            if (!parse_float(args[++i], v)) {
                 std::fputs("b3ed: invalid --font-size\n", stderr);
                 return 2;
             }
+            options.font_size = v;  // диапазон проверит схема настроек
         } else if (a == "--text-contrast" && has_value) {
-            if (!parse_float(args[++i], options.text_contrast) || options.text_contrast < 0 || options.text_contrast > 1) {
-                std::fputs("b3ed: invalid --text-contrast (0..1)\n", stderr);
+            float v = 0;
+            if (!parse_float(args[++i], v)) {
+                std::fputs("b3ed: invalid --text-contrast\n", stderr);
                 return 2;
             }
+            options.text_contrast = v;
+        } else if (a == "--settings" && has_value) {
+            options.settings_file = std::filesystem::path(args[++i]);
         } else if (a == "--screenshot" && has_value) {
             options.screenshot = std::filesystem::path(args[++i]);
         } else if (a == "--scroll" && has_value) {

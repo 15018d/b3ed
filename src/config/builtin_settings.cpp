@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+// Встроенная схема настроек: единый источник правды о ключах, типах, значениях по
+// умолчанию и описаниях. Имена — как в Sublime Text, где такая настройка есть.
+
+#include "config/settings.hpp"
+
+namespace b3ed::config {
+
+const SettingsSchema& builtin_schema() {
+    static const SettingsSchema schema = [] {
+        SettingsSchema s;
+        // ---- шрифт и отображение
+        s.add({.key = "font_face",
+               .default_value = "monospace",
+               .description = "Font family (fontconfig name) or a path to a font file."});
+        s.add({.key = "font_size",
+               .default_value = 15.0,
+               .description = "Font size in logical pixels (multiplied by the display scale).",
+               .min = 4,
+               .max = 200});
+        s.add({.key = "text_contrast",
+               .default_value = 0.35,
+               .description = "Thicken light text on dark backgrounds: 0 = linear coverage.",
+               .min = 0,
+               .max = 1});
+        s.add({.key = "word_wrap",
+               .default_value = false,
+               .description = "Wrap long lines to the width of the view (toggle: Alt+Z)."});
+        s.add({.key = "scroll_past_end",
+               .default_value = true,
+               .description = "Allow scrolling so that the last line can be at the top of the view."});
+        s.add({.key = "scroll_margin",
+               .default_value = 3,
+               .description = "Lines of context kept above and below the caret while scrolling.",
+               .min = 0,
+               .max = 50});
+        s.add({.key = "caret_blink",
+               .default_value = true,
+               .description = "Blink the caret (it stops blinking after 30 s of inactivity)."});
+
+        // ---- отступы
+        s.add({.key = "tab_size",
+               .default_value = 4,
+               .description = "Width of a tab and of one indentation level, in columns.",
+               .min = 1,
+               .max = 16});
+        s.add({.key = "translate_tabs_to_spaces",
+               .default_value = true,
+               .description = "Insert spaces when Tab is pressed.\nIgnored for a file when detect_indentation finds tabs in it."});
+        s.add({.key = "detect_indentation",
+               .default_value = true,
+               .description = "Guess tab_size and tabs/spaces from the contents of each file."});
+        s.add({.key = "auto_indent",
+               .default_value = true,
+               .description = "Keep the indentation of the current line when pressing Enter."});
+        return s;
+    }();
+    return schema;
+}
+
+}  // namespace b3ed::config

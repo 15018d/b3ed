@@ -3,6 +3,7 @@
 
 #include "platform/fs.hpp"
 
+#include <cstdlib>
 #include <format>
 #include <system_error>
 
@@ -43,6 +44,25 @@ Result<std::filesystem::path> resolve_write_target(const std::filesystem::path& 
 }
 
 }  // namespace detail
+
+std::optional<std::filesystem::path> config_dir() {
+    // NOLINTBEGIN(concurrency-mt-unsafe): окружение читается при запуске, до потоков
+#ifdef _WIN32
+    if (const char* appdata = std::getenv("APPDATA"); appdata && *appdata) return std::filesystem::path(appdata) / "b3ed";
+#else
+    if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg) return std::filesystem::path(xdg) / "b3ed";
+    if (const char* home = std::getenv("HOME"); home && *home) return std::filesystem::path(home) / ".config" / "b3ed";
+#endif
+    // NOLINTEND(concurrency-mt-unsafe)
+    return std::nullopt;
+}
+
+std::optional<std::filesystem::file_time_type> modification_time(const std::filesystem::path& path) {
+    std::error_code ec;
+    const auto t = std::filesystem::last_write_time(path, ec);
+    if (ec) return std::nullopt;
+    return t;
+}
 
 Status write_file_atomic(const std::filesystem::path& path, std::string_view data) {
     auto file = AtomicFile::create(path);

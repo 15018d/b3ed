@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 add_executable(b3ed_tests
   main.cpp
+  config/settings_test.cpp
   core/document_test.cpp
   core/editing_test.cpp
   core/encoding_test.cpp
   core/line_endings_test.cpp
+  core/json_test.cpp
   core/log_test.cpp
   core/piece_tree_test.cpp
   core/regex_test.cpp
@@ -18,7 +20,7 @@ add_executable(b3ed_tests
   platform/fs_test.cpp
   workspace/document_file_test.cpp
 )
-target_link_libraries(b3ed_tests PRIVATE b3ed_core b3ed_platform b3ed_workspace doctest::doctest)
+target_link_libraries(b3ed_tests PRIVATE b3ed_core b3ed_platform b3ed_workspace b3ed_config doctest::doctest)
 b3ed_set_warnings(b3ed_tests)
 b3ed_link_sanitizer_support(b3ed_tests)
 add_test(NAME b3ed_tests COMMAND b3ed_tests)

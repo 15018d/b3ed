@@ -17,6 +17,7 @@
 //    редакторов с атомарным сохранением); расширенные атрибуты POSIX не копируются.
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -60,6 +61,14 @@ private:
     int fd_ = -1;
 #endif
 };
+
+// Каталог пользовательской конфигурации b3ed (не создаётся):
+// Linux — $XDG_CONFIG_HOME/b3ed или ~/.config/b3ed; Windows — %APPDATA%\b3ed.
+// nullopt, если ни одна из переменных окружения не задана.
+std::optional<std::filesystem::path> config_dir();
+
+// Время последнего изменения файла (для перезагрузки конфигов при изменении).
+std::optional<std::filesystem::file_time_type> modification_time(const std::filesystem::path& path);
 
 // Удобная обёртка: записать data в path атомарно.
 Status write_file_atomic(const std::filesystem::path& path, std::string_view data);

@@ -39,6 +39,26 @@ cmake --preset release && cmake --build --preset release
 ./build/release/bench/b3ed_bench 256   # бенчмарк piece tree на 256 МБ
 ```
 
+## Настройка
+
+Как в Sublime Text — файлами JSON с комментариями и висячими запятыми:
+
+- `~/.config/b3ed/settings.json` (Windows: `%APPDATA%\b3ed\settings.json`) — ваши настройки
+  поверх встроенных. Изменения применяются на лету (при возврате в окно или сохранении
+  файла в самом b3ed).
+- `b3ed --print-default-settings` — все настройки с описаниями и значениями по умолчанию.
+- Опечатка в ключе или неверный тип не ломают остальное: проблемный ключ пропускается,
+  в статус-баре — подсказка (`unknown setting "tab_szie" (did you mean "tab_size"?)`).
+
+```jsonc
+{
+    "font_face": "JetBrains Mono",
+    "font_size": 16,
+    "word_wrap": true,      // Alt+Z переключает на ходу
+    "tab_size": 2,
+}
+```
+
 ## Клавиши
 
 | | |
@@ -67,7 +87,8 @@ tools/e2e/run.sh              # end-to-end GUI в изолированном Xvf
 ## Структура
 
 ```
-src/core/       ядро: piece tree, Document, undo, кодировки, UTF-8, лог, Result
+src/core/       ядро: piece tree, Document, undo, поиск, JSON(C), кодировки, UTF-8, лог
+src/config/     настройки: схема, слои, проверка, settings.json
 src/platform/   платформенный слой: файлы (POSIX / Win32), окно и ввод (SDL3)
 src/render/     OpenGL-рендер, шрифты и текст
 src/ui/         виджет редактора: логика (контроллер, кеймап, раскладка) и отрисовка

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 add_executable(b3ed main.cpp)
-target_link_libraries(b3ed PRIVATE b3ed_core b3ed_workspace)
+target_link_libraries(b3ed PRIVATE b3ed_core b3ed_workspace b3ed_config)
 if(B3ED_BUILD_GUI)
   target_sources(b3ed PRIVATE gui_app.cpp)
   target_link_libraries(b3ed PRIVATE b3ed_window b3ed_render b3ed_ui)

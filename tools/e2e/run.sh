@@ -20,6 +20,8 @@ B3ED=${1:-build/debug/src/app/b3ed}
 HERE=$(cd "$(dirname "$0")" && pwd)
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
+# Герметичность: личные настройки разработчика (~/.config/b3ed) не влияют на сценарии.
+export XDG_CONFIG_HOME="$WORK/config"
 STARTUP=${B3ED_E2E_STARTUP:-3}  # секунд на появление окна и получение фокуса
 failed=0
 

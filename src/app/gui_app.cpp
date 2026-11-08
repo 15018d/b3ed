@@ -14,6 +14,7 @@
 #include <memory>
 #include <string>
 
+#include "config/settings.hpp"
 #include "core/document.hpp"
 #include "core/indent.hpp"
 #include "core/log.hpp"
@@ -53,6 +54,19 @@ constexpr std::string_view kWelcome =
     "Ctrl+Alt+Up/Down add cursor · Ctrl+L line · Ctrl+Shift+K delete line\n"
     "Ctrl+= / Ctrl+- zoom · Ctrl+Q quit\n";
 
+// Опции редактора из настроек (+ определение отступов по содержимому файла).
+ui::EditorOptions editor_options_from_settings(const TextSnapshot& text, const config::Settings& s) {
+    const IndentStyle configured{.use_tabs = !s.get_bool("translate_tabs_to_spaces"),
+                                 .width = static_cast<int>(s.get_int("tab_size"))};
+    return ui::EditorOptions{
+        .indent = s.get_bool("detect_indentation") ? detect_indentation(text, configured) : configured,
+        .auto_indent = s.get_bool("auto_indent"),
+        .scroll_margin_lines = static_cast<float>(s.get_int("scroll_margin")),
+        .scroll_beyond_last_line = s.get_bool("scroll_past_end"),
+        .word_wrap = s.get_bool("word_wrap"),
+    };
+}
+
 // Буфер обмена ОС для контроллера.
 class PlatformClipboard final : public ui::Clipboard {
 public:
@@ -83,28 +97,37 @@ private:
 class EditorApp {
 public:
     EditorApp(platform::Platform& platform, platform::Window& window, render::Renderer& renderer,
-              render::FontSet fonts, std::shared_ptr<Document> doc, std::optional<std::filesystem::path> path,
-              const ui::EditorOptions& editor_options, GuiOptions options, StartupTrace trace)
+              render::FontSet fonts, const std::shared_ptr<Document>& doc, std::optional<std::filesystem::path> path,
+              config::Settings& settings, GuiOptions options, StartupTrace trace)
         : platform_(&platform),
           window_(&window),
           renderer_(&renderer),
           glyphs_(renderer),
           fonts_(std::move(fonts)),
-          measurer_(fonts_, editor_options.indent.width),
+          settings_(&settings),
+          measurer_(fonts_, static_cast<int>(settings.get_int("tab_size"))),
           clipboard_(platform),
           path_(std::move(path)),
           options_(std::move(options)),
-          font_size_(options_.font_size),
-          controller_(std::move(doc), measurer_, clipboard_, editor_options),
+          // doc — копией, не std::move: порядок вычисления аргументов не определён, а
+          // последний аргумент читает тот же документ.
+          controller_(doc, measurer_, clipboard_, editor_options_from_settings(doc->text(), settings)),
           view_(controller_, measurer_, glyphs_),
           keymap_(ui::default_keymap()),
           trace_(trace) {
+        settings_changed_ = settings_->on_change().connect([this](const std::vector<std::string>& keys) {
+            apply_settings(keys);
+        });
+        if (options_.settings_file) settings_mtime_ = fs::modification_time(*options_.settings_file);
         layout();
         controller_.scroll_to(0, options_.scroll_lines * measurer_.line_height());
         for (const std::string& cmd : options_.exec) run_command(cmd);
         window_->start_text_input();
         update_title();
     }
+
+    // Сообщение об ошибке в статус-баре (например, о проблеме в settings.json).
+    void show_error(std::string text) { set_status(std::move(text), true); }
 
     int run() {
         for (;;) {
@@ -143,8 +166,8 @@ private:
         using namespace platform;
         mark_activity_if_input(ev);
         if (std::holds_alternative<CloseRequestEvent>(ev)) return request_quit();
-        if (const auto* r = std::get_if<ResizeEvent>(&ev)) {
-            if (std::abs((r->scale * font_size_) - fonts_.size_px()) > 0.01F) reload_font();
+        if (std::holds_alternative<ResizeEvent>(ev)) {  // размер или масштаб экрана
+            if (std::abs(font_px() - fonts_.size_px()) > 0.01F) reload_font();
             layout();
             force_redraw_ = true;
             return Action::Continue;
@@ -155,6 +178,7 @@ private:
         }
         if (const auto* f = std::get_if<FocusEvent>(&ev)) {
             focused_ = f->gained;
+            if (f->gained) reload_settings_if_changed();  // поправили конфиг в другом окне
             force_redraw_ = true;
             return Action::Continue;
         }
@@ -306,17 +330,61 @@ private:
         return dirty;
     }
 
+    // ---- настройки
+    float font_px() const {
+        const auto base = static_cast<float>(settings_->get_number("font_size"));
+        return std::max(4.0F, base + zoom_) * window_->display_scale();
+    }
+
+    // Применить изменившиеся настройки на лету.
+    void apply_settings(const std::vector<std::string>& keys) {
+        const auto changed = [&](std::string_view k) { return std::ranges::find(keys, k) != keys.end(); };
+        if (changed("font_face") || changed("font_size")) {
+            reload_font();
+            layout();
+        }
+        if (changed("text_contrast")) renderer_->set_text_contrast(static_cast<float>(settings_->get_number("text_contrast")));
+        if (changed("tab_size")) measurer_.set_tab_width(static_cast<int>(settings_->get_int("tab_size")));
+        controller_.set_options(editor_options_from_settings(controller_.document().text(), *settings_));
+        if (changed("tab_size")) controller_.invalidate_layout();
+        force_redraw_ = true;
+    }
+
+    void reload_settings_if_changed() {
+        if (!options_.settings_file) return;
+        const auto mtime = fs::modification_time(*options_.settings_file);
+        if (mtime == settings_mtime_) return;
+        settings_mtime_ = mtime;
+        report_settings_load(settings_->load_user_file(*options_.settings_file));
+    }
+
+    void report_settings_load(const Status& st) {
+        if (!st) {
+            set_status(st.error().message, true);
+            B3ED_WARN("{}", st.error().message);
+            return;
+        }
+        const auto diags = settings_->diagnostics();
+        for (const auto& d : diags) B3ED_WARN("{}", d);
+        if (!diags.empty()) set_status(diags.front() + (diags.size() > 1 ? std::format(" (+{} more)", diags.size() - 1) : ""), true);
+    }
+
     // ---- команды приложения
     void save() {
         if (!path_) {
             set_status("No file name: run \"b3ed <file>\" (Save As dialog: phase 4)", true);
             return;
         }
-        if (auto st = save_document(*controller_.document_ptr(), *path_); !st) {
+        const std::filesystem::path& path = *path_;  // path_ не меняется до конца функции
+        if (auto st = save_document(*controller_.document_ptr(), path); !st) {
             set_status(st.error().message, true);
             return;
         }
-        set_status(std::format("Saved {}", fs::to_utf8(path_->filename())), false);
+        set_status(std::format("Saved {}", fs::to_utf8(path.filename())), false);
+        // Правим settings.json в самом b3ed — применяем сразу, не дожидаясь смены фокуса.
+        std::error_code ec;
+        if (options_.settings_file && std::filesystem::equivalent(path, *options_.settings_file, ec))
+            reload_settings_if_changed();
         update_title();
     }
 
@@ -330,14 +398,15 @@ private:
     }
 
     void zoom(int dir) {
-        font_size_ = dir == 0 ? options_.font_size : std::clamp(font_size_ + static_cast<float>(dir), 6.0F, 72.0F);
+        // Масштаб — временная поправка поверх font_size (настройку не переписывает).
+        zoom_ = dir == 0 ? 0.0F : std::clamp(zoom_ + static_cast<float>(dir), -10.0F, 60.0F);
         reload_font();
         layout();
         controller_.reveal_primary();
     }
 
     void reload_font() {
-        auto fonts = render::FontSet::load(options_.font, font_size_ * window_->display_scale());
+        auto fonts = render::FontSet::load(settings_->get_string("font_face"), font_px());
         if (!fonts) {
             set_status(fonts.error().message, true);
             return;
@@ -405,15 +474,44 @@ private:
         const render::Font& font = fonts_.primary();
         const render::FontMetrics& m = font.metrics();
         const float baseline = top + std::round(((sh - (m.ascent + m.descent)) / 2) + m.ascent);
-        glyphs_.draw_text(font, left, m.cell_width, baseline, theme.status_text);
+        const float pad = m.cell_width;
+        // Ширины — по настоящей раскладке (запасные шрифты, лигатуры), не по числу символов.
+        const float left_w = measurer_.layout(left).width;
+        const float right_w = measurer_.layout(right).width;
+        glyphs_.draw_text(font, left, pad, baseline, theme.status_text);
+        glyphs_.draw_text(font, right, w - right_w - pad, baseline, theme.status_text);
+
+        // Сообщение — строго между левой и правой частью; длинное обрезается с «…».
         const bool controller_error = !controller_.last_error().empty();
-        const std::string& msg = controller_error ? controller_.last_error() : status_;
-        if (!msg.empty()) {
-            glyphs_.draw_text(font, msg, m.cell_width * 30, baseline,
+        const std::string msg = for_status_bar(controller_error ? controller_.last_error() : status_);
+        const float msg_x = left_w + (pad * 4);
+        const float msg_w = w - right_w - (pad * 3) - msg_x;
+        if (!msg.empty() && msg_w > pad * 4) {
+            renderer_->push_clip({msg_x, top, msg_w, sh});
+            glyphs_.draw_text(font, fit_text(msg, msg_w), msg_x, baseline,
                               controller_error || status_error_ ? theme.status_error : theme.status_text);
+            renderer_->pop_clip();
         }
-        const float right_w = static_cast<float>(utf8::length(right)) * m.cell_width;
-        glyphs_.draw_text(font, right, w - right_w - m.cell_width, baseline, theme.status_text);
+    }
+
+    // Текст, укороченный до ширины max_w с «…» в конце.
+    std::string fit_text(const std::string& text, float max_w) {
+        if (measurer_.layout(text).width <= max_w) return text;
+        static constexpr std::string_view kEllipsis = "…";
+        const float ell = measurer_.layout(std::string(kEllipsis)).width;
+        const std::size_t cut = measurer_.layout(text).hit(std::max(0.0F, max_w - ell));
+        return text.substr(0, cut) + std::string(kEllipsis);
+    }
+
+    // Для статус-бара путь к файлу настроек сокращается до имени файла (в логе — полный).
+    std::string for_status_bar(std::string msg) const {
+        if (options_.settings_file) {
+            const std::string full = fs::to_utf8(*options_.settings_file);
+            const std::string name = fs::to_utf8(options_.settings_file->filename());
+            for (std::size_t pos = msg.find(full); pos != std::string::npos; pos = msg.find(full, pos + name.size()))
+                msg.replace(pos, full.size(), name);
+        }
+        return msg;
     }
 
     int save_screenshot(const std::filesystem::path& path) const {
@@ -432,11 +530,14 @@ private:
     render::Renderer* renderer_;
     render::GlyphCache glyphs_;
     render::FontSet fonts_;
+    config::Settings* settings_;
+    Connection settings_changed_;
+    std::optional<std::filesystem::file_time_type> settings_mtime_;
     ui::FontMeasurer measurer_;
     PlatformClipboard clipboard_;
     std::optional<std::filesystem::path> path_;
     GuiOptions options_;
-    float font_size_;
+    float zoom_ = 0;  // Ctrl+= / Ctrl+-: поправка к font_size в логических пикселях
     ui::EditorController controller_;
     ui::EditorView view_;
     ui::Keymap keymap_;
@@ -484,8 +585,25 @@ int run_gui(const GuiOptions& options) {
         }
     }
     trace.mark("document");
-    const ui::EditorOptions editor_options{
-        .indent = detect_indentation(doc->text(), {.use_tabs = false, .width = 4})};
+
+    // Настройки: встроенные → settings.json → командная строка.
+    config::Settings settings(config::builtin_schema());
+    GuiOptions opts = options;
+    if (!opts.settings_file) {
+        if (const auto dir = fs::config_dir()) opts.settings_file = *dir / "settings.json";
+    }
+    std::string settings_problem;
+    if (opts.settings_file) {
+        if (auto st = settings.load_user_file(*opts.settings_file); !st) settings_problem = st.error().message;
+    }
+    const auto cli = [&](std::string_view key, json::Value v) {
+        if (auto st = settings.set(config::Layer::kCommandLine, key, std::move(v)); !st)
+            B3ED_WARN("command line: {}", st.error().message);
+    };
+    if (opts.font) cli("font_face", *opts.font);
+    if (opts.font_size) cli("font_size", *opts.font_size);
+    if (opts.text_contrast) cli("text_contrast", *opts.text_contrast);
+    trace.mark("settings");
 
     auto platform = platform::Platform::init();
     if (!platform) {
@@ -514,14 +632,18 @@ int run_gui(const GuiOptions& options) {
         return 1;
     }
     trace.mark("renderer");
-    renderer->set_text_contrast(options.text_contrast);
-    auto fonts = render::FontSet::load(options.font, options.font_size * window->display_scale());
+    renderer->set_text_contrast(static_cast<float>(settings.get_number("text_contrast")));
+    auto fonts = render::FontSet::load(settings.get_string("font_face"),
+                                       static_cast<float>(settings.get_number("font_size")) * window->display_scale());
     if (!fonts) {
         B3ED_ERROR("{}", fonts.error().message);
         return 1;
     }
     trace.mark("font");
-    EditorApp app(*platform, *window, *renderer, std::move(*fonts), std::move(doc), path, editor_options, options, trace);
+    EditorApp app(*platform, *window, *renderer, std::move(*fonts), doc, path, settings, opts, trace);
+    if (!settings_problem.empty()) app.show_error(settings_problem);
+    for (const auto& d : settings.diagnostics()) B3ED_WARN("{}", d);
+    if (!settings.diagnostics().empty()) app.show_error(settings.diagnostics().front());
     return app.run();
 }
 

@@ -7,6 +7,7 @@ add_library(b3ed_core STATIC
   encoding.cpp
   history.cpp
   indent.cpp
+  json.cpp
   line_endings.cpp
   log.cpp
   piece_tree.cpp
