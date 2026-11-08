@@ -2,12 +2,16 @@
 add_executable(b3ed_tests
   main.cpp
   core/document_test.cpp
+  core/editing_test.cpp
   core/encoding_test.cpp
   core/line_endings_test.cpp
   core/log_test.cpp
   core/piece_tree_test.cpp
   core/result_test.cpp
+  core/search_test.cpp
+  core/selection_test.cpp
   core/signal_test.cpp
+  core/text_nav_test.cpp
   core/text_position_test.cpp
   core/utf8_test.cpp
   platform/fs_test.cpp

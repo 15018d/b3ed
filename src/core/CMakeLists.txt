@@ -1,12 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 add_library(b3ed_core STATIC
   assert.cpp
+  case_fold.cpp
   document.cpp
+  editing.cpp
   encoding.cpp
   history.cpp
   line_endings.cpp
   log.cpp
   piece_tree.cpp
+  search.cpp
+  selection.cpp
+  text_nav.cpp
   text_position.cpp
   utf8.cpp
 )

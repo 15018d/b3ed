@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -57,6 +58,15 @@ public:
     // Содержимое строки без завершающего '\n'.
     std::string line(std::size_t line) const;
     char at(std::size_t offset) const noexcept;  // offset < size()
+
+    // Непрерывный кусок текста, содержащий байт offset, и его начало в документе.
+    // Для offset >= size() — пустой. Основа для быстрого последовательного чтения
+    // (см. TextReader в text_nav): соседние байты читаются без спуска по дереву.
+    struct Chunk {
+        std::string_view data;
+        std::size_t start = 0;
+    };
+    Chunk chunk_at(std::size_t offset) const noexcept;
 
     // Обход текста кусками без копирования. fn(std::string_view) -> bool (false = стоп).
     template <class Fn>
@@ -101,6 +111,17 @@ public:
 
     void insert(std::size_t offset, std::string_view text);
     void erase(std::size_t offset, std::size_t len);
+
+    // Набор замен [offset, offset + length) → text: по возрастанию offset, без
+    // пересечений, смещения — в координатах до применения (проверяет вызывающий).
+    // Много правок относительно числа кусков (мультикурсоры) — дерево строится
+    // заново за один проход O(куски + правки); мало — точечные split/merge.
+    struct Edit {
+        std::size_t offset = 0;
+        std::size_t length = 0;
+        std::string_view text;
+    };
+    void apply(std::span<const Edit> edits);
     void replace(std::size_t offset, std::size_t len, std::string_view text) {
         erase(offset, len);
         insert(offset, text);

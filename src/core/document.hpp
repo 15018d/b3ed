@@ -29,6 +29,7 @@
 #include "core/line_endings.hpp"
 #include "core/piece_tree.hpp"
 #include "core/result.hpp"
+#include "core/selection.hpp"
 #include "core/signal.hpp"
 
 namespace b3ed {
@@ -51,6 +52,10 @@ struct DocumentChange {
     const TextSnapshot& before;  // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members)
     const TextSnapshot& after;   // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members)
     std::uint64_t version;  // версия после изменения
+    // Выделения, которые следует установить виду-автору правки: для Edit —
+    // selections_after из EditOptions, для Undo — сохранённые «до», для Redo — «после».
+    // nullptr, если не известны (тогда виды переносят свои выделения через changes).
+    const SelectionSet* selections;
 };
 
 // Что выяснилось при разборе байт файла (для предупреждений в UI).
@@ -64,8 +69,11 @@ struct LoadInfo {
 };
 
 struct EditOptions {
-    UndoGroup group = kNoUndoGroup;                     // ключ склейки в истории
-    std::optional<History::Clock::time_point> time;  // по умолчанию — Clock::now()
+    UndoGroup group = kNoUndoGroup;                  // ключ склейки в истории
+    std::optional<History::Clock::time_point> time = std::nullopt;  // по умолчанию — Clock::now()
+    // Выделения вида, сделавшего правку, — чтобы undo/redo вернули курсоры.
+    std::optional<SelectionSet> selections_before = std::nullopt;
+    std::optional<SelectionSet> selections_after = std::nullopt;
 };
 
 class Document {
@@ -133,7 +141,8 @@ public:
 private:
     Document(PieceTree&& text, LineEnding eol, Encoding enc, bool bom);
     static Document from_text(std::string_view text, LineEnding fallback);
-    void notify(ChangeCause cause, std::span<const TextChange> changes, const TextSnapshot& before);
+    void notify(ChangeCause cause, std::span<const TextChange> changes, const TextSnapshot& before,
+                const SelectionSet* selections);
 
     PieceTree text_;
     History history_;

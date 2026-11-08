@@ -168,7 +168,7 @@ TEST_CASE("document: undo/redo restores text and reports inverse changes") {
 TEST_CASE("document: undo grouping") {
     Document doc("", LineEnding::LF);
     const auto type = [&](std::size_t off, std::string_view s, auto t) {
-        REQUIRE(doc.insert(off, s, {kTyping, at(t)}));
+        REQUIRE(doc.insert(off, s, {.group = kTyping, .time = at(t)}));
     };
 
     SUBCASE("typing within the timeout merges") {
@@ -187,13 +187,13 @@ TEST_CASE("document: undo grouping") {
     }
     SUBCASE("different groups do not merge") {
         type(0, "abc", 0ms);
-        REQUIRE(doc.erase(2, 1, {kDeleting, at(10ms)}));
+        REQUIRE(doc.erase(2, 1, {.group = kDeleting, .time = at(10ms)}));
         REQUIRE(doc.undo());
         CHECK(doc.text().text() == "abc");
     }
     SUBCASE("kNoUndoGroup never merges") {
-        REQUIRE(doc.insert(0, "a", {kNoUndoGroup, at(0ms)}));
-        REQUIRE(doc.insert(1, "b", {kNoUndoGroup, at(1ms)}));
+        REQUIRE(doc.insert(0, "a", {.group = kNoUndoGroup, .time = at(0ms)}));
+        REQUIRE(doc.insert(1, "b", {.group = kNoUndoGroup, .time = at(1ms)}));
         CHECK(doc.history().undo_size() == 2);
     }
     SUBCASE("seal breaks the group") {
@@ -205,7 +205,7 @@ TEST_CASE("document: undo grouping") {
     }
     SUBCASE("typing after undo does not merge into the previous step") {
         type(0, "one", 0ms);
-        REQUIRE(doc.insert(3, " two", {kNoUndoGroup, at(10ms)}));
+        REQUIRE(doc.insert(3, " two", {.group = kNoUndoGroup, .time = at(10ms)}));
         REQUIRE(doc.undo());  // текст "one", вершина — запись набора
         type(3, "!", 20ms);   // тот же ключ, таймаут не истёк
         REQUIRE(doc.undo());
@@ -232,9 +232,9 @@ TEST_CASE("document: modified state") {
     CHECK_FALSE(doc.is_modified());
 
     SUBCASE("merged typing after save makes it modified") {
-        REQUIRE(doc.insert(4, "e", {kTyping, at(0ms)}));
+        REQUIRE(doc.insert(4, "e", {.group = kTyping, .time = at(0ms)}));
         doc.mark_saved();
-        REQUIRE(doc.insert(5, "f", {kTyping, at(1ms)}));  // склеилось с сохранённой записью
+        REQUIRE(doc.insert(5, "f", {.group = kTyping, .time = at(1ms)}));  // склеилось с сохранённой записью
         CHECK(doc.is_modified());
         REQUIRE(doc.undo());
         CHECK(doc.is_modified());  // откатили и "e" тоже — это не сохранённое состояние

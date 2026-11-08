@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <random>
+#include <ranges>
 #include <string>
 #include <thread>
 #include <vector>
@@ -198,4 +199,50 @@ TEST_CASE("piece_tree: adopt takes ownership without copying") {
     PieceTree small = PieceTree::adopt(std::string("hi\nyo"));  // SSO-строка
     CHECK(small.line(1) == "yo");
     CHECK(PieceTree::adopt(std::string()).empty());
+}
+
+TEST_CASE("piece_tree: batched apply matches sequential edits (all strategies)") {
+    // Маленькие тексты: точечный путь (2 правки) и пересборка с уплотнением (сотни правок).
+    // Большие тексты: пересборка без уплотнения (куски остаются крупными).
+    std::mt19937 rng(2024);
+    for (int round = 0; round < 60; ++round) {
+        const bool big = round % 4 == 3;
+        std::string ref = big ? std::string(100 * 1024, 'b') + random_text(rng, 400) : random_text(rng, 400);
+        PieceTree t(ref);
+        // Немного правок, чтобы куски были разной природы (исходный буфер + добавленные).
+        for (int i = 0; i < 5; ++i) {
+            const std::size_t p = ref.empty() ? 0 : rng() % ref.size();
+            t.insert(p, "~");
+            ref.insert(p, "~");
+        }
+        const TextSnapshot before = t.snapshot();
+
+        // Случайный набор непересекающихся правок по возрастанию: иногда 2, иногда сотни.
+        const std::size_t want = round % 3 == 0 ? 2 : 50 + rng() % 200;
+        std::vector<std::string> texts;
+        texts.reserve(want);
+        std::vector<PieceTree::Edit> edits;
+        std::size_t pos = 0;
+        while (edits.size() < want && pos <= ref.size()) {
+            const std::size_t step = big ? 1500 : 8;  // на большом тексте правки реже
+            const std::size_t off = pos + (ref.size() > pos ? rng() % std::min<std::size_t>(step, ref.size() - pos + 1) : 0);
+            if (off > ref.size()) break;
+            const std::size_t len = std::min<std::size_t>(rng() % 4, ref.size() - off);
+            texts.push_back(random_text(rng, 3));
+            edits.push_back({off, len, texts.back()});
+            pos = off + len + (len == 0 ? 1 : 0);  // вставки в одну точку тоже бывают
+        }
+
+        std::string expected = ref;
+        for (const auto& e : std::views::reverse(edits))
+            expected.replace(e.offset, e.length, e.text);
+
+        t.apply(edits);
+        REQUIRE(t.text() == expected);
+        check_equal(t, expected);
+        CHECK(before.text() == ref);  // снапшот до пакета не затронут
+
+        t.insert(t.size(), "tail");  // после пакета дерево остаётся рабочим
+        CHECK(t.substr(t.size() - 4, 4) == "tail");
+    }
 }

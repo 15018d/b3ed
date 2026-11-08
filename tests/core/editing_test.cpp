@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "core/editing.hpp"
+
+using namespace b3ed;
+using namespace b3ed::editing;
+
+namespace {
+
+SelectionSet carets(std::initializer_list<std::size_t> positions) {
+    std::vector<Selection> v;
+    for (std::size_t p : positions) v.push_back(Selection::caret(p));
+    return SelectionSet(std::move(v));
+}
+
+std::vector<std::size_t> heads(const SelectionSet& s) {
+    std::vector<std::size_t> out;
+    for (const Selection& sel : s) out.push_back(sel.head);
+    return out;
+}
+
+void type(Document& doc, SelectionSet& sels, std::string_view text) {
+    for (std::size_t i = 0; i < text.size(); ++i) REQUIRE(insert_text(doc, sels, text.substr(i, 1)));
+}
+
+}  // namespace
+
+TEST_CASE("editing: multi-cursor typing") {
+    Document doc("a\nb\nc", LineEnding::LF);
+    SelectionSet sels = carets({1, 3, 5});
+    REQUIRE(insert_text(doc, sels, "X"));
+    CHECK(doc.text().text() == "aX\nbX\ncX");
+    CHECK(heads(sels) == std::vector<std::size_t>{2, 5, 8});
+
+    REQUIRE(insert_text(doc, sels, "yz"));
+    CHECK(doc.text().text() == "aXyz\nbXyz\ncXyz");
+    CHECK(heads(sels) == std::vector<std::size_t>{4, 9, 14});
+}
+
+TEST_CASE("editing: typing replaces selections") {
+    Document doc("one two three", LineEnding::LF);
+    SelectionSet sels({Selection::range(0, 3), Selection::range(8, 13)});
+    REQUIRE(insert_text(doc, sels, "1"));
+    CHECK(doc.text().text() == "1 two 1");
+    CHECK(heads(sels) == std::vector<std::size_t>{1, 7});
+}
+
+TEST_CASE("editing: backspace and delete") {
+    SUBCASE("removes whole UTF-8 characters") {
+        Document doc("aЯ😀", LineEnding::LF);
+        SelectionSet sels = carets({doc.text().size()});
+        REQUIRE(delete_backward(doc, sels));
+        CHECK(doc.text().text() == "aЯ");
+        REQUIRE(delete_backward(doc, sels));
+        CHECK(doc.text().text() == "a");
+        CHECK(heads(sels) == std::vector<std::size_t>{1});
+    }
+    SUBCASE("at the edges nothing happens") {
+        Document doc("ab", LineEnding::LF);
+        SelectionSet sels = carets({0});
+        REQUIRE(delete_backward(doc, sels));
+        SelectionSet end = carets({2});
+        REQUIRE(delete_forward(doc, end));
+        CHECK(doc.text().text() == "ab");
+        CHECK_FALSE(doc.can_undo());
+    }
+    SUBCASE("adjacent carets merge after deleting") {
+        Document doc("abcd", LineEnding::LF);
+        SelectionSet sels = carets({2, 3, 4});
+        REQUIRE(delete_backward(doc, sels));
+        CHECK(doc.text().text() == "a");
+        CHECK(sels.size() == 1);
+        CHECK(heads(sels) == std::vector<std::size_t>{1});
+    }
+    SUBCASE("caret at doc start with others still deletes") {
+        Document doc("ab\ncd", LineEnding::LF);
+        SelectionSet sels = carets({0, 3});
+        REQUIRE(delete_backward(doc, sels));
+        CHECK(doc.text().text() == "abcd");
+        CHECK(heads(sels) == std::vector<std::size_t>{0, 2});
+    }
+    SUBCASE("delete forward and selections") {
+        Document doc("hello world", LineEnding::LF);
+        SelectionSet sels({Selection::caret(0), Selection::range(11, 6)});
+        REQUIRE(delete_forward(doc, sels));
+        CHECK(doc.text().text() == "ello ");
+        CHECK(heads(sels) == std::vector<std::size_t>{0, 5});
+    }
+    SUBCASE("word deletion") {
+        Document doc("foo.bar baz", LineEnding::LF);
+        SelectionSet sels = carets({doc.text().size()});
+        REQUIRE(delete_word_backward(doc, sels));
+        CHECK(doc.text().text() == "foo.bar ");
+        REQUIRE(delete_word_backward(doc, sels));
+        CHECK(doc.text().text() == "foo.");
+        SelectionSet front = carets({0});
+        REQUIRE(delete_word_forward(doc, front));
+        CHECK(doc.text().text() == ".");
+    }
+}
+
+TEST_CASE("editing: movement") {
+    const PieceTree t("foo bar\n  baz");
+    SUBCASE("char left/right collapse selections to their edge") {
+        const SelectionSet s(Selection::range(1, 6));
+        CHECK(move(t, s, Motion::CharLeft, false).primary() == Selection::caret(1));
+        CHECK(move(t, s, Motion::CharRight, false).primary() == Selection::caret(6));
+        CHECK(move(t, s, Motion::CharRight, true).primary() == Selection::range(1, 7));
+    }
+    SUBCASE("word and line motions, extend keeps anchor") {
+        SelectionSet s = carets({0});
+        s = move(t, s, Motion::WordRight, false);
+        CHECK(s.primary() == Selection::caret(3));
+        s = move(t, s, Motion::LineEnd, true);
+        CHECK(s.primary() == Selection::range(3, 7));
+        s = move(t, s, Motion::DocumentEnd, false);
+        CHECK(s.primary() == Selection::caret(t.size()));
+        s = move(t, s, Motion::SmartHome, false);
+        CHECK(s.primary() == Selection::caret(10));
+        s = move(t, s, Motion::SmartHome, false);
+        CHECK(s.primary() == Selection::caret(8));
+    }
+    SUBCASE("carets merge when they meet") {
+        const SelectionSet s = carets({1, 5, 9});
+        const SelectionSet moved = move(t, s, Motion::DocumentStart, false);
+        CHECK(moved.size() == 1);
+        CHECK(moved.primary() == Selection::caret(0));
+    }
+}
+
+TEST_CASE("editing: selection commands") {
+    const PieceTree t("alpha\nbeta\ngamma\n");
+    CHECK(select_all(t).primary() == Selection::range(0, t.size()));
+
+    SUBCASE("expand to lines grows by a line on repeat") {
+        SelectionSet s = carets({7});
+        s = expand_to_lines(t, s);
+        CHECK(s.primary() == Selection::range(6, 11));
+        s = expand_to_lines(t, s);
+        CHECK(s.primary() == Selection::range(6, 17));
+        s = expand_to_lines(t, s);
+        CHECK(s.primary() == Selection::range(6, t.size()));
+    }
+    SUBCASE("split into lines") {
+        const SelectionSet s = split_into_lines(t, SelectionSet(Selection::range(2, 13)));
+        REQUIRE(s.size() == 3);
+        CHECK(s[0] == Selection::range(2, 5));
+        CHECK(s[1] == Selection::range(6, 10));
+        CHECK(s[2] == Selection::range(11, 13));
+    }
+    SUBCASE("expand to words") {
+        const SelectionSet s = expand_to_words(t, carets({1, 8}));
+        CHECK(s[0] == Selection::range(0, 5));
+        CHECK(s[1] == Selection::range(6, 10));
+    }
+}
+
+TEST_CASE("editing: add next occurrence (Ctrl+D)") {
+    const PieceTree t("x foo y foo z foo");
+    SelectionSet s = carets({9});  // внутри второго "foo"
+    s = add_next_occurrence(t, s);
+    CHECK(s.primary() == Selection::range(8, 11));
+    s = add_next_occurrence(t, s);
+    CHECK(s.size() == 2);
+    CHECK(s.primary() == Selection::range(14, 17));
+    s = add_next_occurrence(t, s);  // переход через конец документа
+    CHECK(s.size() == 3);
+    CHECK(s.primary() == Selection::range(2, 5));
+    const SelectionSet same = add_next_occurrence(t, s);  // всё уже выделено
+    CHECK(same == s);
+
+    SUBCASE("then typing replaces all occurrences") {
+        Document doc("x foo y foo z foo", LineEnding::LF);
+        REQUIRE(insert_text(doc, s, "bar", kNoUndoGroup));
+        CHECK(doc.text().text() == "x bar y bar z bar");
+    }
+}
+
+TEST_CASE("editing: per-cursor paste") {
+    Document doc("a\nb", LineEnding::LF);
+    SelectionSet sels = carets({1, 3});
+    const std::string_view texts[] = {"1", "22"};
+    REQUIRE(insert_texts(doc, sels, texts));
+    CHECK(doc.text().text() == "a1\nb22");
+    const std::string_view wrong[] = {"only one"};
+    CHECK_FALSE(insert_texts(doc, sels, wrong));
+}
+
+TEST_CASE("editing: undo restores selections") {
+    Document doc("", LineEnding::LF);
+    SelectionSet sels;
+    type(doc, sels, "abc");
+    CHECK(doc.history().undo_size() == 1);  // набор склеился
+
+    sels = SelectionSet(Selection::caret(1));  // курсор переставили — новый шаг undo
+    type(doc, sels, "X");
+    CHECK(doc.text().text() == "aXbc");
+    CHECK(doc.history().undo_size() == 2);
+
+    REQUIRE(undo(doc, sels));
+    CHECK(doc.text().text() == "abc");
+    CHECK(sels.primary() == Selection::caret(1));  // куда курсор поставили перед вводом
+    REQUIRE(undo(doc, sels));
+    CHECK(doc.text().empty());
+    CHECK(sels.primary() == Selection::caret(0));
+    CHECK_FALSE(undo(doc, sels));
+
+    REQUIRE(redo(doc, sels));
+    CHECK(sels.primary() == Selection::caret(3));
+    REQUIRE(redo(doc, sels));
+    CHECK(sels.primary() == Selection::caret(2));
+    CHECK_FALSE(redo(doc, sels));
+}
+
+TEST_CASE("editing: typing is undone word by word") {
+    Document doc("", LineEnding::LF);
+    SelectionSet sels;
+    type(doc, sels, "hello world");
+    REQUIRE(undo(doc, sels));
+    CHECK(doc.text().text() == "hello ");
+    REQUIRE(undo(doc, sels));
+    CHECK(doc.text().empty());
+}
+
+TEST_CASE("editing: undo of edits without stored selections maps carets") {
+    Document doc("abc", LineEnding::LF);
+    REQUIRE(doc.insert(0, ">>"));  // правка «снаружи» (плагин, другой вид)
+    SelectionSet sels = carets({5});
+    REQUIRE(undo(doc, sels));
+    CHECK(doc.text().text() == "abc");
+    CHECK(sels.primary() == Selection::caret(3));
+}

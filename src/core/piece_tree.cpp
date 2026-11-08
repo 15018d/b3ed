@@ -4,6 +4,7 @@
 #include "core/piece_tree.hpp"
 
 #include <algorithm>
+#include <ranges>
 #include <cstring>
 #include <utility>
 #include <vector>
@@ -291,6 +292,23 @@ char TextSnapshot::at(std::size_t offset) const noexcept {
     return '\0';
 }
 
+TextSnapshot::Chunk TextSnapshot::chunk_at(std::size_t offset) const noexcept {
+    std::size_t base = 0;
+    for (const Node* n = root_.get(); n;) {
+        const std::size_t lb = bytes(n->left);
+        if (offset < base + lb) {
+            n = n->left.get();
+            continue;
+        }
+        const std::size_t piece_start = base + lb;
+        if (offset < piece_start + n->piece.len)
+            return {std::string_view(n->piece.data, n->piece.len), piece_start};
+        base = piece_start + n->piece.len;
+        n = n->right.get();
+    }
+    return {{}, size()};
+}
+
 // ------------------------------------------------------------------- PieceTree
 
 PieceTree::PieceTree() { storage_ = std::make_shared<Storage>(); }
@@ -363,6 +381,116 @@ void PieceTree::erase(std::size_t offset, std::size_t len) {
     auto [a, rest] = split(root_, offset);
     auto [b, c] = split(rest, len);
     root_ = merge(a, c);
+}
+
+void PieceTree::apply(std::span<const Edit> edits) {
+    if (edits.empty()) return;
+
+    // Модель стоимости (по замерам ed_editing_bench): точечная правка — два split и
+    // merge, ~2·глубина аллокаций узлов с атомарными счётчиками; пересборка — O(1)
+    // на кусок. Точечная правка дороже куска при пересборке примерно в 30 раз.
+    constexpr std::size_t kPointEditCost = 32;
+    if (edits.size() * kPointEditCost < piece_count() + kPointEditCost) {
+        for (const Edit& e : std::views::reverse(edits)) {
+            erase(e.offset, e.length);
+            insert(e.offset, e.text);
+        }
+        return;
+    }
+
+    // 1. Куски в порядке следования и их смещения.
+    std::vector<Piece> old;
+    std::vector<std::size_t> starts;
+    old.reserve(piece_count());
+    starts.reserve(piece_count());
+    {
+        std::vector<const Node*> stack;
+        std::size_t pos = 0;
+        for (const Node* n = root_.get(); n || !stack.empty();) {
+            while (n) {
+                stack.push_back(n);
+                n = n->left.get();
+            }
+            n = stack.back();
+            stack.pop_back();
+            old.push_back(n->piece);
+            starts.push_back(pos);
+            pos += n->piece.len;
+            n = n->right.get();
+        }
+    }
+
+    // 2. Новая последовательность кусков. Соседние куски, лежащие в хранилище
+    //    подряд, склеиваются (в пределах kMaxPiece).
+    std::vector<Piece> seq;
+    seq.reserve(old.size() + (edits.size() * 2));
+    const auto emit = [&](const Piece& p) {
+        if (p.len == 0) return;
+        if (!seq.empty()) {
+            Piece& b = seq.back();
+            if (b.data + b.len == p.data && b.len + p.len <= kMaxPiece) {
+                b.len += p.len;
+                b.newlines += p.newlines;
+                return;
+            }
+        }
+        seq.push_back(p);
+    };
+    const auto emit_old = [&](std::size_t from, std::size_t to) {
+        if (from >= to) return;
+        auto idx = static_cast<std::size_t>(std::ranges::upper_bound(starts, from) - starts.begin()) - 1;
+        while (from < to) {
+            const Piece& p = old[idx];
+            const std::size_t a = from - starts[idx];
+            const std::size_t b = std::min<std::size_t>(to - starts[idx], p.len);
+            const bool whole = a == 0 && b == p.len;
+            const auto len = static_cast<uint32_t>(b - a);
+            emit({p.data + a, len, whole ? p.newlines : count_nl(p.data + a, len)});
+            from = starts[idx] + b;
+            ++idx;
+        }
+    };
+    const auto emit_text = [&](std::string_view text) {
+        for (std::size_t pos = 0; pos < text.size(); pos += kMaxPiece) {
+            const std::size_t n = std::min(kMaxPiece, text.size() - pos);
+            const char* dst = storage_->append(text.substr(pos, n));
+            emit({dst, static_cast<uint32_t>(n), count_nl(dst, n)});
+        }
+    };
+    std::size_t pos = 0;
+    for (const Edit& e : edits) {
+        emit_old(pos, e.offset);
+        emit_text(e.text);
+        pos = e.offset + e.length;
+    }
+    emit_old(pos, size());
+
+    // 3. Уплотнение: если куски стали мелкими (типично после ввода на тысячах
+    //    курсоров — по куску на курсор на каждое нажатие), дешевле скопировать текст
+    //    подряд, чем держать миллион узлов. Старые байты остаются жить для снапшотов.
+    constexpr std::size_t kMinAvgPiece = 64;
+    std::size_t new_size = size();
+    for (const Edit& e : edits) new_size = new_size - e.length + e.text.size();
+    if (seq.size() > 16 && new_size / seq.size() < kMinAvgPiece) {
+        std::string flat;
+        flat.reserve(new_size);
+        for (const Piece& p : seq) flat.append(p.data, p.len);
+        seq.clear();
+        const char* data = storage_->adopt(std::move(flat));
+        for (std::size_t off = 0; off < new_size; off += kMaxPiece) {
+            const auto len = static_cast<uint32_t>(std::min(kMaxPiece, new_size - off));
+            seq.push_back({data + off, len, count_nl(data + off, len)});
+        }
+    }
+
+    // 4. Сбалансированная сборка: merge половин — O(m) суммарно.
+    const auto build = [&](auto&& self, std::size_t l, std::size_t r) -> NodePtr {
+        if (l == r) return nullptr;
+        if (r - l == 1) return make(seq[l], next_priority(), nullptr, nullptr);
+        const std::size_t mid = l + ((r - l) / 2);
+        return merge(self(self, l, mid), self(self, mid, r));
+    };
+    root_ = build(build, 0, seq.size());
 }
 
 void PieceTree::restore(const TextSnapshot& snapshot) {

@@ -79,29 +79,37 @@ Status Document::apply(std::span<const TextEdit> edits, const EditOptions& optio
     }
 
     const TextSnapshot before = text_.snapshot();
-    std::vector<TextChange> changes;
-    changes.reserve(edits.size());
-    std::string normalized;
 
-    // С конца к началу: правки левее не сдвигаются от правок правее, поэтому
-    // исходные смещения остаются верными, а список changes — последовательным.
-    for (const TextEdit& e : std::views::reverse(edits)) {
+    // Нормализованные копии текстов с '\r'. reserve обязателен: string_view на
+    // строки (в том числе короткие, SSO) не должны инвалидироваться при росте вектора.
+    std::vector<std::string> normalized;
+    normalized.reserve(edits.size());
+    std::vector<PieceTree::Edit> tree_edits;
+    tree_edits.reserve(edits.size());
+    for (const TextEdit& e : edits) {
         std::string_view text = e.text;
         if (text.find('\r') != std::string_view::npos) {
-            normalized.assign(text);
-            normalize_to_lf(normalized);
-            text = normalized;
+            normalize_to_lf(normalized.emplace_back(text));
+            text = normalized.back();
         }
         if (e.length == 0 && text.empty()) continue;
-        text_.erase(e.offset, e.length);
-        text_.insert(e.offset, text);
-        changes.push_back({e.offset, e.length, text.size()});
+        tree_edits.push_back({e.offset, e.length, text});
     }
+
+    // Подписчикам — в порядке «с конца к началу»: правки левее не сдвигаются от
+    // правок правее, поэтому исходные смещения сразу дают последовательный список.
+    std::vector<TextChange> changes;
+    changes.reserve(tree_edits.size());
+    for (const PieceTree::Edit& e : std::views::reverse(tree_edits))
+        changes.push_back({e.offset, e.length, e.text.size()});
+    text_.apply(tree_edits);
+
     if (changes.empty()) return {};
 
-    history_.record(before, text_.snapshot(), changes, options.group,
-                    options.time.value_or(Clock::now()));
-    notify(ChangeCause::Edit, changes, before);
+    history_.record({before, text_.snapshot(), changes, options.selections_before,
+                     options.selections_after, options.group, options.time.value_or(Clock::now())});
+    notify(ChangeCause::Edit, changes, before,
+           options.selections_after ? &*options.selections_after : nullptr);
     return {};
 }
 
@@ -127,7 +135,7 @@ bool Document::undo() {
     const TextSnapshot before = text_.snapshot();
     text_.restore(e->before);
     const std::vector<TextChange> inv = inverse_changes(e->changes);
-    notify(ChangeCause::Undo, inv, before);
+    notify(ChangeCause::Undo, inv, before, e->selections_before ? &*e->selections_before : nullptr);
     return true;
 }
 
@@ -136,15 +144,15 @@ bool Document::redo() {
     if (!e) return false;
     const TextSnapshot before = text_.snapshot();
     text_.restore(e->after);
-    notify(ChangeCause::Redo, e->changes, before);
+    notify(ChangeCause::Redo, e->changes, before, e->selections_after ? &*e->selections_after : nullptr);
     return true;
 }
 
 void Document::notify(ChangeCause cause, std::span<const TextChange> changes,
-                      const TextSnapshot& before) {
+                      const TextSnapshot& before, const SelectionSet* selections) {
     ++version_;
     const TextSnapshot after = text_.snapshot();
-    changed_.emit(DocumentChange{cause, changes, before, after, version_});
+    changed_.emit(DocumentChange{cause, changes, before, after, version_, selections});
 }
 
 // ------------------------------------------------------------- формат/сохранение

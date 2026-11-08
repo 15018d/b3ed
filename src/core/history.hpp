@@ -12,10 +12,14 @@
 //
 // Группировка: подряд идущие записи с одинаковым ненулевым ключом группы,
 // пришедшие не позже таймаута, склеиваются в одну (набор слова → один undo).
-// Границы групп, зависящие от курсора, ставит слой команд через seal().
+// Если у записей есть выделения, склейка требует ещё и непрерывности курсора:
+// выделения «до» новой правки должны совпасть с «после» предыдущей. Прочие
+// границы групп (например, по словам) ставит слой команд через seal().
 //
 // История линейная: новая правка после undo отбрасывает redo-ветку.
-// TODO(фаза 1+): дерево истории, сохранение выделений в записи.
+// Записи могут хранить выделения до/после правки (того вида, который её сделал),
+// чтобы undo/redo возвращали курсоры на место.
+// TODO: дерево истории вместо линейной.
 
 #include <chrono>
 #include <cstddef>
@@ -24,19 +28,13 @@
 #include <span>
 #include <vector>
 
+#include <optional>
+
 #include "core/piece_tree.hpp"
+#include "core/selection.hpp"
+#include "core/text_change.hpp"
 
 namespace b3ed {
-
-// Одно изменение: [offset, offset + old_length) заменено на new_length байт.
-// В списке изменений каждое следующее задано в координатах текста после предыдущих.
-struct TextChange {
-    std::size_t offset = 0;
-    std::size_t old_length = 0;
-    std::size_t new_length = 0;
-
-    friend constexpr bool operator==(const TextChange&, const TextChange&) = default;
-};
 
 // Ключ группировки undo. 0 — никогда не склеивать.
 using UndoGroup = std::uint32_t;
@@ -53,6 +51,8 @@ public:
         TextSnapshot before;
         TextSnapshot after;
         std::vector<TextChange> changes;
+        std::optional<SelectionSet> selections_before;
+        std::optional<SelectionSet> selections_after;
         HistoryState state_before = 0;
         HistoryState state_after = 0;
         UndoGroup group = kNoUndoGroup;
@@ -63,9 +63,21 @@ public:
     explicit History(std::size_t max_entries = 10'000,
                      Clock::duration merge_timeout = std::chrono::seconds(1));
 
+    struct Record {
+        TextSnapshot before;
+        TextSnapshot after;
+        // Явные «= {}» нужны GCC (-Wmissing-field-initializers при designated init).
+        std::span<const TextChange> changes = {};  // NOLINT(readability-redundant-member-init)
+        std::optional<SelectionSet> selections_before = std::nullopt;
+        std::optional<SelectionSet> selections_after = std::nullopt;
+        UndoGroup group = kNoUndoGroup;
+        Clock::time_point now = {};  // NOLINT(readability-redundant-member-init)
+    };
+
     // Записать правку. Отбрасывает redo-ветку. Возвращает новое текущее состояние.
-    HistoryState record(TextSnapshot before, TextSnapshot after, std::span<const TextChange> changes,
-                        UndoGroup group, Clock::time_point now);
+    // При склейке с предыдущей записью сохраняются её «до» (текст и выделения),
+    // а «после» заменяются новыми.
+    HistoryState record(Record r);
 
     // Запретить склеивание следующей правки с последней записью.
     void seal() noexcept;
@@ -77,6 +89,10 @@ public:
     // Указатель действителен до следующей мутации History.
     const Entry* undo();
     const Entry* redo();
+
+    // Запись, которую вернёт следующий undo() / redo() (без извлечения).
+    const Entry* peek_undo() const noexcept { return undo_.empty() ? nullptr : &undo_.back(); }
+    const Entry* peek_redo() const noexcept { return redo_.empty() ? nullptr : &redo_.back(); }
 
     HistoryState current_state() const noexcept { return current_; }
 
