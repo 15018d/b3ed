@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <random>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "core/piece_tree.hpp"
+
+using namespace b3ed;
+
+namespace {
+
+// Эталонная реализация line-запросов поверх std::string.
+std::vector<std::size_t> ref_line_starts(const std::string& s) {
+    std::vector<std::size_t> starts{0};
+    for (std::size_t i = 0; i < s.size(); ++i)
+        if (s[i] == '\n') starts.push_back(i + 1);
+    return starts;
+}
+
+void check_equal(const TextSnapshot& t, const std::string& ref) {
+    REQUIRE(t.size() == ref.size());
+    REQUIRE(t.text() == ref);
+    const auto starts = ref_line_starts(ref);
+    REQUIRE(t.line_count() == starts.size());
+    for (std::size_t i = 0; i < starts.size(); ++i) {
+        REQUIRE(t.line_start(i) == starts[i]);
+        const std::size_t end = i + 1 < starts.size() ? starts[i + 1] - 1 : ref.size();
+        REQUIRE(t.line_end(i) == end);
+        REQUIRE(t.line(i) == ref.substr(starts[i], end - starts[i]));
+    }
+    for (std::size_t off = 0; off <= ref.size(); ++off) {
+        const auto it = std::upper_bound(starts.begin(), starts.end(), off);
+        REQUIRE(t.line_of_offset(off) == static_cast<std::size_t>(it - starts.begin() - 1));
+    }
+}
+
+std::string random_text(std::mt19937& rng, std::size_t max_len) {
+    static constexpr char kAlphabet[] = "abc \n\r\xD0\xAF";
+    std::uniform_int_distribution<std::size_t> len_d(0, max_len);
+    std::uniform_int_distribution<std::size_t> ch_d(0, sizeof(kAlphabet) - 2);
+    std::string s(len_d(rng), ' ');
+    for (char& c : s) c = kAlphabet[ch_d(rng)];
+    return s;
+}
+
+}  // namespace
+
+TEST_CASE("piece_tree: empty") {
+    PieceTree t;
+    CHECK(t.size() == 0);
+    CHECK(t.line_count() == 1);
+    CHECK(t.line(0).empty());
+    CHECK(t.line_start(5) == 0);
+    CHECK(t.line_of_offset(0) == 0);
+    t.erase(0, 10);
+    CHECK(t.empty());
+}
+
+TEST_CASE("piece_tree: basic edits and lines") {
+    PieceTree t("hello\nworld");
+    check_equal(t, "hello\nworld");
+
+    t.insert(5, ", dear");
+    check_equal(t, "hello, dear\nworld");
+
+    t.insert(t.size(), "\n");
+    check_equal(t, "hello, dear\nworld\n");
+    CHECK(t.line_count() == 3);
+    CHECK(t.line(2).empty());
+
+    t.erase(5, 6);
+    check_equal(t, "hello\nworld\n");
+
+    t.replace(0, 5, "bye");
+    check_equal(t, "bye\nworld\n");
+    CHECK(t.at(4) == 'w');
+}
+
+TEST_CASE("piece_tree: typing coalesces into few pieces") {
+    PieceTree t;
+    for (int i = 0; i < 10000; ++i) t.insert(t.size(), "x");
+    CHECK(t.size() == 10000);
+    CHECK(t.piece_count() <= 10);  // куски ограничены по длине, но не по символу на кусок
+
+    // Набор в середине документа тоже не плодит кусков.
+    PieceTree u("aaaa\nbbbb");
+    const std::size_t pos = 4;
+    for (std::size_t i = 0; i < 100; ++i) u.insert(pos + i, "y");
+    CHECK(u.piece_count() == 3);  // "aaaa" + "yyy…" + "\nbbbb"
+}
+
+TEST_CASE("piece_tree: large text is split into bounded pieces") {
+    std::string big;
+    for (int i = 0; i < 50000; ++i) big += "line " + std::to_string(i) + "\n";
+    PieceTree t(big);
+    CHECK(t.piece_count() > 1);
+    CHECK(t.text() == big);
+    CHECK(t.line_count() == 50001);
+    CHECK(t.line(12345) == "line 12345");
+    CHECK(t.line_of_offset(t.line_start(40000) + 3) == 40000);
+
+    t.insert(1000, big);  // большая вставка тоже режется на куски
+    CHECK(t.size() == big.size() * 2);
+    CHECK(t.line_count() == 100001);
+}
+
+TEST_CASE("piece_tree: randomized against std::string") {
+    std::mt19937 rng(12345);
+    for (int round = 0; round < 30; ++round) {
+        std::string ref = random_text(rng, 50);
+        PieceTree t(ref);
+        for (int step = 0; step < 200; ++step) {
+            std::uniform_int_distribution<std::size_t> pos_d(0, ref.size());
+            const std::size_t pos = pos_d(rng);
+            if (rng() % 3 != 0) {
+                const std::string s = random_text(rng, 8);
+                t.insert(pos, s);
+                ref.insert(pos, s);
+            } else {
+                const std::size_t len = rng() % 10;
+                t.erase(pos, len);
+                ref.erase(pos, std::min(len, ref.size() - pos));
+            }
+            REQUIRE(t.text() == ref);
+        }
+        check_equal(t, ref);
+        const std::size_t a = rng() % (ref.size() + 1);
+        CHECK(t.substr(a, 7) == ref.substr(a, 7));
+    }
+}
+
+TEST_CASE("piece_tree: snapshots are isolated and restorable") {
+    PieceTree t("abc\ndef");
+    const TextSnapshot s1 = t.snapshot();
+    t.insert(3, "XYZ");
+    t.erase(0, 1);
+    const TextSnapshot s2 = t.snapshot();
+    t.insert(t.size(), "!!!");
+
+    CHECK(s1.text() == "abc\ndef");
+    CHECK(s2.text() == "bcXYZ\ndef");
+    CHECK(t.text() == "bcXYZ\ndef!!!");
+
+    t.restore(s1);
+    CHECK(t.text() == "abc\ndef");
+    t.insert(t.size(), "?");  // после restore правки продолжают работать
+    CHECK(t.text() == "abc\ndef?");
+    CHECK(s2.text() == "bcXYZ\ndef");
+}
+
+TEST_CASE("piece_tree: snapshot readable from another thread during edits") {
+    PieceTree t;
+    for (int i = 0; i < 2000; ++i) t.insert(t.size(), "0123456789\n");
+    const TextSnapshot snap = t.snapshot();
+    const std::string expected = snap.text();
+
+    std::thread reader([&] {
+        for (int i = 0; i < 50; ++i) {
+            CHECK(snap.text() == expected);
+            CHECK(snap.line_count() == 2001);
+        }
+    });
+    for (int i = 0; i < 5000; ++i) t.insert(static_cast<std::size_t>(i * 7) % t.size(), "ab\n");
+    reader.join();
+    CHECK(t.line_count() == 7001);
+}
+
+TEST_CASE("piece_tree: for_each_chunk can stop early") {
+    std::string big(200 * 1024, 'q');
+    PieceTree t(big);
+    int calls = 0;
+    t.for_each_chunk(0, big.size(), [&](std::string_view) { return ++calls < 2; });
+    CHECK(calls == 2);
+}

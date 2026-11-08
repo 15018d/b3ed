@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Системные пакеты для сборки на Ubuntu/Debian.
+# Библиотеки самого редактора (SDL3, FreeType, HarfBuzz, Lua, ...) подтягиваются
+# через CMake FetchContent; здесь только тулчейн и заголовки, нужные SDL для X11/Wayland.
+set -euo pipefail
+
+sudo apt-get update
+sudo apt-get install -y \
+  build-essential g++ clang clang-format clang-tidy gdb \
+  cmake ninja-build git pkg-config ccache \
+  libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxkbcommon-dev \
+  libwayland-dev wayland-protocols libdecor-0-dev \
+  libgl-dev libegl-dev libfontconfig-dev
