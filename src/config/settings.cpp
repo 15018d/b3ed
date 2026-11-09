@@ -285,15 +285,15 @@ void Settings::clear_layer(Layer layer) {
     notify_changes(before);
 }
 
-Status Settings::load_user_file(const std::filesystem::path& path) {
+Status Settings::load_file(Layer layer, const std::filesystem::path& path) {
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) {
-        clear_layer(Layer::kUser);  // файла нет — пользователь ничего не переопределил
+        clear_layer(layer);  // файла нет — ничего не переопределено
         return {};
     }
     auto text = fs::read_file(path);
     if (!text) return text.error();
-    return set_layer_text(Layer::kUser, *text, fs::to_utf8(path));
+    return set_layer_text(layer, *text, fs::to_utf8(path));
 }
 
 const json::Value& Settings::get(std::string_view key, std::string_view language) const {

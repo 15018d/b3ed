@@ -352,6 +352,23 @@ tabs session_splits '' 'x.txt y.txt' ctrl+alt+Right End && LOG=session_splits fi
     KEEP_SESSION=1 tabs session_splits '' '' text:2 ctrl+s ctrl+1 text:1 ctrl+s sleep:0.3 &&
     expect_tab session_splits y.txt 'y2' && expect_tab session_splits x.txt '1x' && finish session_splits ctrl+q
 
+# ---- проекты: настройки папки и сессия на папку
+# <папка>/.b3ed/settings.json — поверх пользовательских настроек.
+mkdir -p "$WORK/project_settings/.b3ed" &&
+    printf '{ "tab_size": 2, "translate_tabs_to_spaces": true }' > "$WORK/project_settings/.b3ed/settings.json"
+tabs project_settings '{ "tab_size": 8 }' '. f.txt' Tab text:x ctrl+s sleep:0.3 &&
+    expect_tab project_settings f.txt '  x' && finish project_settings ctrl+q
+
+# Open Folder переключает окно на сессию другой папки: несохранённое папки A уходит в её
+# сессию (на диск не пишется), `b3ed A` возвращает его.
+mkdir -p "$WORK/folder_switch/A" "$WORK/folder_switch/B" && printf 'b' > "$WORK/folder_switch/B/b.txt"
+tabs folder_switch "$BUILTIN" 'A A/a.txt' text:1 ctrl+k ctrl+o sleep:0.3 'text:../B/' sleep:0.3 Return sleep:0.5 \
+    ctrl+p sleep:0.5 text:b.txt sleep:0.3 Return End text:2 ctrl+s sleep:0.3 &&
+    expect_tab folder_switch B/b.txt 'b2' && expect_tab folder_switch A/a.txt - &&
+    LOG=folder_switch finish folder_switch_quit ctrl+q &&
+    KEEP_SESSION=1 tabs folder_switch "$BUILTIN" 'A' ctrl+s sleep:0.3 &&
+    expect_tab folder_switch A/a.txt '1' && finish folder_switch ctrl+q
+
 # ---- перетаскивание вкладок мышью (окно 1200×800; вкладки — в полосе на y≈52, шириной ~88 px)
 # Вторую вкладку — к правому краю: новый сплит справа с ней; первая остаётся слева.
 tabs tab_drag_split '' 'p.txt q.txt' drag:120,52,1150,400 sleep:0.3 text:Q ctrl+s ctrl+1 text:P ctrl+s sleep:0.3 &&

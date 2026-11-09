@@ -187,13 +187,18 @@ public:
         load_menu();
 
         layout();
-        if (!options_.no_session && !options_.screenshot) init_session();
-        if (session_) restore_session();
+        // Сессия: папки из аргументов (последней), иначе — последняя сессия.
+        std::optional<std::filesystem::path> folder_arg;
+        for (const auto& path : options_.files) {
+            std::error_code ec;
+            if (std::filesystem::is_directory(path, ec)) folder_arg = path;
+        }
+        if (!options_.no_session && !options_.screenshot) start_session(folder_arg);
         // Аргументы: файлы — вкладками (активна последняя), каталог — папкой проекта.
         for (const auto& path : options_.files) {
             std::error_code ec;
             if (std::filesystem::is_directory(path, ec)) {
-                open_folder(path);
+                if (!project_ || !std::filesystem::equivalent(project_->root_path(), path, ec)) set_project(path);
             } else {
                 open_file(path);
             }
@@ -496,6 +501,7 @@ private:
         if (options_.settings_file && std::filesystem::equivalent(path, *options_.settings_file, ec)) reload_config(true);
         if (const auto file = keybindings_file(); file && std::filesystem::equivalent(path, *file, ec)) reload_config(true);
         if (const auto file = menu_file(); file && std::filesystem::equivalent(path, *file, ec)) load_menu();
+        if (const auto file = project_settings_file(); file && std::filesystem::equivalent(path, *file, ec)) reload_config(true);
         if (project_ && !project_->reveal(path)) project_->refresh();
     }
 
@@ -628,12 +634,49 @@ private:
     }
 
     // ================================================================ папка проекта
+    // Открыть папку по команде пользователя: у папки своя сессия — окно переключается на неё.
     void open_folder(const std::filesystem::path& path) {
         std::error_code ec;
         if (!std::filesystem::is_directory(path, ec)) {
             report_problem(std::format("{}: not a folder", fs::to_utf8(path)));
             return;
         }
+        if (session_ && !same_folder(session_folder_, path)) {
+            switch_session(path);
+            return;
+        }
+        set_project(path);
+    }
+
+    void close_folder() {
+        if (!project_) return;
+        if (session_ && session_folder_) {
+            switch_session(std::nullopt);
+            return;
+        }
+        clear_project();
+    }
+
+    static bool same_folder(const std::optional<std::filesystem::path>& a, const std::filesystem::path& b) {
+        std::error_code ec;
+        return a && std::filesystem::equivalent(*a, b, ec);
+    }
+
+    std::optional<std::filesystem::path> project_settings_file() const {
+        if (!project_) return std::nullopt;
+        return project_->root_path() / ".b3ed" / "settings.json";
+    }
+
+    // Папка проекта в окне: настройки проекта (до дерева — его фильтр из них), дерево, индекс.
+    void set_project(const std::filesystem::path& path) {
+        std::error_code ec;
+        if (!std::filesystem::is_directory(path, ec)) {
+            report_problem(std::format("{}: not a folder", fs::to_utf8(path)));
+            return;
+        }
+        const std::filesystem::path settings_file = path / ".b3ed" / "settings.json";
+        project_settings_mtime_ = fs::modification_time(settings_file);
+        report_settings_load(settings_->load_file(config::Layer::kProject, settings_file));
         project_ = std::make_unique<ProjectTree>(path, file_filter_from_settings(*settings_));
         index_->rebuild(project_->root_path(), file_filter_from_settings(*settings_));
         index_dirty_ = false;
@@ -642,10 +685,12 @@ private:
         set_status(std::format("Opened folder {}", project_->root().name), false);
     }
 
-    void close_folder() {
+    void clear_project() {
         if (!project_) return;
         if (host_->focus() == &layout_->sidebar()) host_->set_focus(group_->active());
         project_.reset();
+        project_settings_mtime_.reset();
+        settings_->clear_layer(config::Layer::kProject);
         index_->rebuild({}, {});
         layout_->set_sidebar_visible(false);
         sidebar_key_ = {};
@@ -969,6 +1014,17 @@ private:
     void register_preference_commands() {
         add_command("app.open_settings", [this] {
             open_config_file(options_.settings_file, "// b3ed settings: see Preferences > Settings — Default.\n{\n}\n");
+        });
+        add_command("app.open_project_settings", [this] {
+            if (!project_) {
+                set_status(std::format("No folder open: project settings live in <folder>/.b3ed/settings.json ({})",
+                                       key_hint("app.open_folder")),
+                           true);
+                return;
+            }
+            open_config_file(project_settings_file(),
+                             "// Project settings: override your settings.json for this folder,\n"
+                             "// including language sections like \"[cpp]\": { \"tab_size\": 2 }.\n{\n}\n");
         });
         add_command("app.open_default_settings", [this] {
             open_text_view("Default Settings", settings_->schema().default_settings_text());
@@ -1813,6 +1869,7 @@ private:
                 continue;
             }
             dirs.insert(c.dir);
+            if (const auto file = project_settings_file(); file && c.dir == file->parent_path()) reload_config(false);
             if (c.kind != platform::FileChange::Kind::kModified) index_dirty_ = true;
             if (Buffer* b = workspace_.find(c.dir / fs::from_utf8(c.name))) check_external_change(*b);
         }
@@ -2316,6 +2373,13 @@ private:
                 load_menu();
             }
         }
+        if (const auto file = project_settings_file()) {
+            const auto mtime = fs::modification_time(*file);
+            if (force || mtime != project_settings_mtime_) {
+                project_settings_mtime_ = mtime;
+                report_settings_load(settings_->load_file(config::Layer::kProject, *file));
+            }
+        }
     }
 
     void report_problem(const std::string& message) {
@@ -2380,11 +2444,10 @@ private:
         if (session_ && settings_->get_bool("hot_exit")) {
             // Hot exit: несохранённое уходит в сессию, спрашивать не о чем. Автосохранение —
             // как обычно при выходе (файл на диске совпадёт с тем, что видел пользователь).
-            for (Buffer* b : all)
-                if (b->is_modified() && b->auto_save().enabled() && b->path() && !b->auto_save().conflict())
-                    report_auto_save(b->auto_save_now(Clock::now(), composing(*b)));
+            save_before_leaving();
             const Status st = session_->save_now(capture_session());
             if (st) {
+                remember_last_session();
                 quit_ = true;
                 return;
             }
@@ -2394,30 +2457,107 @@ private:
         if (!may_discard(all, "quit", "app.quit")) return;
         if (session_) {
             if (const Status st = session_->save_now(capture_session()); !st) B3ED_WARN("session not saved: {}", st.error().message);
+            remember_last_session();
         }
         quit_ = true;
     }
 
+    // Запуск без аргументов откроет сессию окна, закрытого последним.
+    void remember_last_session() {
+        if (const auto state = fs::state_dir())
+            if (const Status st = write_last_session(*state, session_folder_); !st) B3ED_WARN("{}", st.error().message);
+    }
+
     // ================================================================ сессия
-    // Сессию ведёт одно окно: второе (каталог состояния заблокирован) работает без неё.
-    void init_session() {
-        const auto dir = fs::state_dir();
-        if (!dir) return;
-        std::error_code ec;
-        std::filesystem::create_directories(*dir, ec);
-        auto lock = fs::FileLock::try_lock(*dir / "session.lock");
+    // Сессия у каждой папки своя (и одна — у окна без папки); ведёт её одно окно.
+    // При запуске — сессия папки из аргументов, иначе последняя.
+    void start_session(const std::optional<std::filesystem::path>& folder_arg) {
+        const auto state = fs::state_dir();
+        if (!state) return;
+        migrate_legacy_session(*state);
+        std::optional<std::filesystem::path> folder = folder_arg;
+        if (!folder_arg) {
+            if (auto last = read_last_session(*state)) folder = std::move(*last);
+        }
+        auto lock = lock_session(*state, folder);
         if (!lock) {
             if (lock.error().code == fs::FileLock::kLockBusy) {
-                B3ED_INFO("another b3ed window keeps the session: this one runs without it");
+                B3ED_INFO("the session of this folder is open in another b3ed window: this one runs without it");
             } else {
                 B3ED_WARN("session disabled: {}", lock.error().message);
             }
             return;
         }
-        session_lock_.emplace(std::move(*lock));
-        session_ = std::make_unique<SessionWriter>(*dir, [p = platform_] { p->wake(); });
+        attach_session(*state, folder, std::move(*lock));
+        restore_session();
+        std::error_code ec;
+        if (folder && !project_ && std::filesystem::is_directory(*folder, ec)) set_project(*folder);
+    }
+
+    static Result<fs::FileLock> lock_session(const std::filesystem::path& state, const std::optional<std::filesystem::path>& folder) {
+        const std::filesystem::path dir = session_dir(state, folder);
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        return fs::FileLock::try_lock(dir / "session.lock");
+    }
+
+    void attach_session(const std::filesystem::path& state, const std::optional<std::filesystem::path>& folder,
+                        fs::FileLock lock) {
+        session_.reset();  // прежний писатель дописывает своё — и только потом отпускаем его блокировку
+        session_lock_.emplace(std::move(lock));
+        session_ = std::make_unique<SessionWriter>(session_dir(state, folder), [p = platform_] { p->wake(); });
+        session_folder_ = folder;
+        session_due_.reset();
         // Ключи текстов этого запуска не пересекаются с ключами прошлых.
         session_instance_ = std::format("{:x}", std::chrono::system_clock::now().time_since_epoch().count());
+        if (const Status st = write_last_session(state, folder); !st) B3ED_WARN("{}", st.error().message);
+    }
+
+    // Открыли другую папку (или закрыли папку): текущее уходит в свою сессию (с несохранённым —
+    // hot exit), окно восстанавливает сессию новой папки, как его оставили.
+    void switch_session(const std::optional<std::filesystem::path>& folder) {
+        const auto state = fs::state_dir();
+        if (!state || !session_) return;
+        const bool hot = settings_->get_bool("hot_exit");
+        save_before_leaving();
+        if (!hot && workspace_.modified_count() > 0) {
+            set_status(std::format("Save or close unsaved files before {} (hot_exit is off)",
+                                   folder ? "opening another folder" : "closing the folder"),
+                       true);
+            return;
+        }
+        auto lock = lock_session(*state, folder);
+        if (!lock) {
+            set_status(lock.error().code == fs::FileLock::kLockBusy
+                           ? std::format("{} is open in another b3ed window",
+                                         folder ? fs::to_utf8(folder->filename()) : std::string("A window without a folder"))
+                           : lock.error().message,
+                       true);
+            return;
+        }
+        if (const Status st = session_->save_now(capture_session()); !st) {
+            report_problem(std::format("Cannot save the session: {}", st.error().message));
+            return;
+        }
+        // Всё текущее уже в сессии: закрываем без вопросов.
+        if (quick_->is_open() || menu_open_) close_overlay();
+        if (layout_->find_panel().visible()) close_find();
+        for (ui::EditorWidget* v : all_views()) close_view(*v, true);
+        clear_project();
+        workspace_.set_closed({});
+        attach_session(*state, folder, std::move(*lock));
+        restore_session();
+        std::error_code ec;
+        if (folder && !project_ && std::filesystem::is_directory(*folder, ec)) set_project(*folder);
+        if (!folder) layout_->set_sidebar_visible(false);
+        host_->set_focus(group_->active());
+    }
+
+    // Автосохранение при уходе (выход, другая папка): файл на диске — как видел пользователь.
+    void save_before_leaving() {
+        for (const auto& b : workspace_.buffers())
+            if (b->is_modified() && b->auto_save().enabled() && b->path() && !b->auto_save().conflict())
+                report_auto_save(b->auto_save_now(Clock::now(), composing(*b)));
     }
 
     void touch_session() {
@@ -2489,7 +2629,7 @@ private:
         const Session& s = **loaded;
         if (s.folder) {
             std::error_code ec;
-            if (std::filesystem::is_directory(*s.folder, ec)) open_folder(*s.folder);
+            if (std::filesystem::is_directory(*s.folder, ec)) set_project(*s.folder);
         }
         if (s.sidebar_width > 0) layout_->set_sidebar_width(static_cast<float>(s.sidebar_width) * window_->display_scale());
         layout_->set_sidebar_visible(s.sidebar_visible);
@@ -2721,6 +2861,7 @@ private:
     config::Settings* settings_;
     Connection settings_changed_;
     std::optional<std::filesystem::file_time_type> settings_mtime_;
+    std::optional<std::filesystem::file_time_type> project_settings_mtime_;
     ui::FontMeasurer measurer_;
     PlatformClipboard clipboard_;
     GuiOptions options_;
@@ -2815,6 +2956,7 @@ private:
     std::optional<fs::FileLock> session_lock_;  // переживает писателя
     std::unique_ptr<SessionWriter> session_;
     std::string session_instance_;                // префикс ключей несохранённых текстов
+    std::optional<std::filesystem::path> session_folder_;  // чья сессия (nullopt — окна без папки)
     std::optional<Clock::time_point> session_due_;  // когда записать в фоне
     bool syntax_wait_ = true;                     // attach_syntax ждёт первый разбор
     struct PendingTabDrop {

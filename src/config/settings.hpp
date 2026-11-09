@@ -10,7 +10,7 @@
 // документированный файл настроек по умолчанию.
 //
 // Слои (поздний перекрывает ранний): встроенные значения → пользовательский
-// settings.json → командная строка. TODO: проектные настройки.
+// settings.json → проектный <папка>/.b3ed/settings.json → командная строка.
 //
 // Языковые настройки (как в VS Code): в слое — секции "[cpp]": { "tab_size": 2 } или
 // "[c][cpp]": {...} для нескольких языков. Только для настроек, помеченных per_language
@@ -71,8 +71,8 @@ private:
 const SettingsSchema& builtin_schema();
 
 // Слои поверх значений по умолчанию (из схемы). Поздний перекрывает ранний.
-enum class Layer : std::uint8_t { kUser, kCommandLine };
-inline constexpr std::size_t kLayerCount = 2;
+enum class Layer : std::uint8_t { kUser, kProject, kCommandLine };
+inline constexpr std::size_t kLayerCount = 3;
 
 class Settings {
 public:
@@ -90,8 +90,9 @@ public:
     // Известные языки (id): секция "[id]" с другим id — ошибка с подсказкой. Пусто — любые.
     void set_known_languages(std::vector<std::string> ids) { known_languages_ = std::move(ids); }
 
-    // Загрузить пользовательский файл; отсутствие файла — не ошибка (пустой слой).
-    Status load_user_file(const std::filesystem::path& path);
+    // Загрузить слой из файла; отсутствие файла — не ошибка (пустой слой).
+    Status load_file(Layer layer, const std::filesystem::path& path);
+    Status load_user_file(const std::filesystem::path& path) { return load_file(Layer::kUser, path); }
 
     // Итоговое значение: самый поздний слой, где ключ задан, иначе значение по умолчанию.
     // language (id) — с учётом секций "[language]" (для настроек per_language).

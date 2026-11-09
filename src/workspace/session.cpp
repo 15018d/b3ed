@@ -332,6 +332,75 @@ Result<Session> session_from_json(const json::Value& v, std::vector<std::string>
     return s;
 }
 
+// ------------------------------------------------------- сессии папок
+
+namespace {
+
+std::string folder_key(const std::filesystem::path& folder) {
+    std::error_code ec;
+    const std::filesystem::path abs = std::filesystem::absolute(folder, ec).lexically_normal();
+    std::string path = fs::to_utf8(abs);
+    while (path.size() > 1 && (path.back() == '/' || path.back() == '\\')) path.pop_back();
+#ifdef _WIN32
+    std::ranges::transform(path, path.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
+#endif
+    // FNV-1a: стабилен между запусками и версиями (std::hash — нет).
+    std::uint64_t h = 14695981039346656037ULL;
+    for (const char c : path) {
+        h ^= static_cast<unsigned char>(c);
+        h *= 1099511628211ULL;
+    }
+    std::string name = fs::to_utf8(fs::from_utf8(path).filename());  // без завершающего '/' — имя не пустое
+    const auto keep = [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_';
+    };
+    std::ranges::replace_if(name, [&](char c) { return !keep(c); }, '_');
+    if (name.size() > 40) name.resize(40);
+    return name.empty() ? std::format("{:016x}", h) : std::format("{:016x}-{}", h, name);
+}
+
+}  // namespace
+
+std::filesystem::path session_dir(const std::filesystem::path& state, const std::optional<std::filesystem::path>& folder) {
+    return state / "sessions" / (folder ? folder_key(*folder) : std::string("no-folder"));
+}
+
+std::optional<std::optional<std::filesystem::path>> read_last_session(const std::filesystem::path& state) {
+    auto text = fs::read_file(state / "last.json");
+    if (!text) return std::nullopt;
+    auto v = json::parse(*text);
+    if (!v || !v->as_object()) return std::nullopt;
+    const json::Value* folder = v->find("folder");
+    if (!folder) return std::nullopt;
+    return std::optional<std::filesystem::path>(as_path(folder));
+}
+
+Status write_last_session(const std::filesystem::path& state, const std::optional<std::filesystem::path>& folder) {
+    json::Object o;
+    o.set("folder", folder ? json::Value(fs::to_utf8(*folder)) : json::Value(nullptr));
+    std::error_code ec;
+    std::filesystem::create_directories(state, ec);
+    return fs::write_file_atomic(state / "last.json", json::write(o) + "\n");
+}
+
+void migrate_legacy_session(const std::filesystem::path& state) {
+    const std::filesystem::path old = state / "session.json";
+    std::error_code ec;
+    if (!std::filesystem::exists(old, ec)) return;
+    std::optional<std::filesystem::path> folder;
+    if (auto text = fs::read_file(old)) {
+        if (auto v = json::parse(*text); v && v->as_object()) folder = as_path(v->find("folder"));
+    }
+    const std::filesystem::path dir = session_dir(state, folder);
+    std::filesystem::create_directories(dir, ec);
+    if (std::filesystem::exists(dir / "session.json", ec)) return;  // уже перенесли (другое окно)
+    std::filesystem::rename(old, dir / "session.json", ec);
+    if (ec) return;
+    if (std::filesystem::exists(state / "buffers", ec)) std::filesystem::rename(state / "buffers", dir / "buffers", ec);
+    std::filesystem::remove(state / "session.lock", ec);
+    if (!read_last_session(state)) (void)write_last_session(state, folder);
+}
+
 // ---------------------------------------------------------------- SessionStore
 
 std::filesystem::path SessionStore::text_file(const std::string& key) const { return dir_ / "buffers" / (key + ".txt"); }

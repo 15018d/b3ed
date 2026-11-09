@@ -220,3 +220,23 @@ TEST_CASE("settings: per-language mistakes are reported, the rest applies") {
     CHECK(schema.default_settings_text().find("Tab width. [per language]") != std::string::npos);
     CHECK(schema.default_settings_text().find("Font size. [per language]") == std::string::npos);
 }
+
+TEST_CASE("settings: project layer between the user file and the command line") {
+    SettingsSchema schema;
+    schema.add({.key = "tab_size", .default_value = 4, .description = "Tab width.", .min = 1, .max = 16, .per_language = true});
+    Settings s(schema);
+    test::TempDir dir;
+    const auto project = dir.path() / ".b3ed" / "settings.json";
+    REQUIRE(s.set_layer_text(Layer::kUser, R"({ "tab_size": 8, "[python]": { "tab_size": 6 } })", "user"));
+    CHECK(s.load_file(Layer::kProject, project));  // нет файла — пустой слой
+    CHECK(s.get_int("tab_size") == 8);
+    std::filesystem::create_directories(project.parent_path());
+    { std::ofstream(project) << R"({ "tab_size": 2, "[python]": { "tab_size": 3 } })"; }
+    REQUIRE(s.load_file(Layer::kProject, project));
+    CHECK(s.get_int("tab_size") == 2);           // проект — поверх пользователя
+    CHECK(s.get_int("tab_size", "python") == 3);
+    REQUIRE(s.set(Layer::kCommandLine, "tab_size", 5));
+    CHECK(s.get_int("tab_size") == 5);           // командная строка — поверх проекта
+    s.clear_layer(Layer::kProject);              // папку закрыли
+    CHECK(s.get_int("tab_size", "python") == 6);
+}

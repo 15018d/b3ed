@@ -104,6 +104,7 @@
     { "id": "preferences", "caption": "Preferences", "children": [
         { "caption": "Settings", "command": "app.open_settings" },
         { "caption": "Settings — Default", "command": "app.open_default_settings" },
+        { "caption": "Settings — Project", "command": "app.open_project_settings" },
         { "caption": "-" },
         { "caption": "Key Bindings", "command": "app.open_keybindings" },
         { "caption": "Key Bindings — Default", "command": "app.open_default_keybindings" },

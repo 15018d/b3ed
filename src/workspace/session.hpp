@@ -6,10 +6,14 @@
 // и несохранённые правки (hot exit, как в Sublime Text): после перезапуска всё на месте,
 // выход не спрашивает о несохранённом — оно не теряется.
 //
-// Хранение (каталог состояния, fs::state_dir()):
-//   session.json       — описание сессии (небольшой JSON, атомарная запись);
-//   buffers/<key>.txt  — текст несохранённого буфера байтами как есть (внутреннее
-//                        представление, переводы строк — '\n'; формат — в session.json).
+// Сессия — у каждой папки своя (и одна — для окна без папки). Каталог состояния
+// (fs::state_dir()):
+//   last.json                     — какая сессия была последней (запуск без аргументов);
+//   sessions/<ключ>/              — сессия папки (ключ — хеш пути + имя папки):
+//     session.json                — описание сессии (небольшой JSON, атомарная запись);
+//     buffers/<key>.txt           — текст несохранённого буфера байтами как есть (внутреннее
+//                                   представление, переводы строк — '\n'; формат — в JSON);
+//     session.lock                — сессию ведёт одно окно (fs::FileLock).
 // Тексты отдельно от JSON: большой буфер не экранируется и не переписывается, пока не
 // изменился (ключ меняется вместе с содержимым), невалидный UTF-8 сохраняется как есть.
 //
@@ -108,6 +112,16 @@ json::Value session_to_json(const Session& s);
 // Разбор с проверкой: битые ссылки и индексы отбрасываются с предупреждением, раскладка,
 // не совпадающая с числом групп, заменяется рядом. Тексты не загружены (text пустой).
 Result<Session> session_from_json(const json::Value& v, std::vector<std::string>& warnings);
+
+// ---- сессии папок в каталоге состояния
+// Каталог сессии папки (nullopt — окно без папки).
+std::filesystem::path session_dir(const std::filesystem::path& state, const std::optional<std::filesystem::path>& folder);
+// Папка последней сессии: nullopt — сведений нет; внутри nullopt — это была сессия без папки.
+std::optional<std::optional<std::filesystem::path>> read_last_session(const std::filesystem::path& state);
+Status write_last_session(const std::filesystem::path& state, const std::optional<std::filesystem::path>& folder);
+// Сессия прежнего формата (одна на всё: <state>/session.json и buffers/) переносится в
+// каталог своей папки — несохранённые правки не теряются при обновлении b3ed.
+void migrate_legacy_session(const std::filesystem::path& state);
 
 // Чтение и запись сессии в каталоге. Не потокобезопасен: писатель один (SessionWriter).
 class SessionStore {

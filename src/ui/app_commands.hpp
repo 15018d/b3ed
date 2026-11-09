@@ -67,6 +67,7 @@
     /* настройки */                                                                 \
     X(OpenSettings, "app.open_settings", "Preferences: Settings")                   \
     X(OpenDefaultSettings, "app.open_default_settings", "Preferences: Default Settings") \
+    X(OpenProjectSettings, "app.open_project_settings", "Preferences: Project Settings") \
     X(OpenKeybindings, "app.open_keybindings", "Preferences: Key Bindings")         \
     X(OpenDefaultKeybindings, "app.open_default_keybindings", "Preferences: Default Key Bindings") \
     X(OpenMenuFile, "app.open_menu_file", "Preferences: Menu")                      \

@@ -249,3 +249,48 @@ TEST_CASE("session writer: background write, newest wins, flush on destruction")
         CHECK(woken >= 1);
     }
 }
+
+TEST_CASE("sessions of folders: directories, the last session, legacy migration") {
+    test::TempDir state;
+    const stdfs::path a = state.path() / "work" / "alpha";
+    const stdfs::path b = state.path() / "work" / "be ta!";
+    stdfs::create_directories(a);
+    stdfs::create_directories(b);
+    const stdfs::path da = session_dir(state.path(), a);
+    CHECK(da.parent_path() == state.path() / "sessions");
+    CHECK(fs::to_utf8(da.filename()).ends_with("-alpha"));
+    CHECK(session_dir(state.path(), a / "." / "") == da);  // тот же путь в другой записи
+    CHECK(session_dir(state.path(), b) != da);
+    CHECK(fs::to_utf8(session_dir(state.path(), b).filename()).ends_with("-be_ta_"));
+    CHECK(session_dir(state.path(), std::nullopt).filename() == "no-folder");
+
+    CHECK_FALSE(read_last_session(state.path()));
+    REQUIRE(write_last_session(state.path(), a));
+    CHECK(read_last_session(state.path()) == std::optional<std::optional<stdfs::path>>(a));
+    REQUIRE(write_last_session(state.path(), std::nullopt));
+    const auto none = read_last_session(state.path());
+    REQUIRE(none);
+    CHECK_FALSE(none->has_value());  // последней была сессия без папки
+    stdfs::remove(state.path() / "last.json");
+
+    // Прежний формат: одна сессия в корне каталога состояния — переезжает к своей папке.
+    {
+        SessionStore old(state.path());
+        Session s = sample();
+        s.folder = a;
+        REQUIRE(old.save(s));
+    }
+    migrate_legacy_session(state.path());
+    CHECK_FALSE(stdfs::exists(state.path() / "session.json"));
+    CHECK_FALSE(stdfs::exists(state.path() / "buffers"));
+    SessionStore moved(da);
+    std::vector<std::string> warnings;
+    auto loaded = moved.load(warnings);
+    REQUIRE(loaded);
+    REQUIRE(loaded->has_value());
+    CHECK((*loaded)->folder == a);
+    REQUIRE((*loaded)->buffers[0].unsaved);
+    CHECK((*loaded)->buffers[0].unsaved->text.text() == "edited\n");  // несохранённое не потерялось
+    CHECK(read_last_session(state.path()) == std::optional<std::optional<stdfs::path>>(a));
+    migrate_legacy_session(state.path());  // повторно — ничего не делает
+}
