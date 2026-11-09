@@ -107,6 +107,7 @@
     ] },
     { "id": "code", "caption": "Code", "children": [
         { "command": "lsp.goto_definition" },
+        { "command": "lsp.find_references" },
         { "command": "lsp.hover" },
         { "command": "completion.trigger" },
         { "command": "signature.show" },

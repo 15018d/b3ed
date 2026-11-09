@@ -61,6 +61,7 @@ build/tsan/tests/b3ed_tests
 run-clang-tidy -p build/debug -quiet "^$PWD/src/"   # должно быть 0 замечаний
 
 bash tools/e2e/completion.sh                # LSP e2e с управляемым Python-сервером (без clangd)
+bash tools/e2e/navigation.sh                # ссылки, определения, отмена и UTF-16
 tools/e2e/run.sh                            # e2e в изолированном Xvfb (~8 мин; можно в фоне)
 tools/e2e/run.sh build/tsan/src/app/b3ed    # e2e на TSan-сборке (дольше)
 ```

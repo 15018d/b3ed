@@ -130,6 +130,7 @@ Status Client::start() {
                                           "parameterInformation": { "labelOffsetSupport": true },
                                           "activeParameterSupport": true }
             },
+            "references": { "dynamicRegistration": false },
             "definition": { "linkSupport": true },
             "declaration": { "linkSupport": true }
         },

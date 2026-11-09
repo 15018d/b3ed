@@ -36,6 +36,7 @@
 #include "core/utf8.hpp"
 #include "lsp/client.hpp"
 #include "lsp/completion.hpp"
+#include "lsp/locations.hpp"
 #include "lsp/servers.hpp"
 #include "platform/file_watcher.hpp"
 #include "platform/fs.hpp"
@@ -500,7 +501,8 @@ private:
     // Сервер и документ для активной вкладки (сначала отправить правки); nullptr — нет.
     struct LspTarget;
     std::optional<LspTarget> lsp_target();
-    void lsp_goto_definition();
+    void lsp_find_locations(bool references);
+    void lsp_open_location(const lsp::Location& location, lsp::Encoding encoding, bool select);
     void lsp_hover();
     void lsp_goto_diagnostic(int direction);
     void lsp_show_log();

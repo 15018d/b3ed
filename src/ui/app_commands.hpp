@@ -95,6 +95,7 @@
     X(SidebarContextMenu, "sidebar.context_menu", "Side Bar: Context Menu")                        \
     /* языковые серверы */                                                                         \
     X(LspGotoDefinition, "lsp.goto_definition", "Go to Definition")                                \
+    X(LspFindReferences, "lsp.find_references", "Find References")                                  \
     X(LspHover, "lsp.hover", "Show Hover")                                                         \
     X(LspNextDiagnostic, "lsp.next_diagnostic", "Next Problem")                                    \
     X(LspPreviousDiagnostic, "lsp.previous_diagnostic", "Previous Problem")                        \

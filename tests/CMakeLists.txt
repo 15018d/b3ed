@@ -22,6 +22,7 @@ add_executable(b3ed_tests
   core/text_position_test.cpp
   core/utf8_test.cpp
   lsp/lsp_test.cpp
+  lsp/locations_test.cpp
   platform/file_watcher_test.cpp
   platform/fs_test.cpp
   platform/process_test.cpp

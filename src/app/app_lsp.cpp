@@ -162,7 +162,10 @@ void EditorApp::lsp_saved(const Buffer& b) {
 }
 
 void EditorApp::lsp_poll() {
-    for (const auto& s : lsp_servers_) s->client->poll();
+    // Ответ определения может открыть файл с новым сервером: push_back перемещает
+    // vector, поэтому не держим его итераторы во время вызова обработчиков.
+    const std::size_t count = lsp_servers_.size();
+    for (std::size_t i = 0; i < count; ++i) lsp_servers_[i]->client->poll();
     // Остановившиеся серверы (упали) — их документы откреплены; при следующем открытии файла —
     // запуск заново.
     std::erase_if(lsp_servers_, [&](const std::unique_ptr<LspServer>& s) {
@@ -315,60 +318,6 @@ std::optional<EditorApp::LspTarget> EditorApp::lsp_target() {
     return LspTarget{it->second.server, &it->second, b, view};
 }
 
-void EditorApp::lsp_goto_definition() {
-    const auto t = lsp_target();
-    if (!t) return;
-    lsp::Client& client = *t->server->client;
-    json::Object params;
-    params.set("textDocument", text_document(t->doc->uri));
-    params.set("position", lsp::to_position(t->buffer->document().text(),
-                                            t->view->controller().selections().primary().head,
-                                            client.encoding()));
-    const std::uint64_t id = t->buffer->id();
-    const lsp::Encoding enc = client.encoding();
-    client.request(
-        "textDocument/definition", std::move(params),
-        [this, id, enc](const json::Value* r, const std::string& e) {
-            if (!r) {
-                set_status(std::format("Go to definition: {}", e), true);
-                return;
-            }
-            // Location | Location[] | LocationLink[] → (путь, диапазон).
-            std::vector<std::pair<std::filesystem::path, json::Value>> targets;
-            const auto add = [&](const json::Value& loc) {
-                const json::Value* uri = loc.find("targetUri");
-                const json::Value* range = loc.find("targetSelectionRange");
-                if (!uri) uri = loc.find("uri");
-                if (!range) range = loc.find("range");
-                if (!uri || !uri->as_string() || !range) return;
-                if (auto p = lsp::path_from_uri(*uri->as_string()))
-                    targets.emplace_back(std::move(*p), *range);
-            };
-            if (const json::Array* a = r->as_array()) {
-                for (const json::Value& loc : *a) add(loc);
-            } else if (r->is_object()) {
-                add(*r);
-            }
-            if (targets.empty()) {
-                set_status("No definition found", false);
-                return;
-            }
-            (void)id;
-            const auto& [path, range] = targets.front();
-            open_file(path);
-            ui::EditorWidget* view = group_->active();
-            const Buffer* b = buffer_of(view);
-            if (!b || !b->path() || !same_file(*b->path(), path)) return;
-            const auto rr = lsp::from_range(b->document().text(), range, enc);
-            if (!rr) return;
-            view->controller().set_selections(SelectionSet(Selection::caret(rr->start)));
-            view->controller().reveal_primary();
-            host_->set_focus(view);
-            if (targets.size() > 1)
-                set_status(std::format("{} definitions: showing the first", targets.size()), false);
-        });
-}
-
 void EditorApp::lsp_hover() {
     const auto t = lsp_target();
     if (!t) return;
@@ -473,7 +422,8 @@ void EditorApp::lsp_show_log() {
 }
 
 void EditorApp::register_lsp_commands() {
-    add_command("lsp.goto_definition", [this] { lsp_goto_definition(); });
+    add_command("lsp.goto_definition", [this] { lsp_find_locations(false); });
+    add_command("lsp.find_references", [this] { lsp_find_locations(true); });
     add_command("lsp.hover", [this] { lsp_hover(); });
     add_command("lsp.next_diagnostic", [this] { lsp_goto_diagnostic(1); });
     add_command("lsp.previous_diagnostic", [this] { lsp_goto_diagnostic(-1); });
