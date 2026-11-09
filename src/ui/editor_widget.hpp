@@ -41,7 +41,7 @@ public:
     bool focusable() const override { return true; }
     // Новый разбор подсветки без правки текста — тоже повод перерисовать.
     std::uint64_t content_revision() const override {
-        return controller_.revision() + (view_.styler() ? view_.styler()->revision() : 0);
+        return controller_.revision() + view_.revision() + (view_.styler() ? view_.styler()->revision() : 0);
     }
     std::optional<Clock::time_point> next_tick() const override;
     void tick(Clock::time_point now) override;

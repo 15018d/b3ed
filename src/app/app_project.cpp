@@ -53,6 +53,7 @@ void EditorApp::set_project(const std::filesystem::path& path) {
     index_->rebuild(project_->root_path(), file_filter_from_settings(*settings_));
     index_dirty_ = false;
     sidebar_key_ = {};
+    git_request_status();
     layout_->set_sidebar_visible(true);
     set_status(std::format("Opened folder {}", project_->root().name), false);
 }
@@ -80,7 +81,7 @@ void EditorApp::update_sidebar() {
     const Buffer* active = active_buffer();
     const std::filesystem::path active_path =
         active && active->path() ? *active->path() : std::filesystem::path();
-    const SidebarKey key{project_ ? project_->revision() : 0, project_.get(), active_path};
+    const SidebarKey key{project_ ? project_->revision() : 0, git_status_revision_, project_.get(), active_path};
     if (key == sidebar_key_) return;
     sidebar_key_ = key;
     if (!project_) {
@@ -96,7 +97,8 @@ void EditorApp::update_sidebar() {
                         .label = n->name,
                         .expandable = n->is_dir,
                         .expanded = n->expanded,
-                        .current = !n->is_dir && !active_path.empty() && n->path == active_path});
+                        .current = !n->is_dir && !active_path.empty() && n->path == active_path,
+                        .decoration = git_decoration(n->path)});
     }
     tree.set_rows(std::move(rows));
 }
@@ -274,7 +276,10 @@ void EditorApp::file_rename() {
         "Rename to",
         [this, from = *target](const std::filesystem::path& to) -> Status {
             if (auto st = file_ops::move(from, to); !st) return st;
-            for (Buffer* b : workspace_.relocate(from, to)) attach_syntax(*b);
+            for (Buffer* b : workspace_.relocate(from, to)) {
+                attach_syntax(*b);
+                git_track(*b, true);
+            }
             set_status(std::format("Renamed to {}", display_path(to)), false);
             return {};
         },
@@ -408,7 +413,10 @@ void EditorApp::drop_tree_row(std::size_t row, std::size_t dir_row) {
         set_status(st.error().message, true);
         return;
     }
-    for (Buffer* b : workspace_.relocate(src, dst)) attach_syntax(*b);
+    for (Buffer* b : workspace_.relocate(src, dst)) {
+        attach_syntax(*b);
+        git_track(*b, true);
+    }
     set_status(std::format("Moved to {}", display_path(dst)), false);
     touch_session();
     reveal_path(dst);

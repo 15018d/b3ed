@@ -10,6 +10,7 @@
 // букв — переход к строке на эту букву.
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
@@ -19,12 +20,16 @@
 
 namespace b3ed::ui {
 
+// Пометка строки (статус git): цвет имени.
+enum class TreeDecoration : std::uint8_t { kNone, kModified, kAdded, kIgnored, kConflict };
+
 struct TreeRow {
     int depth = 0;
     std::string label;
     bool expandable = false;
     bool expanded = false;
     bool current = false;  // открыт в активной вкладке — подсвечивается
+    TreeDecoration decoration = TreeDecoration::kNone;
     friend bool operator==(const TreeRow&, const TreeRow&) = default;
 };
 

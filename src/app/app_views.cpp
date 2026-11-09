@@ -293,6 +293,8 @@ ui::EditorWidget& EditorApp::open_view(Buffer& b, std::optional<std::size_t> ind
     buffer_of_[view] = &b;  // до add: группа сразу спросит заголовок вкладки
     group_->add(std::move(editor), index);
     attach_syntax(b);
+    git_track(b);
+    git_apply_changes(b);  // новый вид того же файла — сразу с отметками
     return *view;
 }
 
@@ -312,6 +314,7 @@ void EditorApp::on_saved(const std::filesystem::path& path) {
         file && std::filesystem::equivalent(path, *file, ec))
         reload_config(true);
     if (project_ && !project_->reveal(path)) project_->refresh();
+    git_request_status();
 }
 
 // Открыть файл (уже открытый — переключиться на его вкладку).
@@ -364,6 +367,7 @@ void EditorApp::close_view(ui::EditorWidget& view, bool force) {
         highlighters_.erase(b->id());
         syntax_override_.erase(b->id());
         languages_.erase(b->id());
+        git_forget(b->id());
         workspace_.close(*b);
     }
     if (!host_->focus() && !overlay_open()) host_->set_focus(group_->active());

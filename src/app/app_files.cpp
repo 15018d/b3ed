@@ -16,6 +16,10 @@ void EditorApp::process_file_changes() {
             overflow = true;
             continue;
         }
+        if (c.dir.filename() == ".git") {  // git add, коммит, checkout — исходники для отметок другие
+            git_refresh();
+            continue;
+        }
         dirs.insert(c.dir);
         if (const auto file = project_settings_file(); file && c.dir == file->parent_path())
             reload_config(false);
@@ -30,6 +34,7 @@ void EditorApp::process_file_changes() {
     }
     if (project_)
         for (const auto& d : dirs) project_->refresh_directory(d);
+    if (!dirs.empty()) git_request_status();  // цвета дерева
 }
 
 // Файл изменён снаружи: без несохранённых правок — перечитать (как Sublime/VS Code);
@@ -75,6 +80,7 @@ void EditorApp::update_watches() {
     std::vector<std::filesystem::path> dirs;
     for (const auto& b : workspace_.buffers())
         if (b->path()) dirs.push_back(b->path()->parent_path());
+    for (auto& d : git_watch_dirs()) dirs.push_back(std::move(d));  // .git: индекс, HEAD
     WatchKey key{project_.get(), project_ ? project_->revision() : 0, dirs};
     if (key == watch_key_) return;
     watch_key_ = std::move(key);

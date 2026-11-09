@@ -155,6 +155,10 @@
     { "keys": ["enter"], "command": "find.run_in_files", "context": [{ "key": "find_panel_mode", "operand": "in_files" }, { "key": "find_panel_has_focus" }] },
     { "keys": ["enter"], "command": "find.goto_result", "context": [{ "key": "view_is_find_results" }] },
 
+    // ---- git (as in VS Code)
+    { "keys": ["alt+f5"], "command": "git.next_change" },
+    { "keys": ["shift+alt+f5"], "command": "git.previous_change" },
+
     // ---- side bar: active while it has keyboard focus
     { "keys": ["down"], "command": "sidebar.select_next", "context": [{ "key": "sidebar_has_focus" }] },
     { "keys": ["up"], "command": "sidebar.select_previous", "context": [{ "key": "sidebar_has_focus" }] },

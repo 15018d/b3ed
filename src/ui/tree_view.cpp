@@ -214,8 +214,16 @@ void TreeView::paint(PaintContext& ctx) {
         if (r.expandable)
             ctx.glyphs.draw_text(font, std::string(r.expanded ? kExpanded : kCollapsed), x, baseline, th.dim_text);
         const float label_x = x + std::round(m.cell_width * 1.6F);
+        render::Color color = r.current ? th.tab_active_text : th.sidebar_text;
+        switch (r.decoration) {
+            case TreeDecoration::kNone: break;
+            case TreeDecoration::kModified: color = th.git_modified; break;
+            case TreeDecoration::kAdded: color = th.git_added; break;
+            case TreeDecoration::kIgnored: color = th.git_ignored; break;
+            case TreeDecoration::kConflict: color = th.git_conflict; break;
+        }
         ctx.glyphs.draw_text(font, fit_text(*measurer_, r.label, b.right() - label_x - m.cell_width), label_x, baseline,
-                             r.current ? th.tab_active_text : th.sidebar_text);
+                             color);
     }
     ctx.renderer.pop_clip();
 }

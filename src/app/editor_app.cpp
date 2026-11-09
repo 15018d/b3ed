@@ -24,6 +24,7 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
     index_ = std::make_unique<FileIndex>([p = platform_] { p->wake(); });
     search_ = std::make_unique<ProjectSearch>([p = platform_] { p->wake(); });
     syntax_ = std::make_unique<syntax::SyntaxService>([p = platform_] { p->wake(); });
+    git_ = std::make_unique<git::GitService>([p = platform_] { p->wake(); });
     layout_->find_panel().on_query_changed = [this] { update_find(true); };
     settings_changed_ = settings_->on_change().connect(
         [this](const std::vector<std::string>& keys) { apply_settings(keys); });
@@ -150,6 +151,7 @@ void EditorApp::on_window_focus(bool gained) {
         if (project_) project_->refresh();
         index_dirty_ = true;
         for (const auto& b : workspace_.buffers()) check_external_change(*b);
+        git_refresh();  // коммит, checkout, git add в терминале
     } else {
         // Без фокуса окна каретка не мигает (процессор спит) и не рисуется.
         focus_before_blur_ = host_->focus();
@@ -221,6 +223,8 @@ void EditorApp::after_events() {
         if (auto error = session_->take_error()) set_status("Session not saved: " + *error, true);
     }
     drain_project_search();
+    git_poll();
+    git_update(Clock::now());
     for (auto& [id, h] : highlighters_)
         (void)h->poll();  // готовый разбор → перерисовка через ревизию
     if (layout_->find_panel().visible())
@@ -270,6 +274,8 @@ std::optional<std::chrono::milliseconds> EditorApp::next_timeout() const {
     };
     earliest(workspace_.next_auto_save());
     earliest(session_due_);
+    earliest(git_diff_due_);
+    earliest(git_blame_due_);
     if (confirm_) earliest(confirm_->at + kConfirmWindow);
     if (!at) return std::nullopt;  // спим до события
     const auto now = Clock::now();
@@ -408,8 +414,17 @@ void EditorApp::update_status_bar() {
         if (const auto it = highlighters_.find(b->id()); it != highlighters_.end())
             language = std::string(it->second->language().spec().name);
     }
+    // Blame текущей строки (git) — первым справа, не длиннее kMaxBlame символов.
+    constexpr std::size_t kMaxBlame = 60;
+    std::string blame = git_blame_text();
+    if (utf8::length(blame) > kMaxBlame) {
+        std::size_t cut = 0;
+        for (std::size_t n = 0; n < kMaxBlame - 1; ++n) cut += utf8::decode(blame, cut).len;
+        blame = blame.substr(0, cut) + "…";
+    }
+    if (!blame.empty()) blame += "   ";
     std::string right = std::format(
-        "{}{}{} {}   {}{}   {}   {}   {:.1f} ms", auto_save, c.word_wrap_active() ? "Wrap   " : "",
+        "{}{}{}{} {}   {}{}   {}   {}   {:.1f} ms", blame, auto_save, c.word_wrap_active() ? "Wrap   " : "",
         indent.use_tabs ? "Tabs:" : "Spaces:", indent.width, to_string(doc.encoding()),
         doc.has_bom() ? " BOM" : "", to_string(doc.line_ending()), language, frame_ms_);
     layout_->status_bar().set(std::move(left), message, std::move(right), error);

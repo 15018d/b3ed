@@ -59,6 +59,43 @@ void EditorView::paint_gutter(render::Renderer& r, std::size_t first, std::size_
     }
 }
 
+void EditorView::set_line_changes(std::vector<LineChange> changes) {
+    if (changes == changes_) return;
+    changes_ = std::move(changes);
+    ++revision_;
+}
+
+void EditorView::paint_line_changes(render::Renderer& r, std::size_t first, std::size_t last) {
+    if (changes_.empty()) return;
+    const float cell = measurer_->cell_width();
+    const float w = std::max(2.0F, std::round(cell * 0.35F));
+    const float x = bounds_.x + gutter_width() - std::round(cell * 1.1F);
+    const std::size_t lines = controller_->document().text().line_count();
+    const auto top_of = [&](std::size_t line) {
+        if (line >= lines) return controller_->line_top(lines - 1) + measurer_->line_height() - controller_->scroll_y();
+        return controller_->line_top(line) - controller_->scroll_y();
+    };
+    auto it = std::ranges::lower_bound(changes_, first, std::less<>{},
+                                       [](const LineChange& c) { return c.line + std::max<std::size_t>(c.count, 1); });
+    for (; it != changes_.end() && it->line <= last + 1; ++it) {
+        if (it->kind == LineChange::Kind::kDeleted) {
+            // Удалённые строки — треугольник на границе строк.
+            const float y = bounds_.y + top_of(it->line);
+            const int h = std::max(6, static_cast<int>(std::round(cell * 0.9F)));
+            for (int i = 0; i < h / 2; ++i) {
+                const auto fi = static_cast<float>(i);
+                r.fill_rect({x, y - (static_cast<float>(h) / 2) + fi, w + (fi * 1.2F), static_cast<float>(h) - (2 * fi)},
+                            theme_.diff_deleted);
+            }
+            continue;
+        }
+        const float y0 = bounds_.y + top_of(it->line);
+        const float y1 = bounds_.y + top_of(it->line + it->count);
+        r.fill_rect({x, y0, w, std::max(1.0F, y1 - y0)},
+                    it->kind == LineChange::Kind::kAdded ? theme_.diff_added : theme_.diff_modified);
+    }
+}
+
 void EditorView::paint_highlights(render::Renderer& r, const LineLayout& layout, const Row& row) {
     const auto& hl = controller_->highlights();
     const std::size_t row_start = row.ls + row.rs;
@@ -102,6 +139,7 @@ void EditorView::paint(render::Renderer& r, bool caret_visible) {
     r.fill_rect(area, theme_.background);
     if (options_.gutter) {
         paint_gutter(r, first, last);
+        paint_line_changes(r, first, last);
     } else {
         r.fill_rect({bounds_.x, bounds_.y, area.x - bounds_.x, bounds_.h}, theme_.background);
     }

@@ -10,6 +10,7 @@ add_executable(b3ed_tests
   core/find_test.cpp
   core/fuzzy_test.cpp
   core/json_test.cpp
+  core/line_diff_test.cpp
   core/log_test.cpp
   core/piece_tree_test.cpp
   core/regex_test.cpp
@@ -22,6 +23,7 @@ add_executable(b3ed_tests
   core/utf8_test.cpp
   platform/file_watcher_test.cpp
   platform/fs_test.cpp
+  platform/process_test.cpp
   syntax/highlighter_test.cpp
   workspace/auto_save_test.cpp
   workspace/buffer_test.cpp
@@ -30,6 +32,7 @@ add_executable(b3ed_tests
   workspace/session_test.cpp
   workspace/document_file_test.cpp
   workspace/file_ops_test.cpp
+  workspace/git_test.cpp
 )
 target_link_libraries(b3ed_tests PRIVATE b3ed_core b3ed_platform b3ed_workspace b3ed_config b3ed_syntax doctest::doctest)
 b3ed_set_warnings(b3ed_tests)

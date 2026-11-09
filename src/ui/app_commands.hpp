@@ -93,6 +93,12 @@
     X(FileCopyRelativePath, "file.copy_relative_path", "File: Copy Relative Path")  \
     X(FileFindInFolder, "file.find_in_folder", "File: Find in Folder...")           \
     X(SidebarContextMenu, "sidebar.context_menu", "Side Bar: Context Menu")         \
+    /* git */                                                                       \
+    X(GitNextChange, "git.next_change", "Git: Next Change")                         \
+    X(GitPreviousChange, "git.previous_change", "Git: Previous Change")             \
+    X(GitRevertChange, "git.revert_change", "Git: Revert Change")                   \
+    X(GitBlameFile, "git.blame_file", "Git: Blame File")                            \
+    X(GitRefresh, "git.refresh", "Git: Refresh")                                    \
     /* боковая панель (активны, пока она в фокусе) */                               \
     X(SidebarNext, "sidebar.select_next", "Side Bar: Select Next")                  \
     X(SidebarPrevious, "sidebar.select_previous", "Side Bar: Select Previous")      \

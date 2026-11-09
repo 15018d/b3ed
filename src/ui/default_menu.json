@@ -105,6 +105,14 @@
         { "caption": "Move File Up", "command": "app.move_file_to_group", "args": { "direction": "up" } },
         { "caption": "Move File Down", "command": "app.move_file_to_group", "args": { "direction": "down" } },
     ] },
+    { "id": "git", "caption": "Git", "children": [
+        { "caption": "Next Change", "command": "git.next_change" },
+        { "caption": "Previous Change", "command": "git.previous_change" },
+        { "caption": "Revert Change", "command": "git.revert_change" },
+        { "caption": "-" },
+        { "caption": "Blame File", "command": "git.blame_file" },
+        { "caption": "Refresh", "command": "git.refresh" },
+    ] },
     { "id": "preferences", "caption": "Preferences", "children": [
         { "caption": "Settings", "command": "app.open_settings" },
         { "caption": "Settings — Default", "command": "app.open_default_settings" },

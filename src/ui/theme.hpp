@@ -68,6 +68,14 @@ struct EditorTheme {
     render::Color tab_active_text = render::Color::rgb(0xDFE1E5);
     render::Color tab_accent = render::Color::rgb(0x548AF7);  // полоска активной вкладки в группе с фокусом
     render::Color tab_separator = render::Color::rgb(0x393B40);
+    // Изменения относительно git: полоски в гаттере и имена в дереве
+    render::Color diff_added = render::Color::rgb(0x549159);
+    render::Color diff_modified = render::Color::rgb(0x375FAD);
+    render::Color diff_deleted = render::Color::rgb(0xC94F4F);
+    render::Color git_modified = render::Color::rgb(0x6CA6E0);
+    render::Color git_added = render::Color::rgb(0x73BD79);
+    render::Color git_ignored = render::Color::rgb(0x6F737A);
+    render::Color git_conflict = render::Color::rgb(0xE06C75);
     // Боковая панель
     render::Color sidebar_background = render::Color::rgb(0x2B2D30);
     render::Color sidebar_text = render::Color::rgb(0xBCBEC4);

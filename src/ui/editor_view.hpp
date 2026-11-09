@@ -6,7 +6,10 @@
 // выделения, текст, каретки, композиция IME. Состояние берёт у EditorController
 // и ничего в нём не меняет, кроме размера области просмотра.
 
+#include <cstdint>
 #include <vector>
+
+#include "core/line_diff.hpp"
 
 #include "core/text_style.hpp"
 #include "render/renderer.hpp"
@@ -42,12 +45,17 @@ public:
     void set_styler(TextStyler* styler) noexcept { styler_ = styler; }
     TextStyler* styler() const noexcept { return styler_; }
     const EditorTheme& theme() const noexcept { return theme_; }
+    // Изменённые строки (относительно git) — полоски в гаттере; по возрастанию строк.
+    void set_line_changes(std::vector<LineChange> changes);
+    const std::vector<LineChange>& line_changes() const noexcept { return changes_; }
+    std::uint64_t revision() const noexcept { return revision_; }
 
     void paint(render::Renderer& r, bool caret_visible);
 
 private:
     float gutter_width() const;
     void paint_gutter(render::Renderer& r, std::size_t first, std::size_t last);
+    void paint_line_changes(render::Renderer& r, std::size_t first, std::size_t last);
 
     // Визуальный ряд строки на экране: байты строки [ls, le), ряда — [ls+rs, ls+re).
     struct Row {
@@ -72,6 +80,8 @@ private:
     EditorTheme theme_;
     TextStyler* styler_ = nullptr;
     std::vector<StyleSpan> spans_;  // раскраска видимого диапазона (переиспользуется)
+    std::vector<LineChange> changes_;
+    std::uint64_t revision_ = 0;  // растёт при смене отметок — перерисовать
     render::Rect bounds_;
 };
 

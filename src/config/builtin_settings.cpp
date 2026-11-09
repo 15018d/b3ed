@@ -80,6 +80,17 @@ const SettingsSchema& builtin_schema() {
                .description = "Open/Save dialogs: \"native\" (system dialog; falls back to the built-in one when\n"
                               "unavailable) or \"builtin\" (keyboard-driven path picker inside the window).",
                .choices = {"native", "builtin"}});
+        s.add({.key = "git",
+               .default_value = true,
+               .description = "Use the installed git command: changed lines in the gutter, blame of the current line in\n"
+                              "the status bar, file status colors in the side bar. Read-only: b3ed never changes the repository."});
+        s.add({.key = "git_diff_base",
+               .default_value = "index",
+               .description = "Gutter changes are against \"index\" (staged version, like Sublime Text) or \"head\" (last commit).",
+               .choices = {"index", "head"}});
+        s.add({.key = "git_blame_status_bar",
+               .default_value = true,
+               .description = "Show the author, date and commit message of the current line in the status bar."});
         s.add({.key = "hot_exit",
                .default_value = true,
                .description = "Keep unsaved changes (including untitled files) across restarts: quitting does not\n"

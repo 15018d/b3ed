@@ -57,6 +57,7 @@
 #include "ui/widget.hpp"
 #include "workspace/file_index.hpp"
 #include "workspace/file_ops.hpp"
+#include "workspace/git.hpp"
 #include "workspace/project_search.hpp"
 #include "workspace/project_tree.hpp"
 #include "workspace/session.hpp"
@@ -444,6 +445,29 @@ private:
     std::string for_status_bar(std::string msg) const;
     int save_screenshot(const std::filesystem::path& path) const;
 
+    // ================================================================ git (app_git.cpp)
+    bool git_enabled() const;
+    // Начать отслеживать буфер (файл в репозитории): исходный текст в git — в фоне.
+    void git_track(const Buffer& b, bool force = false);
+    void git_forget(std::uint64_t buffer);
+    // Всё заново: исходные тексты открытых файлов и статус папки (фокус, изменения в .git).
+    void git_refresh();
+    void git_request_status();
+    void git_poll();                                // результаты фонового git
+    void git_update(Clock::time_point now);         // отметки изменений и blame (с задержкой)
+    void git_apply_changes(const Buffer& b);        // отметки — всем видам буфера
+    // Отметки буфера, актуальные для текущего текста (досчитать сейчас, если устарели);
+    // nullptr — файл не в git или исходник ещё не пришёл (сообщение — в строке состояния).
+    const std::vector<LineChange>* git_current_changes(const Buffer& b);
+    std::string git_blame_text() const;             // для строки состояния
+    ui::TreeDecoration git_decoration(const std::filesystem::path& path) const;
+    std::vector<std::filesystem::path> git_watch_dirs() const;
+    void git_goto_change(int direction);
+    void git_revert_change();
+    void git_blame_file();
+    void git_open_blame_view(const Buffer& b);
+    void register_git_commands();
+
     struct Confirm {
         std::string what;  // что подтверждается: "quit", "close_all", "close:<id буфера>"
         Clock::time_point at;
@@ -456,6 +480,7 @@ private:
     // Когда перестраивать строки дерева.
     struct SidebarKey {
         std::uint64_t revision = 0;
+        std::uint64_t git_revision = 0;
         const ProjectTree* tree = nullptr;
         std::filesystem::path active;
         friend bool operator==(const SidebarKey&, const SidebarKey&) = default;
@@ -568,6 +593,29 @@ private:
     ui::SettingsContext settings_context_{*settings_};
     ui::StateContext state_context_;
     ui::ContextChain contexts_;
+
+    // ---- git
+    std::unique_ptr<git::GitService> git_;
+    struct GitBuffer {
+        std::optional<std::string> base;  // текст в git; nullopt — нет (новый файл) или ещё не пришёл
+        bool base_known = false;
+        std::optional<std::uint64_t> diff_version;  // версия документа, для которой посчитаны отметки
+        std::vector<LineChange> changes;
+        std::vector<git::BlameLine> blame;
+        std::optional<std::uint64_t> blame_version;
+        std::optional<std::uint64_t> blame_requested;
+        std::filesystem::path git_dir;  // <корень>/.git — наблюдать (индекс, HEAD); пусто — не каталог
+    };
+    std::unordered_map<std::uint64_t, GitBuffer> git_buffers_;
+    // Статус папки: точные пути (файлы и их каталоги-предки) и целые поддеревья (игнорируемые,
+    // неотслеживаемые каталоги).
+    std::map<std::filesystem::path, ui::TreeDecoration> git_marks_;
+    std::vector<std::pair<std::filesystem::path, ui::TreeDecoration>> git_subtrees_;
+    std::uint64_t git_status_revision_ = 0;
+    std::filesystem::path git_project_dir_;  // .git папки проекта (пусто — нет)
+    std::optional<Clock::time_point> git_diff_due_;   // пересчёт отметок после правок
+    std::optional<Clock::time_point> git_blame_due_;  // blame — после паузы в наборе
+    std::optional<std::uint64_t> git_blame_view_;     // открыть вид blame, когда он придёт
 
     // ---- сессия (nullptr — без неё: --no-session или её ведёт другое окно)
     std::optional<fs::FileLock> session_lock_;  // переживает писателя
