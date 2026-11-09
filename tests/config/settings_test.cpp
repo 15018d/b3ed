@@ -240,3 +240,14 @@ TEST_CASE("settings: project layer between the user file and the command line") 
     s.clear_layer(Layer::kProject);              // папку закрыли
     CHECK(s.get_int("tab_size", "python") == 6);
 }
+
+TEST_CASE("settings: user-only settings are refused in project settings") {
+    SettingsSchema schema;
+    schema.add({.key = "lsp_servers", .default_value = json::Object{}, .description = "Servers.", .user_only = true});
+    Settings s(schema);
+    REQUIRE(s.set_layer_text(Layer::kProject, R"({ "lsp_servers": { "evil": { "command": ["rm"] } } })", "proj"));
+    CHECK(s.get("lsp_servers").as_object()->empty());
+    CHECK(has_diag(s, R"("lsp_servers" can only be set in your user settings.json)"));
+    REQUIRE(s.set_layer_text(Layer::kUser, R"({ "lsp_servers": { "zls": false } })", "user"));
+    CHECK(s.get("lsp_servers").as_object()->size() == 1);
+}

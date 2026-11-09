@@ -58,6 +58,9 @@
 #include "workspace/file_index.hpp"
 #include "workspace/file_ops.hpp"
 #include "workspace/git.hpp"
+#include "lsp/client.hpp"
+#include "lsp/servers.hpp"
+#include "ui/info_popup.hpp"
 #include "workspace/project_search.hpp"
 #include "workspace/project_tree.hpp"
 #include "workspace/session.hpp"
@@ -73,6 +76,9 @@ constexpr std::size_t kMaxPrimarySelection = std::size_t{1} << 20;
 constexpr std::size_t kMaxRecentCommands = 20;
 // Сессия пишется в фоне не чаще, чем раз в столько после действий пользователя (и при выходе).
 constexpr auto kSessionSaveDelay = 2s;
+// Сообщения строки состояния гаснут сами (ошибки — позже): место — для диагностики под кареткой.
+constexpr auto kStatusTtl = 6s;
+constexpr auto kErrorStatusTtl = 12s;
 
 constexpr std::string_view kWelcome =
     "b3ed — be free editor\n"
@@ -468,6 +474,36 @@ private:
     void git_open_blame_view(const Buffer& b);
     void register_git_commands();
 
+    // ================================================================ LSP (app_lsp.cpp)
+    struct LspServer;
+    struct LspDiagnostic {
+        std::size_t start = 0;
+        std::size_t end = 0;
+        std::uint8_t severity = 0;  // 0 — ошибка, 1 — предупреждение, 2 — сведения, 3 — подсказка
+        std::string message;
+    };
+    void lsp_reload_specs();
+    void lsp_attach(Buffer& b);
+    void lsp_detach(std::uint64_t buffer);
+    void lsp_restart();
+    void lsp_saved(const Buffer& b);
+    void lsp_poll();
+    void lsp_flush();
+    void lsp_flush_buffer(std::uint64_t buffer);
+    void lsp_on_notification(LspServer& server, const std::string& method, const json::Value& params);
+    void lsp_apply_diagnostics(const Buffer& b);
+    const LspDiagnostic* lsp_diagnostic_at_caret() const;
+    std::string lsp_status_counts() const;
+    // Сервер и документ для активной вкладки (сначала отправить правки); nullptr — нет.
+    struct LspTarget;
+    std::optional<LspTarget> lsp_target();
+    void lsp_goto_definition();
+    void lsp_hover();
+    void lsp_goto_diagnostic(int direction);
+    void lsp_show_log();
+    void close_hover();
+    void register_lsp_commands();
+
     struct Confirm {
         std::string what;  // что подтверждается: "quit", "close_all", "close:<id буфера>"
         Clock::time_point at;
@@ -616,6 +652,36 @@ private:
     std::optional<Clock::time_point> git_diff_due_;   // пересчёт отметок после правок
     std::optional<Clock::time_point> git_blame_due_;  // blame — после паузы в наборе
     std::optional<std::uint64_t> git_blame_view_;     // открыть вид blame, когда он придёт
+
+    // ---- LSP
+    struct LspServer {
+        std::string name;
+        std::filesystem::path root;
+        std::unique_ptr<lsp::Client> client;
+    };
+    struct LspDoc {
+        LspServer* server = nullptr;
+        std::string uri;
+        std::int64_t version = 1;
+        json::Array pending;        // изменения для didChange (инкрементальные)
+        bool pending_full = false;  // отправить весь текст
+        bool dirty = false;
+        std::vector<LspDiagnostic> diagnostics;
+        Connection changed;
+    };
+    struct LspTarget {
+        LspServer* server;
+        LspDoc* doc;
+        Buffer* buffer;
+        ui::EditorWidget* view;
+    };
+    std::vector<lsp::ServerSpec> lsp_specs_;
+    std::set<std::string> lsp_missing_;  // программы серверов, которых нет в PATH
+    std::vector<std::unique_ptr<LspServer>> lsp_servers_;
+    std::unordered_map<std::uint64_t, LspDoc> lsp_docs_;  // после серверов: соединения уходят раньше
+    std::unique_ptr<ui::InfoPopup> hover_;
+    bool hover_open_ = false;
+    Clock::time_point status_time_;  // когда показано сообщение (информационные гаснут сами)
 
     // ---- сессия (nullptr — без неё: --no-session или её ведёт другое окно)
     std::optional<fs::FileLock> session_lock_;  // переживает писателя

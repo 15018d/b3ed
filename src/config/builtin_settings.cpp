@@ -91,6 +91,16 @@ const SettingsSchema& builtin_schema() {
         s.add({.key = "git_blame_status_bar",
                .default_value = true,
                .description = "Show the author, date and commit message of the current line in the status bar."});
+        s.add({.key = "lsp",
+               .default_value = true,
+               .description = "Start language servers for diagnostics, go to definition and hover — built-in ones\n"
+                              "(clangd, pyright, rust-analyzer, gopls, ...) when they are installed (found in PATH)."});
+        s.add({.key = "lsp_servers",
+               .default_value = json::Object{},
+               .description = "Language servers in addition to or instead of the built-in ones: { \"clangd\": { \"command\":\n"
+                              "[\"clangd\", \"--background-index\"] }, \"pyright\": false, \"zls\": { \"command\": [\"zls\"],\n"
+                              "\"languages\": [\"zig\"], \"root_markers\": [\"build.zig\"] } }. User settings only.",
+               .user_only = true});
         s.add({.key = "hot_exit",
                .default_value = true,
                .description = "Keep unsaved changes (including untitled files) across restarts: quitting does not\n"

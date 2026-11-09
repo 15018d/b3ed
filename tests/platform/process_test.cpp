@@ -4,6 +4,9 @@
 #include <doctest/doctest.h>
 
 #include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <optional>
 #include <stop_token>
 #include <string>
 #include <thread>
@@ -68,5 +71,55 @@ TEST_CASE("process: large input and output do not deadlock, limits, cancel, miss
     auto ignored = run_process({.argv = {"true"}}, big);
     REQUIRE(ignored);
     CHECK(ignored->exit_code == 0);
+}
+#endif
+
+#ifndef _WIN32
+TEST_CASE("process: long-lived process with callbacks") {
+    std::mutex m;
+    std::condition_variable cv;
+    std::string out;
+    std::string err;
+    std::optional<int> exit_code;
+    auto p = Process::start(
+        {.argv = {"sh", "-c", "while read line; do echo \"got $line\"; echo e >&2; done; exit 5"}},
+        [&](std::string_view d) {
+            const std::scoped_lock lock(m);
+            out += d;
+            cv.notify_all();
+        },
+        [&](std::string_view d) {
+            const std::scoped_lock lock(m);
+            err += d;
+        },
+        [&](int code) {
+            const std::scoped_lock lock(m);
+            exit_code = code;
+            cv.notify_all();
+        });
+    REQUIRE(p);
+    REQUIRE((*p)->write("one\ntwo\n"));
+    {
+        std::unique_lock lock(m);
+        cv.wait_for(lock, std::chrono::seconds(5), [&] { return out.find("got two\n") != std::string::npos; });
+        CHECK(out == "got one\ngot two\n");
+    }
+    (*p)->close_stdin();
+    {
+        std::unique_lock lock(m);
+        cv.wait_for(lock, std::chrono::seconds(5), [&] { return exit_code.has_value(); });
+        CHECK(exit_code == 5);
+        CHECK(err == "e\ne\n");
+    }
+    CHECK_FALSE((*p)->running());
+
+    // Процесс, который не завершается сам, убивается деструктором (без зависания).
+    auto sleeper = Process::start({.argv = {"sleep", "30"}}, nullptr, nullptr, nullptr);
+    REQUIRE(sleeper);
+    CHECK((*sleeper)->running());
+    const auto t0 = std::chrono::steady_clock::now();
+    sleeper->reset();
+    CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(3));
+    CHECK_FALSE(Process::start({.argv = {"b3ed-no-such-program"}}, nullptr, nullptr, nullptr));
 }
 #endif

@@ -96,6 +96,35 @@ void EditorView::paint_line_changes(render::Renderer& r, std::size_t first, std:
     }
 }
 
+void EditorView::paint_underlines(render::Renderer& r, const LineLayout& layout, const Row& row, float y_in_line) {
+    const auto& lines = controller_->underlines();
+    if (lines.empty()) return;
+    const std::size_t row_start = row.ls + row.rs;
+    const std::size_t row_end = row.ls + row.re;
+    const float cell = measurer_->cell_width();
+    const float t = std::max(1.0F, std::round(cell * 0.11F));  // толщина
+    const float step = std::max(2.0F, std::round(cell * 0.25F));
+    for (const EditorController::Underline& u : lines) {
+        // Пустой диапазон (место ошибки) — подчеркнуть один символ.
+        const std::size_t end = u.range.end > u.range.start ? u.range.end : u.range.start + 1;
+        if (end <= row_start || u.range.start > row_end || (u.range.start == row_end && !row.last)) continue;
+        const float a = layout.x_of(std::clamp(u.range.start, row_start, row.le) - row.ls);
+        float b = layout.x_of(std::min({end, row.le, row_end}) - row.ls);
+        if (b <= a) b = a + cell;  // в конце строки — хотя бы ячейка
+        render::Color c = theme_.diag_error;
+        if (u.kind == 1) c = theme_.diag_warning;
+        if (u.kind == 2) c = theme_.diag_info;
+        if (u.kind >= 3) c = theme_.diag_hint;
+        // Волна: короткие отрезки поочерёдно выше и ниже.
+        const float y = row.top + y_in_line;
+        const auto segments = static_cast<int>(std::ceil((b - a) / step));
+        for (int i = 0; i < segments; ++i) {
+            const float x = a + (static_cast<float>(i) * step);
+            r.fill_rect({row.shift + x, y + ((i % 2 == 0) ? 0.0F : t), std::min(step, b - x), t}, c);
+        }
+    }
+}
+
 void EditorView::paint_highlights(render::Renderer& r, const LineLayout& layout, const Row& row) {
     const auto& hl = controller_->highlights();
     const std::size_t row_start = row.ls + row.rs;
@@ -203,6 +232,7 @@ void EditorView::paint(render::Renderer& r, bool caret_visible) {
             const float min_x = std::max(row_x0, sx + row_x0 - (row > 0 ? wrap.indent : 0) - (m.cell_width * 4));
             const float max_x = std::min(row_x1, sx + row_x0 + area.w);
             paint_glyphs(layout, geom, min_x, max_x, baseline_in_line);
+            paint_underlines(r, layout, geom, baseline_in_line + std::round(m.descent * 0.6F));
 
             // 5) Каретки этого ряда.
             if (caret_visible) {

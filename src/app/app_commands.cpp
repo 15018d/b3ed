@@ -30,6 +30,7 @@ void EditorApp::register_app_commands() {
     register_sidebar_commands();
     register_file_ops_commands();
     register_git_commands();
+    register_lsp_commands();
     // Все имена из списка должны получить обработчик (проверка при старте).
 #define B3ED_CHECK(id, n, t) \
     B3ED_VERIFY_MSG(registry_.find(n) != nullptr, "app command without a handler: " n);

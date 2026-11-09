@@ -419,6 +419,20 @@ git_repo "$WORK/git_next" g.txt '1\n2\n3\n4\n5\n6\n7\n8\n' '1\n2\n3\n4\n5\n6\nse
 tabs git_next '' 'g.txt' sleep:2 ctrl+Home alt+F5 'text:!' ctrl+s sleep:0.3 &&
     expect_tab git_next g.txt '1\n2\n3\n4\n5\n6\n!seven\n8\n' && finish git_next ctrl+q
 
+# ---- языковой сервер (clangd, если установлен): правка до перехода — сервер видит текущий текст
+if command -v clangd >/dev/null; then
+    mkdir -p "$WORK/lsp_definition" &&
+        printf 'int sq(int x) { return x; }\nint main(void) { return sq(2); }\n' > "$WORK/lsp_definition/m.c"
+    # Вставили строку сверху (инкрементальная правка), F12 на вызове sq — к определению (строка 2).
+    tabs lsp_definition '' 'm.c' sleep:3 ctrl+Home Return Up 'text:int pad;' sleep:1 \
+        ctrl+End Up Home Right Right Right Right Right Right Right Right Right Right Right Right \
+        Right Right Right Right Right Right Right Right Right Right Right Right F12 sleep:1.5 text:X ctrl+s sleep:0.5 &&
+        expect_tab lsp_definition m.c 'int pad;\nint Xsq(int x) { return x; }\nint main(void) { return sq(2); }\n' &&
+        finish lsp_definition ctrl+q
+else
+    echo "skip lsp_definition: clangd is not installed"
+fi
+
 # ---- перетаскивание вкладок мышью (окно 1200×800; вкладки — в полосе на y≈52, шириной ~88 px)
 # Вторую вкладку — к правому краю: новый сплит справа с ней; первая остаётся слева.
 tabs tab_drag_split '' 'p.txt q.txt' drag:120,52,1150,400 sleep:0.3 text:Q ctrl+s ctrl+1 text:P ctrl+s sleep:0.3 &&

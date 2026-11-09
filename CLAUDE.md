@@ -97,6 +97,7 @@ tools/e2e/run.sh build/tsan/src/app/b3ed    # e2e на TSan-сборке (дол
 | Язык подсветки | `b3ed_grammar(...)` в `cmake/DependenciesSyntax.cmake` (SHA-256 архива) + встраивание запросов в `src/syntax/CMakeLists.txt` + `LanguageSpec` в `src/syntax/language.cpp` (id, имя, область `source.*` для `selector`); тест проверяет, что все запросы компилируются |
 | Зависимость | FetchContent с `URL_HASH SHA256=…` (подпись GPG — если проект подписывает), таблица в `docs/THIRD_PARTY.md` |
 | Сценарий e2e | `tools/e2e/run.sh`: `scenario` (один файл, сохранить и выйти), `tabs`/`live` + `expect_tab`/`expect_file` + `finish`; каждый запуск — с чистой сессией, `KEEP_SESSION=1 tabs имя '' ''` — перезапуск с восстановлением; мышь — шаг `drag:x1,y1,x2,y2` (пиксели окна) |
+| Языковой сервер | встроенный — `lsp::builtin_servers()` (`src/lsp/servers.cpp`); новая возможность LSP — запрос через `lsp_target()` в `app_lsp.cpp` + объявить её в capabilities клиента (`Client::start`) |
 | Внешняя программа | `platform::run_process` (без оболочки, в фоновом потоке, с отменой); git — по образцу `GitService` |
 | Что-то в сессии | модель и формат — `src/workspace/session.*` (`kFormatVersion` при несовместимой смене; каталоги сессий папок — `session_dir`); снятие/восстановление/переключение — `capture_session`/`restore_session`/`switch_session` в `EditorApp` |
 

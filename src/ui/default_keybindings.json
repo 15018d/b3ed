@@ -155,6 +155,12 @@
     { "keys": ["enter"], "command": "find.run_in_files", "context": [{ "key": "find_panel_mode", "operand": "in_files" }, { "key": "find_panel_has_focus" }] },
     { "keys": ["enter"], "command": "find.goto_result", "context": [{ "key": "view_is_find_results" }] },
 
+    // ---- language servers (as in VS Code)
+    { "keys": ["f12"], "command": "lsp.goto_definition" },
+    { "keys": ["ctrl+k", "ctrl+i"], "command": "lsp.hover" },
+    { "keys": ["f8"], "command": "lsp.next_diagnostic" },
+    { "keys": ["shift+f8"], "command": "lsp.previous_diagnostic" },
+
     // ---- git (as in VS Code)
     { "keys": ["alt+f5"], "command": "git.next_change" },
     { "keys": ["shift+alt+f5"], "command": "git.previous_change" },

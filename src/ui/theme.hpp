@@ -68,6 +68,11 @@ struct EditorTheme {
     render::Color tab_active_text = render::Color::rgb(0xDFE1E5);
     render::Color tab_accent = render::Color::rgb(0x548AF7);  // полоска активной вкладки в группе с фокусом
     render::Color tab_separator = render::Color::rgb(0x393B40);
+    // Диагностика языкового сервера: подчёркивания и счётчики
+    render::Color diag_error = render::Color::rgb(0xF75464);
+    render::Color diag_warning = render::Color::rgb(0xE0B060);
+    render::Color diag_info = render::Color::rgb(0x548AF7);
+    render::Color diag_hint = render::Color::rgb(0x6F737A);
     // Изменения относительно git: полоски в гаттере и имена в дереве
     render::Color diff_added = render::Color::rgb(0x549159);
     render::Color diff_modified = render::Color::rgb(0x375FAD);

@@ -21,6 +21,7 @@ add_executable(b3ed_tests
   core/text_nav_test.cpp
   core/text_position_test.cpp
   core/utf8_test.cpp
+  lsp/lsp_test.cpp
   platform/file_watcher_test.cpp
   platform/fs_test.cpp
   platform/process_test.cpp
@@ -34,7 +35,7 @@ add_executable(b3ed_tests
   workspace/file_ops_test.cpp
   workspace/git_test.cpp
 )
-target_link_libraries(b3ed_tests PRIVATE b3ed_core b3ed_platform b3ed_workspace b3ed_config b3ed_syntax doctest::doctest)
+target_link_libraries(b3ed_tests PRIVATE b3ed_core b3ed_platform b3ed_workspace b3ed_config b3ed_syntax b3ed_lsp doctest::doctest)
 b3ed_set_warnings(b3ed_tests)
 b3ed_link_sanitizer_support(b3ed_tests)
 add_test(NAME b3ed_tests COMMAND b3ed_tests)

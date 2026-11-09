@@ -93,6 +93,13 @@
     X(FileCopyRelativePath, "file.copy_relative_path", "File: Copy Relative Path")  \
     X(FileFindInFolder, "file.find_in_folder", "File: Find in Folder...")           \
     X(SidebarContextMenu, "sidebar.context_menu", "Side Bar: Context Menu")         \
+    /* языковые серверы */                                                          \
+    X(LspGotoDefinition, "lsp.goto_definition", "Go to Definition")                \
+    X(LspHover, "lsp.hover", "Show Hover")                                          \
+    X(LspNextDiagnostic, "lsp.next_diagnostic", "Next Problem")                    \
+    X(LspPreviousDiagnostic, "lsp.previous_diagnostic", "Previous Problem")        \
+    X(LspRestart, "lsp.restart", "LSP: Restart Language Servers")                   \
+    X(LspShowLog, "lsp.show_log", "LSP: Show Language Server Log")                  \
     /* git */                                                                       \
     X(GitNextChange, "git.next_change", "Git: Next Change")                         \
     X(GitPreviousChange, "git.previous_change", "Git: Previous Change")             \

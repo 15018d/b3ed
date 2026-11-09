@@ -279,6 +279,8 @@ void EditorApp::file_rename() {
             for (Buffer* b : workspace_.relocate(from, to)) {
                 attach_syntax(*b);
                 git_track(*b, true);
+                lsp_detach(b->id());  // другой путь — другой документ у сервера
+                lsp_attach(*b);
             }
             set_status(std::format("Renamed to {}", display_path(to)), false);
             return {};
@@ -416,6 +418,8 @@ void EditorApp::drop_tree_row(std::size_t row, std::size_t dir_row) {
     for (Buffer* b : workspace_.relocate(src, dst)) {
         attach_syntax(*b);
         git_track(*b, true);
+        lsp_detach(b->id());
+        lsp_attach(*b);
     }
     set_status(std::format("Moved to {}", display_path(dst)), false);
     touch_session();

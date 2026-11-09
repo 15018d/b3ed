@@ -244,6 +244,10 @@ void Settings::set_layer(Layer layer, const json::Object& values, std::string_vi
                                          : std::format(R"({}: unknown setting "{}" (did you mean "{}"?))", source, key, hint));
             continue;
         }
+        if (spec->user_only && layer == Layer::kProject) {
+            diags.push_back(std::format(R"({}: "{}" can only be set in your user settings.json)", source, key));
+            continue;
+        }
         if (const std::string problem = SettingsSchema::validate(*spec, value); !problem.empty()) {
             diags.push_back(std::format("{}: \"{}\": {}", source, key, problem));
             continue;

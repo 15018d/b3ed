@@ -10,6 +10,7 @@ add_library(b3ed_ui STATIC
   editor_widget.cpp
   find_panel.cpp
   font_measurer.cpp
+  info_popup.cpp
   keymap.cpp
   menu.cpp
   path_picker.cpp

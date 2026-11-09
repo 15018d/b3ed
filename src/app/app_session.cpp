@@ -301,6 +301,7 @@ void EditorApp::reload_font() {
 void EditorApp::set_status(std::string text, bool error) {
     status_ = std::move(text);
     status_error_ = error;
+    status_time_ = Clock::now();
     force_redraw_ = true;
 }
 

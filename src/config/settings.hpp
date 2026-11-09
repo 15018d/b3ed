@@ -46,6 +46,9 @@ struct SettingSpec {
     std::optional<double> max = std::nullopt;
     std::vector<std::string> choices = {};  // для строк-перечислений (пусто — любая строка)
     bool per_language = false;  // можно задать для языка: "[python]": { ... }
+    // Только в пользовательском файле (не в проекте): то, что запускает программы, —
+    // чужая папка не должна этого решать.
+    bool user_only = false;
 };
 // NOLINTEND(readability-redundant-member-init)
 

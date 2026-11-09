@@ -86,6 +86,16 @@ public:
     // Правки переносят их (задетые правкой — исчезают), как курсоры других видов.
     void set_highlights(std::vector<TextRange> ranges);
     const std::vector<TextRange>& highlights() const noexcept { return highlights_; }
+    // Волнистые подчёркивания (диагностика языкового сервера): правки сдвигают их, правка
+    // внутри — растягивает или сжимает (подчёркивание не пропадает от набора в нём).
+    struct Underline {
+        TextRange range;
+        std::uint8_t kind = 0;  // 0 — ошибка, 1 — предупреждение, 2 — сведения, 3 — подсказка
+        std::size_t tag = 0;    // номер у владельца (сообщение диагностики)
+        friend bool operator==(const Underline&, const Underline&) = default;
+    };
+    void set_underlines(std::vector<Underline> underlines);
+    const std::vector<Underline>& underlines() const noexcept { return underlines_; }
     void set_selections(SelectionSet sels);
     const EditorOptions& options() const noexcept { return options_; }
     void set_options(const EditorOptions& options);
@@ -196,6 +206,7 @@ private:
     WrapMap wrap_;
     SelectionSet sels_;
     std::vector<TextRange> highlights_;
+    std::vector<Underline> underlines_;
 
     float view_w_ = 0;
     float view_h_ = 0;

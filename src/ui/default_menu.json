@@ -105,6 +105,16 @@
         { "caption": "Move File Up", "command": "app.move_file_to_group", "args": { "direction": "up" } },
         { "caption": "Move File Down", "command": "app.move_file_to_group", "args": { "direction": "down" } },
     ] },
+    { "id": "code", "caption": "Code", "children": [
+        { "command": "lsp.goto_definition" },
+        { "command": "lsp.hover" },
+        { "caption": "-" },
+        { "command": "lsp.next_diagnostic" },
+        { "command": "lsp.previous_diagnostic" },
+        { "caption": "-" },
+        { "caption": "Restart Language Servers", "command": "lsp.restart" },
+        { "caption": "Language Server Log", "command": "lsp.show_log" },
+    ] },
     { "id": "git", "caption": "Git", "children": [
         { "caption": "Next Change", "command": "git.next_change" },
         { "caption": "Previous Change", "command": "git.previous_change" },

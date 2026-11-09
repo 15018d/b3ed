@@ -57,6 +57,21 @@ EditorController::EditorController(std::shared_ptr<Document> doc, TextMeasurer& 
         // Карту переноса обновляем при ЛЮБОЙ правке (и своей тоже)...
         wrap_.on_change(c.before, c.after, c.changes);
         if (!highlights_.empty()) map_highlights(c.changes);
+        // Подчёркивания: позиция внутри удалённого — к краю правки (начало — к её началу,
+        // конец — к концу вставки).
+        for (const TextChange& ch : c.changes) {
+            const std::size_t old_end = ch.offset + ch.old_length;
+            const auto map = [&](std::size_t p, bool end) {
+                const bool end_inside = end && p == ch.offset && p < old_end;  // конец у начала удаляемого
+                if (p <= ch.offset && !end_inside) return p;
+                if (p >= old_end) return p - ch.old_length + ch.new_length;
+                return end ? ch.offset + ch.new_length : ch.offset;
+            };
+            for (Underline& u : underlines_) {
+                u.range.start = map(u.range.start, false);
+                u.range.end = std::max(u.range.start, map(u.range.end, true));
+            }
+        }
         touch();
         // ...а курсоры переносим только для чужих правок (другой вид, плагин, перезагрузка):
         // свои операции ставят курсоры сами.
@@ -68,6 +83,12 @@ EditorController::EditorController(std::shared_ptr<Document> doc, TextMeasurer& 
 
 void EditorController::set_highlights(std::vector<TextRange> ranges) {
     highlights_ = std::move(ranges);
+    touch();
+}
+
+void EditorController::set_underlines(std::vector<Underline> underlines) {
+    if (underlines == underlines_) return;
+    underlines_ = std::move(underlines);
     touch();
 }
 

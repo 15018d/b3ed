@@ -79,6 +79,8 @@ void EditorApp::attach_syntax(Buffer& b) {
         for (ui::EditorWidget* v : views_of(b))
             v->controller().set_options(
                 editor_options_from_settings(b.document().text(), *settings_, known->second));
+        lsp_detach(b.id());  // другой язык — другой сервер
+        lsp_attach(b);
     }
 }
 
@@ -130,6 +132,7 @@ void EditorApp::apply_settings(const std::vector<std::string>& keys) {
         renderer_->set_text_contrast(static_cast<float>(settings_->get_number("text_contrast")));
     if (changed("auto_save") || changed("auto_save_delay")) configure_auto_save();
     if (changed("git") || changed("git_diff_base")) git_refresh();
+    if (changed("lsp") || changed("lsp_servers")) lsp_restart();
     if (changed("syntax_highlighting") || changed("file_associations"))
         for (const auto& b : workspace_.buffers()) attach_syntax(*b);
     if (changed("menu_bar")) layout_->set_menu_bar_visible(settings_->get_bool("menu_bar"));

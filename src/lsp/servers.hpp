@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#pragma once
+// Какие языковые серверы запускать: встроенные описания известных серверов (запускаются,
+// если программа установлена — найдена в PATH) поверх — пользовательская настройка
+// "lsp_servers" (только из пользовательского settings.json: чужая папка не должна
+// запускать программы):
+//
+//   "lsp_servers": {
+//       "clangd": { "command": ["clangd", "--background-index"] },   // изменить встроенный
+//       "pyright": false,                                            // отключить
+//       "zls": { "command": ["zls"], "languages": ["zig"], "root_markers": ["build.zig"] },
+//   }
+
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "core/json.hpp"
+
+namespace b3ed::lsp {
+
+// NOLINTBEGIN(readability-redundant-member-init): явные «= {}» нужны GCC для designated init
+struct ServerSpec {
+    std::string name = {};                    // "clangd"
+    std::vector<std::string> languages = {};  // id языков b3ed ("c", "cpp")
+    std::vector<std::string> command = {};    // argv
+    std::vector<std::string> root_markers = {};  // файлы, рядом с которыми — корень проекта
+    json::Value initialization_options = {};
+    // Id языка для LSP (languageId), если отличается от нашего: "cpp" → "cpp", "bash" → "shellscript".
+    std::vector<std::pair<std::string, std::string>> language_ids = {};
+};
+// NOLINTEND(readability-redundant-member-init)
+
+const std::vector<ServerSpec>& builtin_servers();
+
+// Встроенные + пользовательские (настройка "lsp_servers"); ошибки описания — в diagnostics.
+std::vector<ServerSpec> configured_servers(const json::Value& user_config, std::vector<std::string>& diagnostics);
+
+// Сервер для языка (первый подходящий из списка) — nullptr, если такого нет.
+const ServerSpec* server_for(const std::vector<ServerSpec>& servers, std::string_view language);
+
+// languageId для LSP.
+std::string lsp_language_id(const ServerSpec& spec, std::string_view language);
+
+// Корень проекта для файла: ближайший вверх каталог с одним из маркеров, не выше папки
+// проекта (folder); нет маркеров — папка проекта, без неё — каталог файла.
+std::filesystem::path find_root(const ServerSpec& spec, const std::filesystem::path& file,
+                                const std::optional<std::filesystem::path>& folder);
+
+}  // namespace b3ed::lsp

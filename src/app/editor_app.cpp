@@ -25,6 +25,7 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
     search_ = std::make_unique<ProjectSearch>([p = platform_] { p->wake(); });
     syntax_ = std::make_unique<syntax::SyntaxService>([p = platform_] { p->wake(); });
     git_ = std::make_unique<git::GitService>([p = platform_] { p->wake(); });
+    lsp_reload_specs();
     layout_->find_panel().on_query_changed = [this] { update_find(true); };
     settings_changed_ = settings_->on_change().connect(
         [this](const std::vector<std::string>& keys) { apply_settings(keys); });
@@ -98,6 +99,12 @@ int EditorApp::run() {
 
 void EditorApp::handle(const platform::Event& ev) {
     using namespace platform;
+    // Описание символа (hover) закрывается от любого нажатия — до кеймапа и виджетов (не от
+    // отпускания: иначе его закрыло бы отпускание клавиш, которыми его вызвали).
+    if (hover_open_) {
+        const auto* key = std::get_if<KeyEvent>(&ev);
+        if ((key && key->down) || std::holds_alternative<TextInputEvent>(ev)) close_hover();
+    }
     if (std::holds_alternative<KeyEvent>(ev) || std::holds_alternative<TextInputEvent>(ev) ||
         std::holds_alternative<MouseButtonEvent>(ev))
         host_->activity();
@@ -225,6 +232,8 @@ void EditorApp::after_events() {
     drain_project_search();
     git_poll();
     git_update(Clock::now());
+    lsp_poll();
+    lsp_flush();
     for (auto& [id, h] : highlighters_)
         (void)h->poll();  // готовый разбор → перерисовка через ревизию
     if (layout_->find_panel().visible())
@@ -275,6 +284,7 @@ std::optional<std::chrono::milliseconds> EditorApp::next_timeout() const {
     earliest(workspace_.next_auto_save());
     earliest(session_due_);
     earliest(git_diff_due_);
+    if (!status_.empty() && !confirm_) earliest(status_time_ + (status_error_ ? kErrorStatusTtl : kStatusTtl));
     earliest(git_blame_due_);
     if (confirm_) earliest(confirm_->at + kConfirmWindow);
     if (!at) return std::nullopt;  // спим до события
@@ -294,6 +304,10 @@ void EditorApp::on_timers() {
     }
     if (confirm_ && now - confirm_->at > kConfirmWindow) {
         confirm_.reset();
+        status_.clear();
+        force_redraw_ = true;
+    }
+    if (!status_.empty() && !confirm_ && now - status_time_ >= (status_error_ ? kErrorStatusTtl : kStatusTtl)) {
         status_.clear();
         force_redraw_ = true;
     }
@@ -380,8 +394,16 @@ void EditorApp::update_status_bar() {
     const ui::EditorController* active = active_editor();
     // Ошибка редактора (например, «нечего вставлять») важнее общего сообщения.
     const bool editor_error = active && !active->last_error().empty();
-    const std::string message = for_status_bar(editor_error ? active->last_error() : status_);
-    const bool error = editor_error || status_error_;
+    // Нет сообщения — диагностика языкового сервера под кареткой.
+    std::string message = for_status_bar(editor_error ? active->last_error() : status_);
+    bool diag_error = false;
+    if (message.empty()) {
+        if (const LspDiagnostic* d = lsp_diagnostic_at_caret()) {
+            message = d->message.substr(0, d->message.find('\n'));
+            diag_error = d->severity == 0;
+        }
+    }
+    const bool error = editor_error || (status_.empty() ? diag_error : status_error_);
     if (!view) {
         layout_->status_bar().set("", message, "", error);
         return;
@@ -423,6 +445,7 @@ void EditorApp::update_status_bar() {
         blame = blame.substr(0, cut) + "…";
     }
     if (!blame.empty()) blame += "   ";
+    if (const std::string counts = lsp_status_counts(); !counts.empty()) blame = counts + "   " + blame;
     std::string right = std::format(
         "{}{}{}{} {}   {}{}   {}   {}   {:.1f} ms", blame, auto_save, c.word_wrap_active() ? "Wrap   " : "",
         indent.use_tabs ? "Tabs:" : "Spaces:", indent.width, to_string(doc.encoding()),
