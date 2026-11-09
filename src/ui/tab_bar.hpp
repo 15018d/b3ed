@@ -6,7 +6,8 @@
 // × при наведении, прокрутка колесом при переполнении (активная — всегда видна).
 //
 // Мышь: левая кнопка — выбрать, по × или средней кнопкой — закрыть, двойной щелчок
-// по пустому месту — новый файл. Что это значит, решает владелец через колбэки.
+// по пустому месту — новый файл. Протянуть вкладку — перетаскивание: полоса сообщает
+// положение мыши (в координатах окна), а куда её можно бросить, решает владелец.
 
 #include <cstddef>
 #include <functional>
@@ -37,6 +38,16 @@ public:
     std::function<void(std::size_t)> on_select;
     std::function<void(std::size_t)> on_close;
     std::function<void()> on_new;
+    // Перетаскивание вкладки: on_drag — при каждом движении (мышь сдвинулась дальше
+    // порога), on_drop — при отпускании после перетаскивания.
+    std::function<void(std::size_t tab, float x, float y)> on_drag;
+    std::function<void(std::size_t tab, float x, float y)> on_drop;
+    bool dragging() const noexcept { return drag_ && drag_->active; }
+
+    // Куда встанет вкладка, брошенная в точке x: индекс 0..size() (между вкладками).
+    std::size_t insertion_index(float x) const;
+    // Полоса-маркер места вставки (для подсветки при перетаскивании).
+    render::Rect insertion_marker(std::size_t index) const;
 
     // Индекс вкладки под точкой окна (для тестов и контекстного меню).
     std::optional<std::size_t> tab_at(float x, float y) const;
@@ -45,6 +56,8 @@ public:
     void layout() override;
     void paint(PaintContext& ctx) override;
     bool on_mouse_down(const platform::MouseButtonEvent& e) override;
+    void on_mouse_drag(const platform::MouseMoveEvent& e) override;
+    void on_mouse_up(const platform::MouseButtonEvent& e) override;
     bool on_wheel(const platform::WheelEvent& e) override;
     void on_hover(const platform::MouseMoveEvent& e) override;
     void on_hover_leave() override;
@@ -69,6 +82,13 @@ private:
     float scroll_ = 0;
     std::optional<std::size_t> hover_;
     bool hover_close_ = false;
+    struct Drag {
+        std::size_t tab = 0;
+        float x = 0;  // где нажали
+        float y = 0;
+        bool active = false;  // мышь ушла дальше порога — это перетаскивание, а не щелчок
+    };
+    std::optional<Drag> drag_;
 };
 
 }  // namespace b3ed::ui

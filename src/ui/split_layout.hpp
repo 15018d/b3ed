@@ -23,6 +23,23 @@ namespace b3ed::ui {
 
 enum class SplitDirection : std::uint8_t { kLeft, kRight, kUp, kDown };
 
+// Форма раскладки (для сессии): дерево, листья — группы в порядке groups().
+struct SplitShape {
+    bool row = true;
+    std::vector<float> weights = {};          // NOLINT(readability-redundant-member-init): GCC, designated init
+    std::vector<SplitShape> children = {};  // NOLINT(readability-redundant-member-init): пусто — лист
+};
+
+// Куда бросить перетаскиваемую вкладку.
+struct TabDropTarget {
+    EditorGroup* group = nullptr;
+    // Край группы — новый сплит в эту сторону; nullopt — в саму группу.
+    std::optional<SplitDirection> split = std::nullopt;  // NOLINT(readability-redundant-member-init)
+    // Место в полосе вкладок (бросили на полосу); nullopt — в конец.
+    std::optional<std::size_t> index = std::nullopt;  // NOLINT(readability-redundant-member-init)
+    friend bool operator==(const TabDropTarget&, const TabDropTarget&) = default;
+};
+
 class SplitLayout final : public Widget {
 public:
     explicit SplitLayout(FontMeasurer& measurer);
@@ -38,10 +55,25 @@ public:
     // Сделать доли всех узлов равными.
     void equalize();
 
+    // ---- сессия
+    SplitShape shape() const;
+    // Восстановить раскладку: существующие группы занимают листья по порядку, недостающие
+    // создаются (on_group_created), лишние — убираются (они должны быть пусты). Доли,
+    // не совпадающие с числом детей, выравниваются. Возвращает groups().
+    std::vector<EditorGroup*> set_shape(const SplitShape& shape);
+
+    // ---- перетаскивание вкладок
+    // Цель в точке окна: полоса вкладок — место вставки; край группы (четверть со
+    // стороны ближайшей кромки) — сплит; середина — в группу. nullopt — мимо групп.
+    std::optional<TabDropTarget> drop_target(float x, float y) const;
+    // Подсветить цель (nullopt — убрать подсветку).
+    void set_drop_highlight(const std::optional<TabDropTarget>& target);
+
     // Новая группа создана — владелец настраивает её колбэки (заголовки, закрытие).
     std::function<void(EditorGroup&)> on_group_created;
 
     void layout() override;
+    void paint(PaintContext& ctx) override;
 
 private:
     struct Node {
@@ -59,6 +91,7 @@ private:
     void rebuild_splitters();
     void collect(const Node& n, std::vector<EditorGroup*>& out) const;
     float gap() const;
+    std::optional<render::Rect> highlight_rect(const TabDropTarget& t) const;
 
     FontMeasurer* measurer_;
     std::unique_ptr<Node> root_;
@@ -69,6 +102,7 @@ private:
         Splitter* widget;
     };
     std::vector<Border> borders_;
+    std::optional<TabDropTarget> highlight_;
 };
 
 }  // namespace b3ed::ui

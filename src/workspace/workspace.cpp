@@ -70,6 +70,12 @@ std::optional<std::filesystem::path> Workspace::pop_closed() {
     return std::nullopt;
 }
 
+void Workspace::set_closed(std::vector<std::filesystem::path> paths) {
+    closed_ = std::move(paths);
+    if (closed_.size() > kMaxClosed)
+        closed_.erase(closed_.begin(), closed_.end() - static_cast<std::ptrdiff_t>(kMaxClosed));
+}
+
 std::size_t Workspace::modified_count() const {
     return static_cast<std::size_t>(std::ranges::count_if(buffers_, [](const auto& b) { return b->is_modified(); }));
 }

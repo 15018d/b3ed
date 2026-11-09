@@ -6,6 +6,8 @@
   text:<строка>   набрать текст (Shift нажимается автоматически, где нужен)
   <сочетание>     нажать сочетание: ctrl+s, ctrl+alt+Down, shift+Tab, Return, F5
   sleep:<сек>     пауза
+  drag:x1,y1,x2,y2  протянуть левой кнопкой мыши из (x1, y1) в (x2, y2) — пиксели
+                  относительно окна с фокусом ввода (окна редактора)
 
 Нужны только libX11 и libXtst (есть в любой X11-системе, в т.ч. Xvfb и WSLg).
 """
@@ -30,6 +32,14 @@ x11.XAutoRepeatOff.argtypes = [ctypes.c_void_p]
 x11.XAutoRepeatOn.argtypes = [ctypes.c_void_p]
 xtst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
 xtst.XTestQueryExtension.argtypes = [ctypes.c_void_p] + [ctypes.POINTER(ctypes.c_int)] * 4
+xtst.XTestFakeMotionEvent.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_ulong]
+xtst.XTestFakeButtonEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
+x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+x11.XDefaultRootWindow.restype = ctypes.c_ulong
+x11.XGetInputFocus.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int)]
+x11.XTranslateCoordinates.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_int, ctypes.c_int,
+                                      ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
+                                      ctypes.POINTER(ctypes.c_ulong)]
 
 MODIFIERS = {"ctrl": "Control_L", "shift": "Shift_L", "alt": "Alt_L", "super": "Super_L"}
 STEP_DELAY = 0.02
@@ -106,9 +116,44 @@ def type_char(ch: str) -> None:
         send(shift, False)
 
 
+def window_origin() -> tuple[int, int]:
+    """Положение окна с фокусом ввода на экране (левый верхний угол клиентской области)."""
+    win = ctypes.c_ulong()
+    revert = ctypes.c_int()
+    x11.XGetInputFocus(display, ctypes.byref(win), ctypes.byref(revert))
+    if win.value <= 1:  # None / PointerRoot
+        sys.exit("xkeys: no window has the input focus")
+    x, y = ctypes.c_int(), ctypes.c_int()
+    child = ctypes.c_ulong()
+    x11.XTranslateCoordinates(display, win.value, x11.XDefaultRootWindow(display), 0, 0,
+                              ctypes.byref(x), ctypes.byref(y), ctypes.byref(child))
+    return x.value, y.value
+
+
+def move(x: int, y: int) -> None:
+    xtst.XTestFakeMotionEvent(display, -1, x, y, 0)
+    x11.XFlush(display)
+    time.sleep(STEP_DELAY)
+
+
+def drag(x1: int, y1: int, x2: int, y2: int) -> None:
+    ox, oy = window_origin()
+    move(ox + x1, oy + y1)
+    xtst.XTestFakeButtonEvent(display, 1, 1, 0)
+    x11.XFlush(display)
+    steps = 10  # промежуточные точки: как настоящая рука, а не прыжок
+    for i in range(1, steps + 1):
+        move(ox + x1 + (x2 - x1) * i // steps, oy + y1 + (y2 - y1) * i // steps)
+    xtst.XTestFakeButtonEvent(display, 1, 0, 0)
+    x11.XFlush(display)
+    time.sleep(STEP_DELAY)
+
+
 for step in sys.argv[1:]:
     if step.startswith("sleep:"):
         time.sleep(float(step[6:]))
+    elif step.startswith("drag:"):
+        drag(*(int(v) for v in step[5:].split(",")))
     elif step.startswith("text:"):
         for c in step[5:]:
             type_char(c)

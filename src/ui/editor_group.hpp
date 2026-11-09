@@ -25,8 +25,10 @@ class EditorGroup final : public Widget {
 public:
     explicit EditorGroup(FontMeasurer& measurer);
 
-    // Добавить редактор вкладкой справа от активной и сделать активным.
-    EditorWidget& add(std::unique_ptr<EditorWidget> editor);
+    // Добавить редактор вкладкой (по умолчанию — справа от активной) и сделать активным.
+    EditorWidget& add(std::unique_ptr<EditorWidget> editor, std::optional<std::size_t> index = std::nullopt);
+    // Переставить вкладку на место index (0..size(), в координатах до перестановки).
+    void move(EditorWidget& editor, std::size_t index);
     // Убрать вкладку; активной становится последняя использованная.
     std::unique_ptr<EditorWidget> remove(EditorWidget& editor);
     // Сделать активным и передать ему фокус клавиатуры.
@@ -49,6 +51,9 @@ public:
     std::function<void(EditorWidget&)> on_close_requested;
     std::function<void()> on_new_requested;
     std::function<void()> on_clicked;  // щелчок по пустой группе — сделать её активной
+    // Перетаскивание вкладки (координаты окна): куда её бросить, решает владелец.
+    std::function<void(EditorWidget&, float x, float y)> on_tab_drag;
+    std::function<void(EditorWidget&, float x, float y)> on_tab_drop;
 
     bool on_mouse_down(const platform::MouseButtonEvent& /*e*/) override {
         if (on_clicked) on_clicked();

@@ -156,3 +156,26 @@ TEST_CASE("fs: UTF-8 path round trip") {
     CHECK(fs::to_utf8(p) == name);
     CHECK(fs::to_utf8(p.filename()) == "файл ✓.txt");
 }
+
+TEST_CASE("fs: file lock is exclusive and released with the object") {
+    test::TempDir dir;
+    const auto path = dir.path() / "session.lock";
+    {
+        auto first = fs::FileLock::try_lock(path);
+        REQUIRE(first);
+        auto second = fs::FileLock::try_lock(path);  // другое открытие — как другой процесс
+        REQUIRE_FALSE(second);
+        CHECK(second.error().code == fs::FileLock::kLockBusy);
+        fs::FileLock moved = std::move(*first);  // перенос не снимает блокировку
+        CHECK_FALSE(fs::FileLock::try_lock(path));
+    }
+    CHECK(fs::FileLock::try_lock(path));
+    CHECK(stdfs::exists(path));
+    CHECK_FALSE(fs::FileLock::try_lock(dir.path() / "missing" / "x.lock"));
+}
+
+TEST_CASE("fs: state directory") {
+    const auto dir = fs::state_dir();
+    REQUIRE(dir);  // в тестовом окружении HOME/LOCALAPPDATA заданы
+    CHECK(dir->filename() == "b3ed");
+}

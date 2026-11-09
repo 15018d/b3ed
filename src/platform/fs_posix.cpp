@@ -2,6 +2,7 @@
 // Copyright (C) 2026 The b3ed Authors
 
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -174,6 +175,39 @@ Status AtomicFile::commit() {
     if (const int err = fsync_dir(target_.parent_path()); err != 0)
         return errno_error(err, "cannot flush directory", target_.parent_path());
     return {};
+}
+
+// ---------------------------------------------------------------- FileLock
+
+Result<FileLock> FileLock::try_lock(const stdfs::path& path) {
+    const int fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);  // NOLINT(cppcoreguidelines-pro-type-vararg): POSIX API
+    if (fd < 0) return errno_error(errno, "cannot open lock file", path);
+    // flock, а не fcntl-блокировки: те снимаются при закрытии любого дескриптора файла в процессе.
+    if (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        const int err = errno;
+        (void)close_fd(fd);
+        if (err == EWOULDBLOCK) return Error{kLockBusy, std::format("'{}' is locked by another process", to_utf8(path))};
+        return errno_error(err, "cannot lock", path);
+    }
+    FileLock lock;
+    lock.fd_ = fd;
+    return lock;
+}
+
+FileLock::FileLock(FileLock&& other) noexcept : fd_(std::exchange(other.fd_, -1)) {}
+
+FileLock& FileLock::operator=(FileLock&& other) noexcept {
+    if (this != &other) {
+        release();
+        fd_ = std::exchange(other.fd_, -1);
+    }
+    return *this;
+}
+
+FileLock::~FileLock() { release(); }
+
+void FileLock::release() noexcept {
+    if (fd_ >= 0) (void)close_fd(std::exchange(fd_, -1));  // закрытие снимает flock
 }
 
 }  // namespace b3ed::fs

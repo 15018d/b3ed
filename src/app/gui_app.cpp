@@ -55,6 +55,7 @@
 #include "workspace/file_index.hpp"
 #include "workspace/project_search.hpp"
 #include "workspace/project_tree.hpp"
+#include "workspace/session.hpp"
 #include "workspace/workspace.hpp"
 
 namespace b3ed::app {
@@ -66,6 +67,8 @@ using namespace std::chrono_literals;
 constexpr auto kConfirmWindow = 3s;  // повторное нажатие подтверждает потерю правок
 constexpr std::size_t kMaxPrimarySelection = std::size_t{1} << 20;
 constexpr std::size_t kMaxRecentCommands = 20;
+// Сессия пишется в фоне не чаще, чем раз в столько после действий пользователя (и при выходе).
+constexpr auto kSessionSaveDelay = 2s;
 
 constexpr std::string_view kWelcome =
     "b3ed — be free editor\n"
@@ -92,6 +95,29 @@ ui::EditorOptions editor_options_from_settings(const TextSnapshot& text, const c
 FileFilter file_filter_from_settings(const config::Settings& s) {
     return FileFilter{.folder_exclude = s.get_strings("folder_exclude_patterns"),
                       .file_exclude = s.get_strings("file_exclude_patterns")};
+}
+
+// Раскладка сплитов: виджет ↔ сессия (одна и та же форма дерева).
+SessionLayout to_session_layout(const ui::SplitShape& shape) {
+    SessionLayout out;
+    out.row = shape.row;
+    out.weights.assign(shape.weights.begin(), shape.weights.end());
+    for (const ui::SplitShape& c : shape.children) out.children.push_back(to_session_layout(c));
+    return out;
+}
+
+ui::SplitShape to_split_shape(const SessionLayout& layout) {
+    ui::SplitShape out;
+    out.row = layout.row;
+    for (const double w : layout.weights) out.weights.push_back(static_cast<float>(w));
+    for (const SessionLayout& c : layout.children) out.children.push_back(to_split_shape(c));
+    return out;
+}
+
+// Время изменения файла — числом для session.json (сравнивается только с самим собой).
+std::optional<std::int64_t> mtime_ticks(const std::optional<std::filesystem::file_time_type>& t) {
+    if (!t) return std::nullopt;
+    return static_cast<std::int64_t>(t->time_since_epoch().count());
 }
 
 // Буфер обмена ОС для редакторов.
@@ -160,6 +186,8 @@ public:
         load_menu();
 
         layout();
+        if (!options_.no_session && !options_.screenshot) init_session();
+        if (session_) restore_session();
         // Аргументы: файлы — вкладками (активна последняя), каталог — папкой проекта.
         for (const auto& path : options_.files) {
             std::error_code ec;
@@ -240,7 +268,32 @@ private:
             new_file();
         };
         g.on_clicked = [this, &g] { group_ = &g; };
+        g.on_tab_drag = [this](ui::EditorWidget&, float x, float y) { split_->set_drop_highlight(split_->drop_target(x, y)); };
+        g.on_tab_drop = [this](ui::EditorWidget& view, float x, float y) {
+            split_->set_drop_highlight(std::nullopt);
+            // Перенос удаляет вид (а может, и группу) под мышью — после обработки события.
+            if (auto target = split_->drop_target(x, y)) pending_tab_drop_ = PendingTabDrop{&view, *target};
+        };
         g.set_empty_hint(empty_hint_);
+    }
+
+    // Вкладку бросили: на полосу — на это место, в середину группы — в неё, к краю — в новый сплит.
+    void drop_tab(ui::EditorWidget& view, const ui::TabDropTarget& target) {
+        ui::EditorGroup* source = group_of(&view);
+        const auto groups = split_->groups();
+        if (!source || !buffer_of(&view) || std::ranges::find(groups, target.group) == groups.end()) return;
+        if (target.split) {
+            if (target.group == source && source->editors().size() < 2) return;  // единственную — некуда
+            move_view_to(view, split_->split(*target.group, *target.split));
+            return;
+        }
+        if (target.group == source) {
+            source->move(view, target.index.value_or(source->editors().size()));
+            source->activate(view);
+            group_ = source;
+            return;
+        }
+        move_view_to(view, *target.group, target.index);
     }
 
     // ---- сплиты
@@ -291,7 +344,8 @@ private:
         move_view_to(*view, *target);
     }
 
-    void move_view_to(ui::EditorWidget& view, ui::EditorGroup& target) {
+    // index — место вкладки в целевой группе (nullopt — справа от активной).
+    void move_view_to(ui::EditorWidget& view, ui::EditorGroup& target, std::optional<std::size_t> index = std::nullopt) {
         Buffer* b = buffer_of(&view);
         if (!b || group_of(&view) == &target) return;
         group_ = &target;
@@ -299,9 +353,10 @@ private:
         for (ui::EditorWidget* v : views_of(*b))
             if (group_of(v) == &target) moved = v;  // в группе уже есть вид этого файла
         if (moved) {
+            if (index) target.move(*moved, *index);
             target.activate(*moved);
         } else {
-            moved = &open_view(*b);
+            moved = &open_view(*b, index);
             copy_view_state(view, *moved);
         }
         remove_view(view);  // буфер остаётся открытым; пустая группа закроется
@@ -412,8 +467,8 @@ private:
         return out;
     }
 
-    // Новый вид буфера — вкладкой в группе (активной).
-    ui::EditorWidget& open_view(Buffer& b) {
+    // Новый вид буфера — вкладкой в активной группе (index — место; по умолчанию справа от активной).
+    ui::EditorWidget& open_view(Buffer& b, std::optional<std::size_t> index = std::nullopt) {
         if (!saved_connections_.contains(b.id()))
             saved_connections_[b.id()] = b.on_saved().connect([this](const std::filesystem::path& path) { on_saved(path); });
         auto editor = std::make_unique<ui::EditorWidget>(
@@ -426,7 +481,7 @@ private:
             view->controller().set_highlights(results_highlights_);
         }
         buffer_of_[view] = &b;  // до add: группа сразу спросит заголовок вкладки
-        group_->add(std::move(editor));
+        group_->add(std::move(editor), index);
         attach_syntax(b);
         return *view;
     }
@@ -676,6 +731,12 @@ private:
         if (std::holds_alternative<KeyEvent>(ev) || std::holds_alternative<TextInputEvent>(ev) ||
             std::holds_alternative<MouseButtonEvent>(ev))
             host_->activity();
+        // Действия пользователя меняют сессию (правки, курсоры, прокрутка, вкладки) — записать позже.
+        if (std::holds_alternative<KeyEvent>(ev) || std::holds_alternative<TextInputEvent>(ev) ||
+            std::holds_alternative<MouseButtonEvent>(ev) || std::holds_alternative<WheelEvent>(ev) ||
+            std::holds_alternative<DropFileEvent>(ev) || std::holds_alternative<FileDialogEvent>(ev) ||
+            std::holds_alternative<TextEditingEvent>(ev))
+            touch_session();
         if (std::holds_alternative<CloseRequestEvent>(ev)) {
             request_quit();
         } else if (std::holds_alternative<ResizeEvent>(ev)) {  // размер или масштаб экрана
@@ -1132,7 +1193,9 @@ private:
             if (id) {
                 if (const syntax::Language* lang = syntax::Languages::builtin().get(*id); lang && lang->query()) {
                     auto h = std::make_unique<syntax::Highlighter>(*syntax_, *lang, b.document_ptr());
-                    (void)h->wait_ready(std::chrono::milliseconds(30));  // обычный файл — сразу в цвете, огромный не ждём
+                    // Обычный файл — сразу в цвете, огромный не ждём; при восстановлении сессии
+                    // ждём только видимые вкладки (restore_session).
+                    if (syntax_wait_) (void)h->wait_ready(std::chrono::milliseconds(30));
                     highlighters_[b.id()] = std::move(h);
                 }
             }
@@ -1984,6 +2047,10 @@ private:
         }
         if (std::exchange(pending_overlay_accept_, false)) overlay_accept();  // выбор мышью
         if (std::exchange(pending_goto_result_, false)) goto_result();     // двойной щелчок в результатах
+        if (auto drop = std::exchange(pending_tab_drop_, std::nullopt)) drop_tab(*drop->view, drop->target);
+        if (session_) {
+            if (auto error = session_->take_error()) set_status("Session not saved: " + *error, true);
+        }
         drain_project_search();
         for (auto& [id, h] : highlighters_) (void)h->poll();  // готовый разбор → перерисовка через ревизию
         if (layout_->find_panel().visible()) update_find(false);  // правки, другая вкладка — подсветка заново
@@ -2030,6 +2097,7 @@ private:
             if (t && (!at || *t < *at)) at = t;
         };
         earliest(workspace_.next_auto_save());
+        earliest(session_due_);
         if (confirm_) earliest(confirm_->at + kConfirmWindow);
         if (!at) return std::nullopt;  // спим до события
         const auto now = Clock::now();
@@ -2042,6 +2110,10 @@ private:
         host_->tick(now);
         for (const auto& b : workspace_.buffers())
             if (b->auto_save().due(now)) report_auto_save(b->auto_save_now(now, composing(*b)));
+        if (session_due_ && now >= *session_due_) {
+            session_due_.reset();
+            session_->submit(capture_session());
+        }
         if (confirm_ && now - confirm_->at > kConfirmWindow) {
             confirm_.reset();
             status_.clear();
@@ -2276,7 +2348,204 @@ private:
     void request_quit() {
         std::vector<Buffer*> all;
         for (const auto& b : workspace_.buffers()) all.push_back(b.get());
-        if (may_discard(all, "quit", "app.quit")) quit_ = true;
+        if (session_ && settings_->get_bool("hot_exit")) {
+            // Hot exit: несохранённое уходит в сессию, спрашивать не о чем. Автосохранение —
+            // как обычно при выходе (файл на диске совпадёт с тем, что видел пользователь).
+            for (Buffer* b : all)
+                if (b->is_modified() && b->auto_save().enabled() && b->path() && !b->auto_save().conflict())
+                    report_auto_save(b->auto_save_now(Clock::now(), composing(*b)));
+            const Status st = session_->save_now(capture_session());
+            if (st) {
+                quit_ = true;
+                return;
+            }
+            // Не записали — правки не теряем молча: обычный вопрос о несохранённом.
+            report_problem(std::format("Cannot save the session: {}", st.error().message));
+        }
+        if (!may_discard(all, "quit", "app.quit")) return;
+        if (session_) {
+            if (const Status st = session_->save_now(capture_session()); !st) B3ED_WARN("session not saved: {}", st.error().message);
+        }
+        quit_ = true;
+    }
+
+    // ================================================================ сессия
+    // Сессию ведёт одно окно: второе (каталог состояния заблокирован) работает без неё.
+    void init_session() {
+        const auto dir = fs::state_dir();
+        if (!dir) return;
+        std::error_code ec;
+        std::filesystem::create_directories(*dir, ec);
+        auto lock = fs::FileLock::try_lock(*dir / "session.lock");
+        if (!lock) {
+            if (lock.error().code == fs::FileLock::kLockBusy) {
+                B3ED_INFO("another b3ed window keeps the session: this one runs without it");
+            } else {
+                B3ED_WARN("session disabled: {}", lock.error().message);
+            }
+            return;
+        }
+        session_lock_.emplace(std::move(*lock));
+        session_ = std::make_unique<SessionWriter>(*dir, [p = platform_] { p->wake(); });
+        // Ключи текстов этого запуска не пересекаются с ключами прошлых.
+        session_instance_ = std::format("{:x}", std::chrono::system_clock::now().time_since_epoch().count());
+    }
+
+    void touch_session() {
+        if (session_ && !session_due_) session_due_ = Clock::now() + kSessionSaveDelay;
+    }
+
+    // Состояние окна для сессии (тексты — снапшоты, O(1)).
+    Session capture_session() const {
+        const bool hot = settings_->get_bool("hot_exit");
+        const bool remember = settings_->get_bool("remember_open_files");
+        Session s;
+        if (remember && project_) s.folder = project_->root_path();
+        s.sidebar_visible = remember && layout_->sidebar_visible();
+        s.sidebar_width = layout_->sidebar_width() / window_->display_scale();
+        std::unordered_map<const Buffer*, std::size_t> index;
+        for (const auto& b : workspace_.buffers()) {
+            const bool unsaved = hot && b->is_modified();
+            // Служебные и справочные вкладки, приветствие — не восстанавливаются.
+            const bool reference = !b->path() && !b->document().text().empty();
+            if (b->scratch() || (!unsaved && (!remember || reference))) continue;
+            SessionBuffer sb{.path = b->path()};
+            if (const auto it = syntax_override_.find(b->id()); it != syntax_override_.end()) sb.syntax = it->second;
+            if (unsaved) {
+                const Document& doc = b->document();
+                sb.unsaved = SessionText{.key = std::format("{}-{}-{}", session_instance_, b->id(), doc.version()),
+                                         .text = doc.snapshot(),
+                                         .line_ending = doc.line_ending(),
+                                         .encoding = doc.encoding(),
+                                         .bom = doc.has_bom(),
+                                         .disk_mtime = mtime_ticks(b->disk_mtime())};
+            }
+            index[b.get()] = s.buffers.size();
+            s.buffers.push_back(std::move(sb));
+        }
+        const auto groups = split_->groups();
+        for (std::size_t gi = 0; gi < groups.size(); ++gi) {
+            const ui::EditorGroup* g = groups[gi];
+            SessionGroup sg;
+            for (const ui::EditorWidget* v : g->editors()) {
+                const auto it = index.find(buffer_of(v));
+                if (it == index.end()) continue;
+                if (v == g->active()) sg.active = sg.views.size();
+                const ui::EditorController& c = v->controller();
+                const SelectionSet& sels = c.selections();
+                sg.views.push_back({.buffer = it->second,
+                                    .selections = {sels.begin(), sels.end()},
+                                    .primary = sels.primary_index(),
+                                    .scroll_row = c.scroll_y() / measurer_.line_height(),
+                                    .scroll_column = c.scroll_x() / measurer_.cell_width()});
+            }
+            if (g == group_) s.active_group = gi;
+            s.groups.push_back(std::move(sg));
+        }
+        s.layout = to_session_layout(split_->shape());
+        if (remember) s.recently_closed = workspace_.closed();
+        prune_session(s);
+        return s;
+    }
+
+    void restore_session() {
+        std::vector<std::string> warnings;
+        auto loaded = session_->load(warnings);
+        for (const auto& w : warnings) B3ED_WARN("{}", w);
+        if (!loaded) {
+            report_problem(std::format("Session not restored: {}", loaded.error().message));
+            return;
+        }
+        if (!*loaded) return;
+        const Session& s = **loaded;
+        if (s.folder) {
+            std::error_code ec;
+            if (std::filesystem::is_directory(*s.folder, ec)) open_folder(*s.folder);
+        }
+        if (s.sidebar_width > 0) layout_->set_sidebar_width(static_cast<float>(s.sidebar_width) * window_->display_scale());
+        layout_->set_sidebar_visible(s.sidebar_visible);
+
+        std::vector<std::string> changed;
+        std::vector<Buffer*> buffers;
+        buffers.reserve(s.buffers.size());
+        for (const SessionBuffer& sb : s.buffers) buffers.push_back(restore_buffer(sb, changed, warnings));
+
+        syntax_wait_ = false;  // подсветку ждём только у видимых вкладок (ниже)
+        const std::vector<ui::EditorGroup*> groups = split_->set_shape(to_split_shape(s.layout));
+        for (std::size_t gi = 0; gi < groups.size() && gi < s.groups.size(); ++gi) {
+            group_ = groups[gi];
+            ui::EditorWidget* active = nullptr;
+            const SessionGroup& sg = s.groups[gi];
+            for (std::size_t vi = 0; vi < sg.views.size(); ++vi) {
+                const SessionView& sv = sg.views[vi];
+                Buffer* b = buffers[sv.buffer];
+                if (!b) continue;
+                ui::EditorWidget& view = open_view(*b, group_->editors().size());
+                ui::EditorController& c = view.controller();
+                if (!sv.selections.empty()) {
+                    SelectionSet sels(sv.selections, sv.primary);
+                    sels.clamp(c.document().text().size());
+                    c.set_selections(sels);
+                }
+                c.scroll_to(static_cast<float>(sv.scroll_column) * measurer_.cell_width(),
+                            static_cast<float>(sv.scroll_row) * measurer_.line_height());
+                if (vi == sg.active || !active) active = &view;
+            }
+            if (active) groups[gi]->activate(*active);
+        }
+        syntax_wait_ = true;
+        for (const ui::EditorGroup* g : groups) {
+            if (const Buffer* b = buffer_of(g->active())) {
+                if (const auto it = highlighters_.find(b->id()); it != highlighters_.end())
+                    (void)it->second->wait_ready(std::chrono::milliseconds(30));
+            }
+        }
+        // Группы, чьи файлы не открылись, закрываются (последняя остаётся).
+        for (ui::EditorGroup* g : split_->groups())
+            if (g->empty() && split_->groups().size() > 1) split_->remove(*g);
+        const auto now_groups = split_->groups();
+        group_ = s.active_group < groups.size() && std::ranges::find(now_groups, groups[s.active_group]) != now_groups.end()
+                     ? groups[s.active_group]
+                     : now_groups.front();
+        workspace_.set_closed(s.recently_closed);
+
+        if (!changed.empty()) {
+            set_status(std::format("{} changed on disk since the last session. Unsaved changes kept: {} reloads it "
+                                   "(undo restores), {} overwrites it",
+                                   changed.size() == 1 ? changed.front() : std::format("{} files", changed.size()),
+                                   key_hint("app.revert_file"), key_hint("app.save")),
+                       true);
+        } else if (!warnings.empty()) {
+            report_problem(warnings.front() + (warnings.size() > 1 ? std::format(" (+{} more)", warnings.size() - 1) : ""));
+        }
+    }
+
+    // Буфер из сессии: файл — с диска, несохранённое — правкой поверх. nullptr — не открылся.
+    Buffer* restore_buffer(const SessionBuffer& sb, std::vector<std::string>& changed, std::vector<std::string>& warnings) {
+        Buffer* b = nullptr;
+        if (sb.path) {
+            std::error_code ec;
+            if (!sb.unsaved && !std::filesystem::exists(*sb.path, ec)) return nullptr;  // удалён — вкладку не воскрешаем
+            auto opened = workspace_.open(*sb.path);
+            if (!opened) {
+                warnings.push_back(opened.error().message);
+                return nullptr;
+            }
+            b = opened->buffer;
+        } else {
+            b = &workspace_.new_untitled();
+        }
+        if (!sb.syntax.empty()) syntax_override_[b->id()] = sb.syntax;
+        if (const auto& u = sb.unsaved) {
+            if (const Status st = b->restore_unsaved(u->text.text(), u->line_ending, u->encoding, u->bom); !st) {
+                warnings.push_back(std::format("{}: {}", b->name(), st.error().message));
+            } else if (b->path() && b->is_modified() && mtime_ticks(fs::modification_time(*b->path())) != u->disk_mtime) {
+                // Файл изменили, пока редактор был закрыт: правки сохраняем, перезапись — только явно.
+                b->auto_save().on_disk_conflict();
+                changed.push_back(b->name());
+            }
+        }
+        return b;
     }
 
     void zoom(int dir) {
@@ -2501,6 +2770,18 @@ private:
     ui::SettingsContext settings_context_{*settings_};
     ui::StateContext state_context_;
     ui::ContextChain contexts_;
+
+    // ---- сессия (nullptr — без неё: --no-session или её ведёт другое окно)
+    std::optional<fs::FileLock> session_lock_;  // переживает писателя
+    std::unique_ptr<SessionWriter> session_;
+    std::string session_instance_;                // префикс ключей несохранённых текстов
+    std::optional<Clock::time_point> session_due_;  // когда записать в фоне
+    bool syntax_wait_ = true;                     // attach_syntax ждёт первый разбор
+    struct PendingTabDrop {
+        ui::EditorWidget* view;
+        ui::TabDropTarget target;
+    };
+    std::optional<PendingTabDrop> pending_tab_drop_;
 
     std::optional<Confirm> confirm_;
     bool quit_ = false;

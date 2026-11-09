@@ -90,7 +90,8 @@ tools/e2e/run.sh build/tsan/src/app/b3ed    # e2e на TSan-сборке (дол
 | Ключ контекста состояния окна | `kAppStateKeys` в `src/ui/app_commands.hpp` + `state_context_.add` в `EditorApp::register_contexts` |
 | Язык подсветки | `b3ed_grammar(...)` в `cmake/DependenciesSyntax.cmake` (SHA-256 архива) + встраивание запросов в `src/syntax/CMakeLists.txt` + `LanguageSpec` в `src/syntax/language.cpp`; тест проверяет, что все запросы компилируются |
 | Зависимость | FetchContent с `URL_HASH SHA256=…` (подпись GPG — если проект подписывает), таблица в `docs/THIRD_PARTY.md` |
-| Сценарий e2e | `tools/e2e/run.sh`: `scenario` (один файл, сохранить и выйти), `tabs`/`live` + `expect_tab`/`expect_file` + `finish` |
+| Сценарий e2e | `tools/e2e/run.sh`: `scenario` (один файл, сохранить и выйти), `tabs`/`live` + `expect_tab`/`expect_file` + `finish`; каждый запуск — с чистой сессией, `KEEP_SESSION=1 tabs имя '' ''` — перезапуск с восстановлением; мышь — шаг `drag:x1,y1,x2,y2` (пиксели окна) |
+| Что-то в сессии | модель и формат — `src/workspace/session.*` (`kFormatVersion` при несовместимой смене); снятие/восстановление — `capture_session`/`restore_session` в `EditorApp` |
 
 Тесты встроенных конфигов: кеймап и меню проверяются против реестра команд и
 `kAppStateKeys` (`tests/ui/keymap_layout_test.cpp`, `tests/ui/menu_test.cpp`) — опечатка
@@ -108,5 +109,7 @@ tools/e2e/run.sh build/tsan/src/app/b3ed    # e2e на TSan-сборке (дол
   подавлены в `tools/sanitizers/tsan.supp` (только `deadlock:` и только для этих библиотек).
 - e2e `autosave_toggle` однажды падал под сильной нагрузкой (цикл событий не просыпался
   ~2 с); причина не найдена, запас времени увеличен — если повторится, расследовать.
-- `src/app/gui_app.cpp` большой (~2,6 тыс. строк, `EditorApp`): новые подсистемы лучше
+- Сессия (`hot_exit`): выход **не спрашивает** о несохранённом. В e2e, проверяющих вопрос при
+  выходе, — `{ "hot_exit": false }`; каталог состояния e2e изолирован (`XDG_STATE_HOME`).
+- `src/app/gui_app.cpp` большой (~2,9 тыс. строк, `EditorApp`): новые подсистемы лучше
   выносить в отдельные файлы `src/app/` (см. долги в ROADMAP).

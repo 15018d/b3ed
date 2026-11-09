@@ -20,6 +20,7 @@ constexpr std::string_view kModified = "●";
 constexpr float kPadLeft = 1.2F;
 constexpr float kGap = 0.6F;
 constexpr float kPadRight = 0.6F;
+constexpr float kDragThresholdCells = 0.6F;  // дальше — перетаскивание (щелчок с дрожанием руки — нет)
 
 }  // namespace
 
@@ -108,10 +109,45 @@ bool TabBar::on_mouse_down(const platform::MouseButtonEvent& e) {
     if (e.button == platform::MouseButton::Middle ||
         (e.button == platform::MouseButton::Left && over_close_button(*tab, e.x, e.y))) {
         if (on_close) on_close(*tab);
-    } else if (e.button == platform::MouseButton::Left && on_select) {
-        on_select(*tab);
+    } else if (e.button == platform::MouseButton::Left) {
+        if (on_select) on_select(*tab);
+        drag_ = Drag{.tab = *tab, .x = e.x, .y = e.y, .active = false};
     }
     return true;
+}
+
+void TabBar::on_mouse_drag(const platform::MouseMoveEvent& e) {
+    if (!drag_ || drag_->tab >= tabs_.size()) return;
+    if (!drag_->active) {
+        const float threshold = measurer_->cell_width() * kDragThresholdCells;
+        if (std::abs(e.x - drag_->x) < threshold && std::abs(e.y - drag_->y) < threshold) return;
+        drag_->active = true;
+        hover_.reset();
+        request_redraw();
+    }
+    if (on_drag) on_drag(drag_->tab, e.x, e.y);
+}
+
+void TabBar::on_mouse_up(const platform::MouseButtonEvent& e) {
+    const std::optional<Drag> drag = std::exchange(drag_, std::nullopt);
+    if (drag && drag->active && drag->tab < tabs_.size() && on_drop) on_drop(drag->tab, e.x, e.y);
+}
+
+std::size_t TabBar::insertion_index(float x) const {
+    for (std::size_t i = 0; i < slots_.size(); ++i) {
+        const render::Rect r = tab_rect(i);
+        if (x < r.x + (r.w / 2)) return i;
+    }
+    return slots_.size();
+}
+
+render::Rect TabBar::insertion_marker(std::size_t index) const {
+    const render::Rect& b = bounds();
+    const float w = std::max(2.0F, std::round(measurer_->cell_width() * 0.25F));
+    float x = b.x;
+    if (!slots_.empty()) x = index < slots_.size() ? tab_rect(index).x : tab_rect(slots_.size() - 1).right();
+    x = std::clamp(x - (w / 2), b.x, std::max(b.x, b.right() - w));
+    return {x, b.y, w, b.h};
 }
 
 bool TabBar::on_wheel(const platform::WheelEvent& e) {

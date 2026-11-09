@@ -100,11 +100,7 @@ bool Buffer::deleted_on_disk() const {
     return !std::filesystem::exists(*path_, ec);
 }
 
-Status Buffer::reload() {
-    if (!path_) return Error{0, std::format("{} has no file name", name())};
-    auto loaded = load_document(*path_);
-    if (!loaded) return Error{loaded.error()};
-    const std::string fresh = loaded->document.text().text();
+Status Buffer::replace_text(std::string_view fresh) {
     const std::string current = doc_->text().text();
     // Общие начало и конец не трогаем: правка — только изменившаяся середина.
     std::size_t prefix = 0;
@@ -119,17 +115,28 @@ Status Buffer::reload() {
         --prefix;
     while (suffix > 0 && (continuation(current[current.size() - suffix]) ||
                           continuation(fresh[fresh.size() - suffix]))) --suffix;
-    if (prefix + suffix < std::max(fresh.size(), current.size())) {
-        if (auto st = doc_->replace(prefix, current.size() - prefix - suffix,
-                                    std::string_view(fresh).substr(prefix, fresh.size() - prefix - suffix));
-            !st)
-            return st;
-    }
+    if (prefix + suffix >= std::max(fresh.size(), current.size())) return {};
+    return doc_->replace(prefix, current.size() - prefix - suffix, fresh.substr(prefix, fresh.size() - prefix - suffix));
+}
+
+Status Buffer::reload() {
+    if (!path_) return Error{0, std::format("{} has no file name", name())};
+    auto loaded = load_document(*path_);
+    if (!loaded) return Error{loaded.error()};
+    if (auto st = replace_text(loaded->document.text().text()); !st) return st;
     doc_->set_line_ending(loaded->document.line_ending());
     doc_->set_encoding(loaded->document.encoding(), loaded->document.has_bom());
     doc_->mark_saved();
     disk_mtime_ = fs::modification_time(*path_);
     auto_save_.on_saved();  // с диском совпадаем: конфликт и ожидание сняты
+    return {};
+}
+
+Status Buffer::restore_unsaved(std::string_view text, LineEnding line_ending, Encoding encoding, bool bom) {
+    if (auto st = replace_text(text); !st) return st;
+    doc_->seal_undo_group();  // следующий набор — отдельный шаг: Ctrl+Z сначала отменит его
+    doc_->set_line_ending(line_ending);
+    doc_->set_encoding(encoding, bom);
     return {};
 }
 

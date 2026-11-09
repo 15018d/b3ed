@@ -73,6 +73,14 @@ const SettingsSchema& builtin_schema() {
                .description = "Open/Save dialogs: \"native\" (system dialog; falls back to the built-in one when\n"
                               "unavailable) or \"builtin\" (keyboard-driven path picker inside the window).",
                .choices = {"native", "builtin"}});
+        s.add({.key = "hot_exit",
+               .default_value = true,
+               .description = "Keep unsaved changes (including untitled files) across restarts: quitting does not\n"
+                              "ask about them, they are restored in the next session."});
+        s.add({.key = "remember_open_files",
+               .default_value = true,
+               .description = "Restore the open folder, files, splits, cursors and scroll positions at startup.\n"
+                              "Files with unsaved changes are restored with hot_exit even when this is off."});
 
         // ---- подсветка синтаксиса
         s.add({.key = "syntax_highlighting",

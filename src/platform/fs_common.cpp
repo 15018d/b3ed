@@ -61,6 +61,19 @@ std::optional<std::filesystem::path> config_dir() {
     return std::nullopt;
 }
 
+std::optional<std::filesystem::path> state_dir() {
+    // NOLINTBEGIN(concurrency-mt-unsafe): окружение читается при запуске, до потоков
+#ifdef _WIN32
+    if (const char* local = std::getenv("LOCALAPPDATA"); local && *local) return std::filesystem::path(local) / "b3ed";
+#else
+    if (const char* xdg = std::getenv("XDG_STATE_HOME"); xdg && *xdg) return std::filesystem::path(xdg) / "b3ed";
+    if (const char* home = std::getenv("HOME"); home && *home)
+        return std::filesystem::path(home) / ".local" / "state" / "b3ed";
+#endif
+    // NOLINTEND(concurrency-mt-unsafe)
+    return std::nullopt;
+}
+
 std::optional<std::filesystem::path> home_dir() {
     // NOLINTBEGIN(concurrency-mt-unsafe): окружение читается при запуске, до потоков
 #ifdef _WIN32

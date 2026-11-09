@@ -24,7 +24,8 @@ constexpr std::string_view kUsage =
     "  --settings <file>      user settings file (default: <config dir>/b3ed/settings.json)\n"
     "  --print-default-settings  print all settings with descriptions and defaults\n"
     "  --print-default-keybindings  print the built-in key bindings (keybindings.json format)\n"
-    "  --screenshot <file>    render one frame to PNG and exit\n"
+    "  --no-session           don't restore the previous session and don't remember this one\n"
+    "  --screenshot <file>    render one frame to PNG and exit (implies --no-session)\n"
     "  --scroll <lines>       initial scroll position (with --screenshot)\n"
     "  --exec <command>       run a command before the first frame (repeatable): a name,\n"
     "                         a name with JSON args ('editor.insert {\"text\":\"x\"}') or type:text\n"
@@ -88,6 +89,8 @@ int main(int argc, char** argv) {
             options.text_contrast = v;
         } else if (a == "--settings" && has_value) {
             options.settings_file = std::filesystem::path(args[++i]);
+        } else if (a == "--no-session") {
+            options.no_session = true;
         } else if (a == "--screenshot" && has_value) {
             options.screenshot = std::filesystem::path(args[++i]);
         } else if (a == "--scroll" && has_value) {

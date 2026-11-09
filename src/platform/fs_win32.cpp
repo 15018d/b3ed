@@ -187,4 +187,37 @@ Status AtomicFile::commit() {
     return {};
 }
 
+// ---------------------------------------------------------------- FileLock
+
+Result<FileLock> FileLock::try_lock(const stdfs::path& path) {
+    // Без FILE_SHARE_*: второй процесс получит ERROR_SHARING_VIOLATION, пока мы держим файл.
+    const HANDLE h = ::CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
+                                   FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        const DWORD err = ::GetLastError();
+        if (err == ERROR_SHARING_VIOLATION)
+            return Error{kLockBusy, std::format("'{}' is locked by another process", to_utf8(path))};
+        return win_error(err, "cannot lock", path);
+    }
+    FileLock lock;
+    lock.handle_ = h;
+    return lock;
+}
+
+FileLock::FileLock(FileLock&& other) noexcept : handle_(std::exchange(other.handle_, nullptr)) {}
+
+FileLock& FileLock::operator=(FileLock&& other) noexcept {
+    if (this != &other) {
+        release();
+        handle_ = std::exchange(other.handle_, nullptr);
+    }
+    return *this;
+}
+
+FileLock::~FileLock() { release(); }
+
+void FileLock::release() noexcept {
+    if (handle_) ::CloseHandle(as_handle(std::exchange(handle_, nullptr)));
+}
+
 }  // namespace b3ed::fs

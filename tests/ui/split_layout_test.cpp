@@ -3,11 +3,14 @@
 
 #include <doctest/doctest.h>
 
+#include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "render/text/font_set.hpp"
 #include "ui/split_layout.hpp"
+#include "ui/tab_bar.hpp"
 
 using namespace b3ed;
 using namespace b3ed::ui;
@@ -78,4 +81,124 @@ TEST_CASE("splits: grid of groups, neighbours, removal collapses nodes") {
     CHECK(b.bounds().w == 1000);
     split.remove(b);  // последнюю — нельзя
     CHECK(split.groups().size() == 1);
+}
+
+TEST_CASE("splits: shape round trip creates and removes groups") {
+    auto fonts = system_fonts();
+    if (!fonts) {
+        MESSAGE("no monospace font installed — skipping");
+        return;
+    }
+    FontMeasurer measurer(*fonts);
+    SplitLayout split(measurer);
+    split.set_bounds({0, 0, 1000, 600});
+    EditorGroup& first = *split.groups().front();
+
+    // a | (b над c), доли 0.3 / 0.7
+    const SplitShape shape{.row = true,
+                           .weights = {3, 7},
+                           .children = {SplitShape{}, SplitShape{.row = false, .weights = {1, 1},
+                                                                 .children = {SplitShape{}, SplitShape{}}}}};
+    const auto groups = split.set_shape(shape);
+    REQUIRE(groups.size() == 3);
+    CHECK(groups.front() == &first);  // существующая группа занимает первый лист
+    CHECK(near(groups[0]->bounds().w, 300));
+    CHECK(near(groups[1]->bounds().h, groups[2]->bounds().h));
+    CHECK(groups[2]->bounds().y > groups[1]->bounds().y);
+
+    const SplitShape back = split.shape();
+    REQUIRE(back.children.size() == 2);
+    CHECK(back.row);
+    CHECK(std::abs(back.weights[0] - 0.3F) < 1e-5F);
+    CHECK_FALSE(back.children[1].row);
+    CHECK(back.children[1].children.size() == 2);
+
+    // Обратно к одной группе; доли не того размера — поровну.
+    const auto one = split.set_shape(SplitShape{});
+    CHECK(one == std::vector<EditorGroup*>{&first});
+    const auto two = split.set_shape(SplitShape{.row = true, .weights = {1}, .children = {SplitShape{}, SplitShape{}}});
+    REQUIRE(two.size() == 2);
+    CHECK(near(two[0]->bounds().w, two[1]->bounds().w));
+}
+
+TEST_CASE("splits: drop targets for dragged tabs") {
+    auto fonts = system_fonts();
+    if (!fonts) {
+        MESSAGE("no monospace font installed — skipping");
+        return;
+    }
+    FontMeasurer measurer(*fonts);
+    SplitLayout split(measurer);
+    split.set_bounds({0, 0, 1000, 600});
+    EditorGroup& a = *split.groups().front();
+    EditorGroup& b = split.split(a, SplitDirection::kRight);
+    const render::Rect r = b.bounds();
+
+    CHECK_FALSE(split.drop_target(-5, 10));  // мимо групп
+    const auto center = split.drop_target(r.x + (r.w / 2), r.y + (r.h / 2));
+    REQUIRE(center);
+    CHECK(center->group == &b);
+    CHECK_FALSE(center->split);
+    CHECK_FALSE(center->index);  // пустая группа — без полосы вкладок
+
+    const auto right = split.drop_target(r.right() - 5, r.y + (r.h / 2));
+    REQUIRE(right);
+    CHECK(right->split == SplitDirection::kRight);
+    CHECK(split.drop_target(r.x + 5, r.y + (r.h / 2))->split == SplitDirection::kLeft);
+    CHECK(split.drop_target(r.x + (r.w / 2), r.y + 5)->split == SplitDirection::kUp);
+    CHECK(split.drop_target(r.x + (r.w / 2), r.bottom() - 5)->split == SplitDirection::kDown);
+    CHECK(split.drop_target(a.bounds().x + 5, 300)->group == &a);
+
+    // Подсветка цели не мешает убрать группу.
+    split.set_drop_highlight(right);
+    split.remove(b);
+    split.set_drop_highlight(std::nullopt);
+}
+
+TEST_CASE("tab bar: drag beyond the threshold reports positions, a click does not") {
+    auto fonts = system_fonts();
+    if (!fonts) {
+        MESSAGE("no monospace font installed — skipping");
+        return;
+    }
+    FontMeasurer measurer(*fonts);
+    auto bar_owner = std::make_unique<TabBar>(measurer);
+    TabBar& bar = *bar_owner;
+    WidgetHost host(std::move(bar_owner));
+    host.set_bounds({0, 0, 800, 30});
+    bar.set_tabs({{.title = "a.txt"}, {.title = "b.txt"}, {.title = "c.txt"}}, 0);
+
+    std::vector<std::size_t> selected;
+    std::vector<std::pair<std::size_t, float>> drags;
+    std::vector<std::pair<std::size_t, float>> drops;
+    bar.on_select = [&](std::size_t i) { selected.push_back(i); };
+    bar.on_drag = [&](std::size_t i, float x, float) { drags.emplace_back(i, x); };
+    bar.on_drop = [&](std::size_t i, float x, float) { drops.emplace_back(i, x); };
+
+    // Место вставки — по серединам вкладок.
+    CHECK(bar.insertion_index(0) == 0);
+    CHECK(bar.insertion_index(799) == 3);
+    const float x1 = bar.insertion_marker(1).x;
+    CHECK(bar.insertion_index(x1 + 1) == 1);
+
+    // Щелчок с дрожанием — выбор, не перетаскивание.
+    const float y = 15;
+    host.mouse_button({.x = 10, .y = y, .button = platform::MouseButton::Left, .clicks = 1, .mods = 0, .down = true});
+    host.mouse_move({.x = 11, .y = y, .mods = 0, .left_down = true});
+    host.mouse_button({.x = 11, .y = y, .button = platform::MouseButton::Left, .clicks = 1, .mods = 0, .down = false});
+    CHECK(selected == std::vector<std::size_t>{0});
+    CHECK(drags.empty());
+    CHECK(drops.empty());
+
+    // Протянули первую вкладку вправо — on_drag на каждом движении, on_drop при отпускании.
+    host.mouse_button({.x = 10, .y = y, .button = platform::MouseButton::Left, .clicks = 1, .mods = 0, .down = true});
+    host.mouse_move({.x = 200, .y = y, .mods = 0, .left_down = true});
+    CHECK(bar.dragging());
+    host.mouse_move({.x = 400, .y = 300, .mods = 0, .left_down = true});  // ушли с полосы — всё ещё тянем
+    host.mouse_button({.x = 400, .y = 300, .button = platform::MouseButton::Left, .clicks = 1, .mods = 0, .down = false});
+    CHECK_FALSE(bar.dragging());
+    REQUIRE(drags.size() == 2);
+    CHECK(drags.back() == std::pair<std::size_t, float>{0, 400.0F});
+    REQUIRE(drops.size() == 1);
+    CHECK(drops.front().first == 0);
 }

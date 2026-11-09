@@ -16,14 +16,27 @@ if [[ -z "${B3ED_E2E_LIVE:-}" && -z "${B3ED_E2E_IN_XVFB:-}" ]]; then
     echo "note: xvfb-run not found — running on the live display (don't touch the keyboard)" >&2
 fi
 
+# В Xvfb — только X11: на Wayland-рабочем столе SDL иначе выберет Wayland, и окно откроется
+# на рабочем столе, а нажатия XTEST уйдут в пустой Xvfb.
+if [[ -n "${B3ED_E2E_IN_XVFB:-}" ]]; then
+    unset WAYLAND_DISPLAY
+    export SDL_VIDEO_DRIVER=x11
+fi
+
 B3ED=${1:-build/debug/src/app/b3ed}
 HERE=$(cd "$(dirname "$0")" && pwd)
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
-# Герметичность: личные настройки разработчика (~/.config/b3ed) не влияют на сценарии.
+# Герметичность: личные настройки и сессия разработчика (~/.config/b3ed, ~/.local/state/b3ed)
+# не влияют на сценарии.
 export XDG_CONFIG_HOME="$WORK/config"
+export XDG_STATE_HOME="$WORK/state"
 STARTUP=${B3ED_E2E_STARTUP:-3}  # секунд на появление окна и получение фокуса
 failed=0
+
+# Каждый запуск — с чистой сессией (иначе окно восстановит файлы прошлого сценария);
+# KEEP_SESSION=1 — перезапуск, который должен её восстановить.
+fresh_session() { [[ -n "${KEEP_SESSION:-}" ]] || rm -rf "$XDG_STATE_HOME"; }
 
 # scenario <имя> <ожидаемое содержимое (printf-формат)> <шаги xkeys...>
 # Переменная KEYBINDINGS (JSON) — пользовательский keybindings.json для этого сценария.
@@ -36,6 +49,7 @@ scenario() {
     else
         rm -f "$XDG_CONFIG_HOME/b3ed/keybindings.json"
     fi
+    fresh_session
     "$B3ED" "$file" >"$WORK/$name.log" 2>&1 &
     local pid=$!
     sleep "$STARTUP"
@@ -92,6 +106,7 @@ live() {
     mkdir -p "$XDG_CONFIG_HOME/b3ed"
     rm -f "$XDG_CONFIG_HOME/b3ed/keybindings.json" "$XDG_CONFIG_HOME/b3ed/settings.json"
     [[ -n "$settings" ]] && printf '%s' "$settings" > "$XDG_CONFIG_HOME/b3ed/settings.json"
+    fresh_session
     "$B3ED" "$LIVE_FILE" >"$WORK/$name.log" 2>&1 &
     LIVE_PID=$!
     sleep "$STARTUP"
@@ -107,15 +122,17 @@ expect_file() {
     fi
 }
 # finish <имя> <шаги выхода...> — редактор должен завершиться сам, без ошибок санитайзеров.
+# LOG=<сценарий> — чей лог проверять (выход посреди сценария, например «<имя>_quit»).
 finish() {
     local name=$1; shift
+    local log="$WORK/${LOG:-$name}.log"
     python3 "$HERE/xkeys.py" "$@"
     for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$LIVE_PID" 2>/dev/null || break; sleep 0.3; done
     if kill -0 "$LIVE_PID" 2>/dev/null; then
         echo "FAIL $name: editor did not quit"; kill -TERM "$LIVE_PID"; failed=1; return
     fi
     wait "$LIVE_PID"; local code=$?
-    if [[ $code -ne 0 ]] || grep -q Sanitizer "$WORK/$name.log"; then echo "FAIL $name (exit $code)"; failed=1; return; fi
+    if [[ $code -ne 0 ]] || grep -q Sanitizer "$log"; then echo "FAIL $name (exit $code)"; failed=1; return; fi
     echo "ok   $name"
 }
 
@@ -152,13 +169,15 @@ live autosave_quit '{ "auto_save": "after_delay", "auto_save_delay": 600000 }' t
 # ---- вкладки: несколько файлов в одном окне
 # tabs <имя> <settings.json или ""> <файлы через пробел> <шаги xkeys...> — запустить с
 # файлами из $WORK/<имя>/ (активен последний) и выполнить шаги; выход — через finish.
+# Файлов нет ("") — запуск без аргументов (с KEEP_SESSION=1 — восстановление сессии).
 tabs() {
     local name=$1 settings=$2 files=$3; shift 3
     TAB_DIR="$WORK/$name"; mkdir -p "$TAB_DIR" "$XDG_CONFIG_HOME/b3ed"
     rm -f "$XDG_CONFIG_HOME/b3ed/keybindings.json" "$XDG_CONFIG_HOME/b3ed/settings.json"
     [[ -n "$settings" ]] && printf '%s' "$settings" > "$XDG_CONFIG_HOME/b3ed/settings.json"
     local args=(); for f in $files; do args+=("$TAB_DIR/$f"); done
-    "$B3ED" "${args[@]}" >"$WORK/$name.log" 2>&1 &
+    fresh_session
+    "$B3ED" "${args[@]}" >>"$WORK/$name.log" 2>&1 &
     LIVE_PID=$!
     sleep "$STARTUP"
     python3 "$HERE/xkeys.py" "$@"
@@ -186,8 +205,8 @@ tabs tabs_close '' 'c.txt' ctrl+n text:lost ctrl+w ctrl+w text:C ctrl+s sleep:0.
 tabs tabs_reopen '' 'd.txt e.txt' ctrl+w text:D ctrl+shift+t text:E ctrl+s ctrl+Tab ctrl+s sleep:0.3 &&
     expect_tab tabs_reopen e.txt 'E' && expect_tab tabs_reopen d.txt 'D' && finish tabs_reopen ctrl+q
 
-# Выход с двумя несохранёнными файлами — подтверждение вторым Ctrl+Q, на диск ничего не пишется.
-tabs tabs_quit '' 'h.txt i.txt' text:I ctrl+Tab text:H ctrl+q sleep:0.3 &&
+# Без hot exit: выход с двумя несохранёнными файлами — подтверждение вторым Ctrl+Q, на диск ничего не пишется.
+tabs tabs_quit '{ "hot_exit": false }' 'h.txt i.txt' text:I ctrl+Tab text:H ctrl+q sleep:0.3 &&
     if kill -0 "$LIVE_PID" 2>/dev/null; then
         finish tabs_quit ctrl+q && expect_tab tabs_quit h.txt - && expect_tab tabs_quit i.txt -
     else
@@ -297,5 +316,36 @@ mkdir -p "$WORK/syntax_edit" && printf 'def f(x):\n    return "s"  # c\n' > "$WO
 tabs syntax_edit '' 'a.py' ctrl+End 'text:print(f(1))' ctrl+z ctrl+shift+z ctrl+shift+p 'text:set syntax' sleep:0.2 Return \
     'text:plain' sleep:0.2 Return ctrl+shift+p 'text:set syntax' sleep:0.2 Return 'text:pyth' sleep:0.2 Return ctrl+s sleep:0.3 &&
     expect_tab syntax_edit a.py 'def f(x):\n    return "s"  # c\nprint(f(1))' && finish syntax_edit ctrl+q
+
+# ---- сессии: hot exit, восстановление раскладки и курсоров
+# Hot exit: выход без вопросов, файл на диске не тронут; после перезапуска (без аргументов)
+# правка и курсор на месте.
+mkdir -p "$WORK/hot_exit" && printf 'abc' > "$WORK/hot_exit/h.txt"
+tabs hot_exit '' 'h.txt' End text:1 && LOG=hot_exit finish hot_exit_quit ctrl+q && expect_tab hot_exit h.txt 'abc' &&
+    KEEP_SESSION=1 tabs hot_exit '' '' text:2 ctrl+s sleep:0.3 &&
+    expect_tab hot_exit h.txt 'abc12' && finish hot_exit ctrl+q
+
+# Безымянный файл и папка проекта переживают перезапуск; «Сохранить как» — в папке проекта.
+mkdir -p "$WORK/hot_exit_untitled"
+tabs hot_exit_untitled "$BUILTIN" '.' ctrl+n text:draft && LOG=hot_exit_untitled finish hot_exit_untitled_quit ctrl+q &&
+    KEEP_SESSION=1 tabs hot_exit_untitled "$BUILTIN" '' ctrl+s sleep:0.2 \
+        BackSpace BackSpace BackSpace BackSpace BackSpace BackSpace BackSpace BackSpace BackSpace BackSpace BackSpace BackSpace \
+        text:note.txt sleep:0.2 Return sleep:0.3 &&
+    expect_tab hot_exit_untitled note.txt 'draft' && finish hot_exit_untitled ctrl+q
+
+# Сплиты, активная группа и курсоры восстанавливаются.
+mkdir -p "$WORK/session_splits" && printf 'x' > "$WORK/session_splits/x.txt" && printf 'y' > "$WORK/session_splits/y.txt"
+tabs session_splits '' 'x.txt y.txt' ctrl+alt+Right End && LOG=session_splits finish session_splits_quit ctrl+q &&
+    KEEP_SESSION=1 tabs session_splits '' '' text:2 ctrl+s ctrl+1 text:1 ctrl+s sleep:0.3 &&
+    expect_tab session_splits y.txt 'y2' && expect_tab session_splits x.txt '1x' && finish session_splits ctrl+q
+
+# ---- перетаскивание вкладок мышью (окно 1200×800; вкладки — в полосе на y≈52, шириной ~88 px)
+# Вторую вкладку — к правому краю: новый сплит справа с ней; первая остаётся слева.
+tabs tab_drag_split '' 'p.txt q.txt' drag:120,52,1150,400 sleep:0.3 text:Q ctrl+s ctrl+1 text:P ctrl+s sleep:0.3 &&
+    expect_tab tab_drag_split q.txt 'Q' && expect_tab tab_drag_split p.txt 'P' && finish tab_drag_split ctrl+q
+
+# Третью вкладку — в начало полосы: она становится первой (Alt+1).
+tabs tab_drag_reorder '' 'r.txt s.txt t.txt' drag:210,52,5,52 sleep:0.3 ctrl+Tab alt+1 text:T ctrl+s sleep:0.3 &&
+    expect_tab tab_drag_reorder t.txt 'T' && expect_tab tab_drag_reorder r.txt - && finish tab_drag_reorder ctrl+q
 
 exit $failed

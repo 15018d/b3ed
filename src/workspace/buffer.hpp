@@ -14,6 +14,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "core/document.hpp"
 #include "core/result.hpp"
@@ -57,6 +58,8 @@ public:
     // Предупреждения загрузки ("looks like a binary file") — показать пользователю.
     const std::string& load_warning() const noexcept { return load_warning_; }
 
+    // Время изменения файла при последней загрузке/сохранении (nullopt — файла не было).
+    const std::optional<std::filesystem::file_time_type>& disk_mtime() const noexcept { return disk_mtime_; }
     // Файл на диске изменён (или удалён/создан) не нами после загрузки/сохранения.
     bool changed_on_disk() const;
 
@@ -68,6 +71,10 @@ public:
     // истории: Ctrl+Z вернёт прежний текст. Заменяется только изменившаяся середина —
     // курсоры во всех видах остаются на месте. Файла нет — ошибка, буфер не меняется.
     Status reload();
+    // Восстановить несохранённые правки (hot exit): текст становится одной правкой поверх
+    // загруженного (Ctrl+Z вернёт версию с диска), формат — как был при выходе. Буфер —
+    // «изменён», если текст или формат отличаются от файла.
+    Status restore_unsaved(std::string_view text, LineEnding line_ending, Encoding encoding, bool bom);
     // Файл удалён с диска (после загрузки/сохранения он был).
     bool deleted_on_disk() const;
 
@@ -96,6 +103,9 @@ public:
 
 private:
     void connect_document();
+    // Заменить текст документа на fresh одной правкой — только изменившуюся середину
+    // (курсоры видов остаются на месте).
+    Status replace_text(std::string_view fresh);
     void after_save(const std::filesystem::path& path);
 
     std::uint64_t id_;

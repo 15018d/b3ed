@@ -23,6 +23,8 @@ struct GuiOptions {
     // Команды, выполняемые до первого кадра ("editor.select_all", "type:текст") —
     // сценарии для скриншотов и эталонных тестов UI.
     std::vector<std::string> exec;
+    // Без сессии: ничего не восстанавливать и не запоминать (--no-session; всегда при --screenshot).
+    bool no_session = false;
 };
 
 int run_gui(const GuiOptions& options);

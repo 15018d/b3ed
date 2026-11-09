@@ -7,10 +7,13 @@
 #include <cmath>
 #include <utility>
 
+#include "core/assert.hpp"
+
 namespace b3ed::ui {
 namespace {
 
 constexpr float kMinCells = 12;  // группа не уже/не ниже стольких ячеек при перетаскивании
+constexpr float kEdgeZone = 0.25F;  // доля группы у кромки: бросить вкладку туда — новый сплит
 
 bool is_row(SplitDirection d) noexcept { return d == SplitDirection::kLeft || d == SplitDirection::kRight; }
 bool is_after(SplitDirection d) noexcept { return d == SplitDirection::kRight || d == SplitDirection::kDown; }
@@ -126,6 +129,109 @@ void SplitLayout::equalize() {
     };
     visit(visit, *root_);
     layout();
+}
+
+SplitShape SplitLayout::shape() const {
+    const auto visit = [](auto& self, const Node& n) -> SplitShape {
+        SplitShape out;
+        out.row = n.row;
+        if (n.group) return out;
+        out.weights = n.weights;
+        for (const auto& c : n.children) out.children.push_back(self(self, *c));
+        return out;
+    };
+    return visit(visit, *root_);
+}
+
+std::vector<EditorGroup*> SplitLayout::set_shape(const SplitShape& shape) {
+    std::vector<EditorGroup*> existing = groups();
+    std::size_t next = 0;
+    const auto build = [&](auto& self, const SplitShape& s, Node* parent) -> std::unique_ptr<Node> {
+        // Узел с одним ребёнком — это сам ребёнок.
+        const SplitShape* cur = &s;
+        while (cur->children.size() == 1) cur = &cur->children.front();
+        auto n = std::make_unique<Node>();
+        n->parent = parent;
+        n->row = cur->row;
+        if (cur->children.empty()) {
+            n->group = next < existing.size() ? existing[next] : &create_group();
+            ++next;
+            return n;
+        }
+        for (const SplitShape& c : cur->children) n->children.push_back(self(self, c, n.get()));
+        const bool valid = cur->weights.size() == cur->children.size() &&
+                           std::ranges::all_of(cur->weights, [](float w) { return std::isfinite(w) && w > 0; });
+        n->weights = valid ? cur->weights : std::vector<float>(cur->children.size(), 1.0F);
+        float sum = 0;
+        for (const float w : n->weights) sum += w;
+        for (float& w : n->weights) w /= sum;
+        return n;
+    };
+    root_ = build(build, shape, nullptr);
+    for (std::size_t i = next; i < existing.size(); ++i) {
+        B3ED_ASSERT(existing[i]->empty());
+        (void)remove_child(*existing[i]);
+    }
+    rebuild_splitters();
+    layout();
+    return groups();
+}
+
+std::optional<TabDropTarget> SplitLayout::drop_target(float x, float y) const {
+    for (EditorGroup* g : groups()) {
+        if (!g->contains(x, y)) continue;
+        const TabBar& tabs = g->tab_bar();
+        if (tabs.visible() && tabs.contains(x, y)) return TabDropTarget{.group = g, .index = tabs.insertion_index(x)};
+        const render::Rect& b = g->bounds();
+        // Ближайшая кромка (в долях размера группы): у неё — сплит, иначе — в группу.
+        const float left = (x - b.x) / b.w;
+        const float right = (b.right() - x) / b.w;
+        const float top = (y - b.y) / b.h;
+        const float bottom = (b.bottom() - y) / b.h;
+        const float nearest = std::min({left, right, top, bottom});
+        if (nearest >= kEdgeZone) return TabDropTarget{.group = g};
+        SplitDirection dir = SplitDirection::kDown;
+        if (nearest == left) {
+            dir = SplitDirection::kLeft;
+        } else if (nearest == right) {
+            dir = SplitDirection::kRight;
+        } else if (nearest == top) {
+            dir = SplitDirection::kUp;
+        }
+        return TabDropTarget{.group = g, .split = dir};
+    }
+    return std::nullopt;
+}
+
+std::optional<render::Rect> SplitLayout::highlight_rect(const TabDropTarget& t) const {
+    const auto all = groups();
+    if (!t.group || std::ranges::find(all, t.group) == all.end()) return std::nullopt;
+    if (t.index) return t.group->tab_bar().insertion_marker(*t.index);
+    render::Rect r = t.group->bounds();
+    if (!t.split) return r;
+    switch (*t.split) {
+        case SplitDirection::kLeft: r.w = std::round(r.w / 2); break;
+        case SplitDirection::kRight: r.x += std::round(r.w / 2); r.w -= std::round(r.w / 2); break;
+        case SplitDirection::kUp: r.h = std::round(r.h / 2); break;
+        case SplitDirection::kDown: r.y += std::round(r.h / 2); r.h -= std::round(r.h / 2); break;
+    }
+    return r;
+}
+
+void SplitLayout::set_drop_highlight(const std::optional<TabDropTarget>& target) {
+    if (target == highlight_) return;
+    highlight_ = target;
+    request_redraw();
+}
+
+void SplitLayout::paint(PaintContext& ctx) {
+    paint_children(ctx);
+    if (!highlight_) return;
+    if (const auto r = highlight_rect(*highlight_)) {
+        render::Color c = ctx.theme.tab_accent;
+        if (!highlight_->index) c.a = 0.22F;  // область группы — полупрозрачно, маркер в полосе — сплошной
+        ctx.renderer.fill_rect(*r, c);
+    }
 }
 
 void SplitLayout::rebuild_splitters() {

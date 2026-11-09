@@ -18,15 +18,33 @@ EditorGroup::EditorGroup(FontMeasurer& measurer)
     tabs_->on_new = [this] {
         if (on_new_requested) on_new_requested();
     };
+    tabs_->on_drag = [this](std::size_t i, float x, float y) {
+        if (i < order_.size() && on_tab_drag) on_tab_drag(*order_[i], x, y);
+    };
+    tabs_->on_drop = [this](std::size_t i, float x, float y) {
+        if (i < order_.size() && on_tab_drop) on_tab_drop(*order_[i], x, y);
+    };
 }
 
-EditorWidget& EditorGroup::add(std::unique_ptr<EditorWidget> editor) {
+EditorWidget& EditorGroup::add(std::unique_ptr<EditorWidget> editor, std::optional<std::size_t> index) {
     EditorWidget* raw = add_child(std::move(editor));
-    const auto at = active() ? index_of(*active()).value_or(order_.size() - 1) + 1 : order_.size();
+    std::size_t at = active() ? index_of(*active()).value_or(order_.size() - 1) + 1 : order_.size();
+    if (index) at = std::min(*index, order_.size());
     order_.insert(order_.begin() + static_cast<std::ptrdiff_t>(at), raw);
     mru_.push_back(raw);  // activate переставит в начало
     activate(*raw);
     return *raw;
+}
+
+void EditorGroup::move(EditorWidget& editor, std::size_t index) {
+    const auto from = index_of(editor);
+    if (!from) return;
+    std::size_t to = std::min(index, order_.size());
+    if (to > *from) --to;  // после изъятия вкладки места справа сдвигаются
+    if (to == *from) return;
+    order_.erase(order_.begin() + static_cast<std::ptrdiff_t>(*from));
+    order_.insert(order_.begin() + static_cast<std::ptrdiff_t>(to), &editor);
+    refresh_tabs();
 }
 
 std::unique_ptr<EditorWidget> EditorGroup::remove(EditorWidget& editor) {

@@ -37,6 +37,9 @@ public:
     void close(const Buffer& buffer);
     // Путь последнего закрытого файла, который сейчас не открыт.
     std::optional<std::filesystem::path> pop_closed();
+    // Недавно закрытые (последний — в конце): для сессии.
+    const std::vector<std::filesystem::path>& closed() const noexcept { return closed_; }
+    void set_closed(std::vector<std::filesystem::path> paths);
 
     const std::vector<std::unique_ptr<Buffer>>& buffers() const noexcept { return buffers_; }
     std::size_t modified_count() const;

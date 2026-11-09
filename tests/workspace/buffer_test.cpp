@@ -3,8 +3,10 @@
 
 #include <doctest/doctest.h>
 
+#include <format>
 #include <fstream>
 #include <string>
+#include <vector>
 
 #include "platform/fs.hpp"
 #include "tests/temp_dir.hpp"
@@ -211,4 +213,37 @@ TEST_CASE("buffer: reload from disk is one undoable edit of the changed middle")
     CHECK(b.deleted_on_disk());
     CHECK_FALSE(b.reload());
     CHECK(b.document().text().text() == "alpha\nбета\ngamma\n");
+}
+
+TEST_CASE("buffer: restored unsaved changes are one edit over the file on disk") {
+    test::TempDir dir;
+    const auto path = dir.path() / "r.txt";
+    write(path, "disk\n");
+    auto b = Buffer::open(path);
+    REQUIRE(b);
+    Buffer& buf = **b;
+    REQUIRE(buf.restore_unsaved("disk + mine\n", LineEnding::CRLF, Encoding::Utf8, true));
+    CHECK(buf.is_modified());
+    CHECK(buf.document().text().text() == "disk + mine\n");
+    CHECK(buf.document().line_ending() == LineEnding::CRLF);
+    CHECK(buf.document().has_bom());
+    CHECK(buf.disk_mtime() == fs::modification_time(path));
+    // Отмена возвращает версию с диска одним шагом.
+    REQUIRE(buf.document().undo());
+    CHECK(buf.document().text().text() == "disk\n");
+    CHECK_FALSE(buf.document().can_undo());
+
+    // Безымянный: восстановленный текст — несохранённый.
+    Workspace ws;
+    Buffer& u = ws.new_untitled();
+    REQUIRE(u.restore_unsaved("draft", LineEnding::LF, Encoding::Utf8, false));
+    CHECK(u.is_modified());
+    CHECK(u.document().text().text() == "draft");
+
+    // Недавно закрытые восстанавливаются, лишние отбрасываются (самые старые).
+    std::vector<std::filesystem::path> closed;
+    for (std::size_t i = 0; i < Workspace::kMaxClosed + 5; ++i) closed.emplace_back(std::format("/f{}", i));
+    ws.set_closed(closed);
+    CHECK(ws.closed().size() == Workspace::kMaxClosed);
+    CHECK(ws.closed().back() == closed.back());
 }

@@ -68,6 +68,10 @@ private:
 // Linux — $XDG_CONFIG_HOME/b3ed или ~/.config/b3ed; Windows — %APPDATA%\b3ed.
 // nullopt, если ни одна из переменных окружения не задана.
 std::optional<std::filesystem::path> config_dir();
+// Каталог состояния b3ed — то, что не настройки, но должно пережить перезапуск
+// (сессия, несохранённые правки; не создаётся): Linux — $XDG_STATE_HOME/b3ed или
+// ~/.local/state/b3ed; Windows — %LOCALAPPDATA%\b3ed. nullopt — переменные не заданы.
+std::optional<std::filesystem::path> state_dir();
 // Домашний каталог пользователя ("~" в путях).
 std::optional<std::filesystem::path> home_dir();
 
@@ -76,5 +80,31 @@ std::optional<std::filesystem::file_time_type> modification_time(const std::file
 
 // Удобная обёртка: записать data в path атомарно.
 Status write_file_atomic(const std::filesystem::path& path, std::string_view data);
+
+// Исключительная блокировка файла между процессами (сессию ведёт одно окно b3ed).
+// Держится, пока жив объект; если процесс упал, ОС снимает её сама — «зависших»
+// блокировок не бывает. Файл создаётся при необходимости и не удаляется.
+// Linux — flock(LOCK_EX | LOCK_NB); Windows — открытие без общего доступа.
+class FileLock {
+public:
+    // Ошибка с кодом kLockBusy — блокировку держит другой процесс.
+    static constexpr int kLockBusy = -1;
+    static Result<FileLock> try_lock(const std::filesystem::path& path);
+
+    FileLock(FileLock&& other) noexcept;
+    FileLock& operator=(FileLock&& other) noexcept;
+    FileLock(const FileLock&) = delete;
+    FileLock& operator=(const FileLock&) = delete;
+    ~FileLock();
+
+private:
+    FileLock() = default;
+    void release() noexcept;
+#ifdef _WIN32
+    void* handle_ = nullptr;  // HANDLE
+#else
+    int fd_ = -1;
+#endif
+};
 
 }  // namespace b3ed::fs
