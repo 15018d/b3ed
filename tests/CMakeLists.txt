@@ -21,6 +21,7 @@ add_executable(b3ed_tests
   core/text_nav_test.cpp
   core/text_position_test.cpp
   core/utf8_test.cpp
+  lsp/formatting_test.cpp
   lsp/lsp_test.cpp
   lsp/locations_test.cpp
   lsp/workspace_edit_test.cpp

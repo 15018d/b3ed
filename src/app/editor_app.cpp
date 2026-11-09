@@ -240,6 +240,7 @@ void EditorApp::after_events() {
     drain_project_search();
     git_poll();
     git_update(Clock::now());
+    formatting_poll();
     lsp_poll();
     rename_poll();
     lsp_flush();

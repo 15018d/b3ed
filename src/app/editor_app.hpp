@@ -510,6 +510,9 @@ private:
     void rename_error(Rename& state, std::string message);
     void rename_request(const std::shared_ptr<Rename>& state, std::string name);
     void rename_poll();
+    void lsp_format(bool selection_only);
+    void cancel_formatting(bool report);
+    void formatting_poll();
     void lsp_hover();
     void lsp_goto_diagnostic(int direction);
     void lsp_show_log();
@@ -714,6 +717,15 @@ private:
         lsp_docs_;  // после серверов: соединения уходят раньше
     std::unique_ptr<ui::InfoPopup> hover_;
     bool hover_open_ = false;
+    struct FormatRequest {
+        std::uint64_t buffer = 0;
+        std::uint64_t version = 0;
+        std::string uri;
+        LspServer* server = nullptr;
+        bool selection_only = false;
+        SelectionSet selections;
+    };
+    std::shared_ptr<FormatRequest> formatting_;
     std::weak_ptr<Rename> rename_loading_;
     std::unique_ptr<FileLoader> rename_loader_;
     // ---- автодополнение и подсказка параметров

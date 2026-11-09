@@ -186,6 +186,7 @@ std::vector<ui::EditorWidget*> EditorApp::all_views() const {
 
 void EditorApp::register_contexts() {
     state_context_.add("overlay_visible", [this] { return json::Value(!overlay_name().empty()); });
+    state_context_.add("formatting_pending", [this] { return json::Value(static_cast<bool>(formatting_)); });
     state_context_.add("completion_active",
                        [this] { return json::Value(completion_.has_value()); });
     state_context_.add("completion_visible", [this] { return json::Value(completion_visible()); });

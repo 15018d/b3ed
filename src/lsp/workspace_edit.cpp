@@ -41,6 +41,69 @@ Result<OffsetRange> strict_range(const TextSnapshot& text, const Location& locat
     return range;
 }
 
+Result<std::vector<ServerTextEdit>> parse_text_edit_list(std::string_view uri,
+                                                         const json::Value& edits) {
+    const auto* list = edits.as_array();
+    if (!list) return Error{0, "Text edits must be an array"};
+    std::vector<ServerTextEdit> result;
+    for (const auto& value : *list) {
+        const auto location = parse_edit_location(uri, value.find("range"));
+        const json::Value* text = value.find("newText");
+        if (!location) return location.error();
+        if (!text || !text->as_string() || !utf8::is_valid(*text->as_string()))
+            return Error{0, "Text edit has invalid newText"};
+        if (value.find("annotationId")) return Error{0, "Annotated text edits are not supported"};
+        std::string normalized = *text->as_string();
+        normalize_to_lf(normalized);
+        result.push_back({*location, std::move(normalized)});
+    }
+    return result;
+}
+
+// Сравнение по кускам: полная замена файла не требует ещё одной копии его текста.
+void trim_unchanged(TextReplacement& edit, const TextSnapshot& text) {
+    const std::size_t limit = std::min(edit.range.length(), edit.text.size());
+    const std::string_view fresh = edit.text;
+    std::size_t prefix = 0;
+    text.for_each_chunk(edit.range.start, limit, [&](std::string_view chunk) {
+        const auto match = std::mismatch(chunk.begin(), chunk.end(),
+                                         fresh.begin() + static_cast<std::ptrdiff_t>(prefix));
+        prefix += static_cast<std::size_t>(match.first - chunk.begin());
+        return match.first == chunk.end();
+    });
+    const auto continuation = [](char byte) {
+        return utf8::is_continuation(static_cast<unsigned char>(byte));
+    };
+    while (prefix > 0 &&
+           ((prefix < edit.range.length() && continuation(text.at(edit.range.start + prefix))) ||
+            (prefix < fresh.size() && continuation(fresh[prefix]))))
+        --prefix;
+    std::size_t suffix = 0;
+    while (suffix < limit - prefix) {
+        const auto chunk = text.chunk_at(edit.range.end - suffix - 1);
+        const std::size_t end = edit.range.end - suffix - chunk.start;
+        const std::size_t count = std::min(end, limit - prefix - suffix);
+        std::size_t matching = 0;
+        while (matching < count &&
+               chunk.data[end - matching - 1] == fresh[fresh.size() - suffix - matching - 1])
+            ++matching;
+        suffix += matching;
+        if (matching != count) break;
+    }
+    while (suffix > 0 && (continuation(text.at(edit.range.end - suffix)) ||
+                          continuation(fresh[fresh.size() - suffix])))
+        --suffix;
+    edit.range.start += prefix;
+    edit.range.end -= suffix;
+    edit.text = std::string(fresh.substr(prefix, fresh.size() - prefix - suffix));
+}
+
+#ifdef _WIN32
+constexpr auto kRangeUri = "file:///C:/text";
+#else
+constexpr auto kRangeUri = "file:///text";
+#endif
+
 }  // namespace
 
 Result<std::vector<DocumentEdit>> parse_workspace_edit(const json::Value& result) {
@@ -60,23 +123,15 @@ Result<std::vector<DocumentEdit>> parse_workspace_edit(const json::Value& result
         const json::Value zero_range(std::move(zero));
         const auto origin = parse_edit_location(uri, &zero_range);
         if (!origin) return origin.error();
-        const auto* list = edits.as_array();
-        if (!list) return Error{0, "Text edits must be an array"};
         if (!seen.insert(origin->path).second)
             return Error{0, "Repeated document in WorkspaceEdit"};
-        DocumentEdit document{.path = origin->path, .version = version, .edits = {}};
-        for (const auto& value : *list) {
-            const auto location = parse_edit_location(uri, value.find("range"));
-            const json::Value* text = value.find("newText");
-            if (!location) return location.error();
-            if (!text || !text->as_string() || !utf8::is_valid(*text->as_string()))
-                return Error{0, "Text edit has invalid newText"};
-            if (value.find("annotationId"))
-                return Error{0, "Annotated text edits are not supported"};
-            std::string normalized = *text->as_string();
-            normalize_to_lf(normalized);
-            document.edits.push_back({*location, std::move(normalized)});
-        }
+        auto parsed = parse_text_edit_list(uri, edits);
+        if (!parsed) return parsed.error();
+        DocumentEdit document{
+            .path = origin->path,
+            .version = version,
+            .edits = std::move(*parsed),
+        };
         if (!document.edits.empty()) documents.push_back(std::move(document));
         return {};
     };
@@ -125,6 +180,19 @@ Result<std::vector<TextReplacement>> plan_text_edits(const std::vector<ServerTex
     return plan;
 }
 
+Result<std::vector<TextReplacement>> plan_formatting(const json::Value& result,
+                                                     const TextSnapshot& text, Encoding encoding) {
+    if (result.is_null()) return std::vector<TextReplacement>{};
+    const auto edits = parse_text_edit_list(kRangeUri, result);
+    if (!edits) return edits.error();
+    auto plan = plan_text_edits(*edits, text, encoding);
+    if (!plan) return plan.error();
+    for (auto& edit : *plan) trim_unchanged(edit, text);
+    std::erase_if(
+        *plan, [](const TextReplacement& edit) { return edit.range.empty() && edit.text.empty(); });
+    return plan;
+}
+
 Result<std::string> prepare_rename_name(const json::Value& result, const TextSnapshot& text,
                                         std::size_t caret, Encoding encoding,
                                         std::string fallback) {
@@ -136,12 +204,7 @@ Result<std::string> prepare_rename_name(const json::Value& result, const TextSna
     const json::Value* range = result.find("range");
     if (!range) range = &result;
     // Для проверки диапазона не требуется настоящий путь.
-#ifdef _WIN32
-    constexpr auto kUri = "file:///C:/rename";
-#else
-    constexpr auto kUri = "file:///rename";
-#endif
-    const auto location = parse_edit_location(kUri, range);
+    const auto location = parse_edit_location(kRangeUri, range);
     if (!location) return location.error();
     const auto span = strict_range(text, *location, encoding);
     if (!span) return span.error();

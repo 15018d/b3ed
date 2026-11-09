@@ -123,6 +123,7 @@ void EditorApp::lsp_attach(Buffer& b) {
 }
 
 void EditorApp::lsp_detach(std::uint64_t buffer) {
+    if (formatting_ && formatting_->buffer == buffer) cancel_formatting(false);
     if (completion_ && completion_->buffer == buffer) completion_close();
     if (const Buffer* b = active_buffer(); b && b->id() == buffer) signature_close();
     const auto it = lsp_docs_.find(buffer);
@@ -424,6 +425,9 @@ void EditorApp::lsp_show_log() {
 void EditorApp::register_lsp_commands() {
     add_command("lsp.goto_definition", [this] { lsp_find_locations(false); });
     add_command("lsp.find_references", [this] { lsp_find_locations(true); });
+    add_command("lsp.format_document", [this] { lsp_format(false); });
+    add_command("lsp.format_selection", [this] { lsp_format(true); });
+    add_command("lsp.cancel_formatting", [this] { cancel_formatting(true); });
     add_command("lsp.rename", [this] { lsp_rename(); });
     add_command("lsp.hover", [this] { lsp_hover(); });
     add_command("lsp.next_diagnostic", [this] { lsp_goto_diagnostic(1); });

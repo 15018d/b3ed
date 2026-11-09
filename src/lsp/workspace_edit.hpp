@@ -28,6 +28,10 @@ struct DocumentEdit {
 Result<std::vector<DocumentEdit>> parse_workspace_edit(const json::Value& result);
 Result<std::vector<TextReplacement>> plan_text_edits(const std::vector<ServerTextEdit>& edits,
                                                      const TextSnapshot& text, Encoding encoding);
+// TextEdit[] | null от форматирования: строгий разбор, общий текст по краям
+// исключается из правок, чтобы не сдвигать курсоры в неизменённых частях.
+Result<std::vector<TextReplacement>> plan_formatting(const json::Value& result,
+                                                     const TextSnapshot& text, Encoding encoding);
 // Проверка prepareRename: Range, {range, placeholder}, {defaultBehavior:true} или null.
 Result<std::string> prepare_rename_name(const json::Value& result, const TextSnapshot& text,
                                         std::size_t caret, Encoding encoding, std::string fallback);

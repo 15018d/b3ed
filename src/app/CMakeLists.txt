@@ -2,7 +2,7 @@
 add_executable(b3ed main.cpp)
 target_link_libraries(b3ed PRIVATE b3ed_core b3ed_workspace b3ed_config)
 if(B3ED_BUILD_GUI)
-  target_sources(b3ed PRIVATE gui_app.cpp editor_app.cpp app_commands.cpp app_completion.cpp app_files.cpp app_find.cpp app_git.cpp app_lsp.cpp app_lsp_navigation.cpp app_rename.cpp
+  target_sources(b3ed PRIVATE gui_app.cpp editor_app.cpp app_commands.cpp app_completion.cpp app_formatting.cpp app_files.cpp app_find.cpp app_git.cpp app_lsp.cpp app_lsp_navigation.cpp app_rename.cpp
                               app_project.cpp app_session.cpp app_settings.cpp app_views.cpp main_layout.cpp)
   target_link_libraries(b3ed PRIVATE b3ed_window b3ed_render b3ed_ui b3ed_syntax b3ed_lsp)
   target_compile_definitions(b3ed PRIVATE B3ED_HAS_GUI=1)

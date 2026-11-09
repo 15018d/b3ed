@@ -130,6 +130,8 @@ Status Client::start() {
                                           "parameterInformation": { "labelOffsetSupport": true },
                                           "activeParameterSupport": true }
             },
+            "formatting": { "dynamicRegistration": false },
+            "rangeFormatting": { "dynamicRegistration": false },
             "rename": { "dynamicRegistration": false, "prepareSupport": true,
                         "prepareSupportDefaultBehavior": 1, "honorsChangeAnnotations": false },
             "references": { "dynamicRegistration": false },
