@@ -28,18 +28,21 @@ void FontMeasurer::set_fonts(render::FontSet& fonts) {
     cache_.clear();
 }
 
-void FontMeasurer::set_tab_width(int tab_width) {
-    if (tab_width == tab_width_) return;
-    tab_width_ = tab_width;
-    cache_.clear();
-}
+void FontMeasurer::set_tab_width(int tab_width) { tab_width_ = tab_width; }  // кеш различает ширину таба
 
-const LineLayout& FontMeasurer::layout(std::string_view line) {
-    key_.assign(line);
+const LineLayout& FontMeasurer::layout(std::string_view line, int tab_width) {
+    // Ширина таба — в ключе, только если в строке есть таб: ключ такой строки начинается
+    // с '\t', а строка без табов так начинаться не может — ключи не пересекаются.
+    key_.clear();
+    if (line.find('\t') != std::string_view::npos) {
+        key_.push_back('\t');
+        key_.push_back(static_cast<char>(tab_width));
+    }
+    key_.append(line);
     if (const auto it = cache_.find(key_); it != cache_.end()) return it->second;
     if (cache_.size() >= kMaxCachedLines) cache_.clear();
     LineLayout l;
-    build(line, l);
+    build(line, tab_width, l);
     return cache_.emplace(key_, std::move(l)).first->second;
 }
 
@@ -86,7 +89,7 @@ void FontMeasurer::shape_run(std::string_view line, std::size_t base, std::size_
     }
 }
 
-void FontMeasurer::build(std::string_view line, LineLayout& out) {
+void FontMeasurer::build(std::string_view line, int tab_width, LineLayout& out) {
     out.truncated = line.size() > kMaxLayoutBytes;
     if (out.truncated) {
         std::size_t cut = kMaxLayoutBytes;  // не режем посреди UTF-8 символа
@@ -102,7 +105,7 @@ void FontMeasurer::build(std::string_view line, LineLayout& out) {
         if (d.cp == U'\t') {
             if (i > run_start) shape_run(line, run_start, i, run_font, pen, out);
             out.carets.push_back({static_cast<std::uint32_t>(i), pen});
-            pen = next_tab_stop(pen, cell, tab_width_);
+            pen = next_tab_stop(pen, cell, tab_width);
             i += d.len;
             run_start = i;
             run_font = 0;

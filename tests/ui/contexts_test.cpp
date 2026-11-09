@@ -153,3 +153,29 @@ TEST_CASE("contexts: settings provider and chain") {
     CHECK(load(k, R"([{ "keys": ["f1"], "command": "a", "context": [{ "key": "setting.word_wrapp" }] }])", &chain)
               .find(R"(did you mean "setting.word_wrap"?)") != std::string::npos);
 }
+
+TEST_CASE("contexts: language and selector") {
+    CHECK(scope_matches("source.python", "source.python"));
+    CHECK(scope_matches("source.shell.bash", "source.shell"));
+    CHECK_FALSE(scope_matches("source.c++", "source.c"));  // по целым сегментам
+    CHECK(scope_matches("source.c++", "source.c, source.c++"));
+    CHECK(scope_matches("source.c", " source.go ,source.c "));
+    CHECK_FALSE(scope_matches("source.c", ""));
+
+    std::optional<LanguageContext::Info> active = LanguageContext::Info{.id = "cpp", .scope = "source.c++"};
+    const LanguageContext ctx([&] { return active; });
+    const auto cond = [](std::string key, Op op, json::Value operand) {
+        return ContextCondition{.key = std::move(key), .op = op, .operand = std::move(operand), .match_all = false};
+    };
+    CHECK(ctx.evaluate(cond("language", Op::kEqual, "cpp")) == true);
+    CHECK(ctx.evaluate(cond("language", Op::kRegexMatch, "c|cpp")) == true);
+    CHECK(ctx.evaluate(cond("selector", Op::kEqual, "source.c, source.c++")) == true);
+    CHECK(ctx.evaluate(cond("selector", Op::kNotEqual, "source.python")) == true);
+    CHECK(ctx.evaluate(cond("selector", Op::kRegexContains, "c\\+\\+")) == true);
+    CHECK(ctx.evaluate(cond("word_wrap", Op::kEqual, true)) == std::nullopt);  // не наш ключ
+    active = LanguageContext::Info{};
+    CHECK(ctx.evaluate(cond("language", Op::kEqual, "plain")) == true);
+    CHECK(ctx.evaluate(cond("selector", Op::kEqual, "text.plain")) == true);
+    active.reset();  // редактора нет
+    CHECK(ctx.evaluate(cond("language", Op::kEqual, "plain")) == false);
+}

@@ -59,6 +59,7 @@ private:
     void restart_blink();
     bool caret_visible(Clock::time_point now) const;
 
+    ViewMeasurer measurer_;  // ширина таба этого вида; до контроллера и вида — они его держат
     EditorController controller_;
     EditorView view_;
     EditorWidgetOptions widget_options_;

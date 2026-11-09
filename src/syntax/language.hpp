@@ -31,6 +31,7 @@ namespace b3ed::syntax {
 struct LanguageSpec {
     std::string_view id;    // "cpp" — для настроек и команды Set Syntax
     std::string_view name;  // "C++" — для людей
+    std::string_view scope;  // "source.c++" — область, как в Sublime (контекст "selector")
     std::vector<std::string_view> extensions;  // без точки, нижний регистр
     std::vector<std::string_view> filenames;   // точные имена (".bashrc", "PKGBUILD")
     std::vector<std::string_view> interpreters;  // для shebang: "python3", "bash"

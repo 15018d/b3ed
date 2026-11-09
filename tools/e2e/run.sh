@@ -170,11 +170,13 @@ live autosave_quit '{ "auto_save": "after_delay", "auto_save_delay": 600000 }' t
 # tabs <имя> <settings.json или ""> <файлы через пробел> <шаги xkeys...> — запустить с
 # файлами из $WORK/<имя>/ (активен последний) и выполнить шаги; выход — через finish.
 # Файлов нет ("") — запуск без аргументов (с KEEP_SESSION=1 — восстановление сессии).
+# Переменная KEYBINDINGS (JSON) — пользовательский keybindings.json.
 tabs() {
     local name=$1 settings=$2 files=$3; shift 3
     TAB_DIR="$WORK/$name"; mkdir -p "$TAB_DIR" "$XDG_CONFIG_HOME/b3ed"
     rm -f "$XDG_CONFIG_HOME/b3ed/keybindings.json" "$XDG_CONFIG_HOME/b3ed/settings.json"
     [[ -n "$settings" ]] && printf '%s' "$settings" > "$XDG_CONFIG_HOME/b3ed/settings.json"
+    [[ -n "${KEYBINDINGS:-}" ]] && printf '%s' "$KEYBINDINGS" > "$XDG_CONFIG_HOME/b3ed/keybindings.json"
     local args=(); for f in $files; do args+=("$TAB_DIR/$f"); done
     fresh_session
     "$B3ED" "${args[@]}" >>"$WORK/$name.log" 2>&1 &
@@ -316,6 +318,17 @@ mkdir -p "$WORK/syntax_edit" && printf 'def f(x):\n    return "s"  # c\n' > "$WO
 tabs syntax_edit '' 'a.py' ctrl+End 'text:print(f(1))' ctrl+z ctrl+shift+z ctrl+shift+p 'text:set syntax' sleep:0.2 Return \
     'text:plain' sleep:0.2 Return ctrl+shift+p 'text:set syntax' sleep:0.2 Return 'text:pyth' sleep:0.2 Return ctrl+s sleep:0.3 &&
     expect_tab syntax_edit a.py 'def f(x):\n    return "s"  # c\nprint(f(1))' && finish syntax_edit ctrl+q
+
+# ---- языковые настройки и контекст языка
+# "[python]": свой tab_size; привязка с "selector" срабатывает только в Python-файле.
+KEYBINDINGS='[
+    { "keys": ["ctrl+k", "ctrl+t"], "command": "editor.insert", "args": {"text": "#"},
+      "context": [{ "key": "selector", "operand": "source.python" }] },
+]' \
+tabs language_settings '{ "tab_size": 4, "translate_tabs_to_spaces": true, "[python]": { "tab_size": 2 } }' 'b.txt a.py' \
+    Tab text:x ctrl+k ctrl+t ctrl+s ctrl+Prior Tab text:y ctrl+k ctrl+t ctrl+s sleep:0.3 &&
+    expect_tab language_settings a.py '  x#' && expect_tab language_settings b.txt '    y' &&
+    finish language_settings ctrl+q
 
 # ---- сессии: hot exit, восстановление раскладки и курсоров
 # Hot exit: выход без вопросов, файл на диске не тронут; после перезапуска (без аргументов)

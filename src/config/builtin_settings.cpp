@@ -27,15 +27,18 @@ const SettingsSchema& builtin_schema() {
                .max = 1});
         s.add({.key = "word_wrap",
                .default_value = false,
-               .description = "Wrap long lines to the width of the view (toggle: Alt+Z)."});
+               .description = "Wrap long lines to the width of the view (toggle: Alt+Z).",
+               .per_language = true});
         s.add({.key = "scroll_past_end",
                .default_value = true,
-               .description = "Allow scrolling so that the last line can be at the top of the view."});
+               .description = "Allow scrolling so that the last line can be at the top of the view.",
+               .per_language = true});
         s.add({.key = "scroll_margin",
                .default_value = 3,
                .description = "Lines of context kept above and below the caret while scrolling.",
                .min = 0,
-               .max = 50});
+               .max = 50,
+               .per_language = true});
         s.add({.key = "caret_blink",
                .default_value = true,
                .description = "Blink the caret (it stops blinking after 30 s of inactivity)."});
@@ -45,16 +48,20 @@ const SettingsSchema& builtin_schema() {
                .default_value = 4,
                .description = "Width of a tab and of one indentation level, in columns.",
                .min = 1,
-               .max = 16});
+               .max = 16,
+               .per_language = true});
         s.add({.key = "translate_tabs_to_spaces",
                .default_value = true,
-               .description = "Insert spaces when Tab is pressed.\nIgnored for a file when detect_indentation finds tabs in it."});
+               .description = "Insert spaces when Tab is pressed.\nIgnored for a file when detect_indentation finds tabs in it.",
+               .per_language = true});
         s.add({.key = "detect_indentation",
                .default_value = true,
-               .description = "Guess tab_size and tabs/spaces from the contents of each file."});
+               .description = "Guess tab_size and tabs/spaces from the contents of each file.",
+               .per_language = true});
         s.add({.key = "auto_indent",
                .default_value = true,
-               .description = "Keep the indentation of the current line when pressing Enter."});
+               .description = "Keep the indentation of the current line when pressing Enter.",
+               .per_language = true});
 
         // ---- файлы
         s.add({.key = "auto_save",

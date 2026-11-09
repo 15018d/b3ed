@@ -10,7 +10,12 @@
 // документированный файл настроек по умолчанию.
 //
 // Слои (поздний перекрывает ранний): встроенные значения → пользовательский
-// settings.json → командная строка. TODO: проект, язык ("[cpp]": {...}).
+// settings.json → командная строка. TODO: проектные настройки.
+//
+// Языковые настройки (как в VS Code): в слое — секции "[cpp]": { "tab_size": 2 } или
+// "[c][cpp]": {...} для нескольких языков. Только для настроек, помеченных per_language
+// (отступы, перенос — то, что относится к виду файла). Значение для языка: секция языка
+// в любом слое (поздний слой главнее) важнее общих значений любого слоя.
 //
 // Ошибка в файле не сбрасывает настройки: синтаксическая ошибка оставляет предыдущие
 // значения слоя, ошибочный ключ пропускается, остальные применяются. Все проблемы
@@ -40,6 +45,7 @@ struct SettingSpec {
     std::optional<double> min = std::nullopt;  // для чисел
     std::optional<double> max = std::nullopt;
     std::vector<std::string> choices = {};  // для строк-перечислений (пусто — любая строка)
+    bool per_language = false;  // можно задать для языка: "[python]": { ... }
 };
 // NOLINTEND(readability-redundant-member-init)
 
@@ -81,33 +87,50 @@ public:
     Status set(Layer layer, std::string_view key, json::Value value);
     void clear_layer(Layer layer);
 
+    // Известные языки (id): секция "[id]" с другим id — ошибка с подсказкой. Пусто — любые.
+    void set_known_languages(std::vector<std::string> ids) { known_languages_ = std::move(ids); }
+
     // Загрузить пользовательский файл; отсутствие файла — не ошибка (пустой слой).
     Status load_user_file(const std::filesystem::path& path);
 
     // Итоговое значение: самый поздний слой, где ключ задан, иначе значение по умолчанию.
+    // language (id) — с учётом секций "[language]" (для настроек per_language).
     // Незарегистрированный ключ — ошибка программиста (assert), возвращается null.
-    const json::Value& get(std::string_view key) const;
-    bool get_bool(std::string_view key) const;
-    std::int64_t get_int(std::string_view key) const;
-    double get_number(std::string_view key) const;
-    std::string get_string(std::string_view key) const;
-    std::vector<std::string> get_strings(std::string_view key) const;  // массив строк
+    const json::Value& get(std::string_view key, std::string_view language = {}) const;
+    bool get_bool(std::string_view key, std::string_view language = {}) const;
+    std::int64_t get_int(std::string_view key, std::string_view language = {}) const;
+    double get_number(std::string_view key, std::string_view language = {}) const;
+    std::string get_string(std::string_view key, std::string_view language = {}) const;
+    std::vector<std::string> get_strings(std::string_view key, std::string_view language = {}) const;  // массив строк
 
     // Проблемы последней загрузки слоёв ("settings.json: "tab_size": expected integer, got string").
     std::vector<std::string> diagnostics() const;
 
-    // Изменившиеся итоговые значения (ключи) после set_layer*/set/clear_layer.
+    // Изменившиеся итоговые значения (ключи) после set_layer*/set/clear_layer — в том числе
+    // значения для какого-нибудь языка.
     Signal<const std::vector<std::string>&>& on_change() noexcept { return changed_; }
 
     const SettingsSchema& schema() const noexcept { return *schema_; }
 
 private:
-    // Итоговые значения всех ключей схемы — до и после изменения (для уведомлений).
-    std::vector<json::Value> effective_snapshot() const;
-    void notify_changes(const std::vector<json::Value>& before);
+    struct LayerValues {
+        json::Object values;
+        std::vector<std::pair<std::string, json::Object>> languages;  // id языка → его секция
+    };
+    // Итоговые значения до и после изменения (для уведомлений): общие — по ключам схемы,
+    // языковые — для каждой пары (язык, ключ), заданной в каком-нибудь слое.
+    struct Snapshot {
+        std::vector<json::Value> values;
+        std::vector<std::pair<std::pair<std::string, std::string>, json::Value>> languages;
+    };
+    Snapshot effective_snapshot() const;
+    void notify_changes(const Snapshot& before);
+    void parse_language_section(std::string_view header, const json::Value& value, std::string_view source,
+                                LayerValues& out, std::vector<std::string>& diags) const;
 
     const SettingsSchema* schema_;
-    std::array<json::Object, kLayerCount> layers_;
+    std::vector<std::string> known_languages_;
+    std::array<LayerValues, kLayerCount> layers_;
     std::array<std::vector<std::string>, kLayerCount> diagnostics_;
     Signal<const std::vector<std::string>&> changed_;
 };

@@ -64,6 +64,7 @@ public:
     virtual float line_height() const = 0;
     virtual float cell_width() const = 0;  // ширина «ячейки» (табы, отступы, поля)
     virtual int tab_width() const = 0;     // ширина таба в ячейках
+    virtual void set_tab_width(int tab_width) = 0;
 };
 
 // Моноширинная сетка: каждая кодовая точка — одна ячейка, таб — до следующей позиции
@@ -77,6 +78,7 @@ public:
     float line_height() const override { return line_height_; }
     float cell_width() const override { return cell_; }
     int tab_width() const override { return tab_width_; }
+    void set_tab_width(int tab_width) override { tab_width_ = tab_width; }
 
 private:
     float cell_;

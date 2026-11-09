@@ -84,11 +84,11 @@ tools/e2e/run.sh build/tsan/src/app/b3ed    # e2e на TSan-сборке (дол
 |---|---|
 | Команда приложения | X-макрос в `src/ui/app_commands.hpp` + обработчик в `EditorApp::register_*_commands` (`src/app/gui_app.cpp`); при старте проверяется, что у каждого имени есть обработчик |
 | Команда редактора | X-макрос в `src/ui/editor_commands.hpp` + `EditorController::execute` |
-| Настройка | схема в `src/config/builtin_settings.cpp` (ключ, умолчание, описание, ограничения) + применение в `EditorApp::apply_settings` |
+| Настройка | схема в `src/config/builtin_settings.cpp` (ключ, умолчание, описание, ограничения; `per_language` — если относится к виду файла) + применение в `EditorApp::apply_settings` (настройки вида — через `editor_options_from_settings(..., language)`) |
 | Клавиша | `src/ui/default_keybindings.json` (позже — главнее; `"context"` — условия) |
 | Пункт меню | `src/ui/default_menu.json` (`"checkbox"` — те же условия, что `"context"`) |
 | Ключ контекста состояния окна | `kAppStateKeys` в `src/ui/app_commands.hpp` + `state_context_.add` в `EditorApp::register_contexts` |
-| Язык подсветки | `b3ed_grammar(...)` в `cmake/DependenciesSyntax.cmake` (SHA-256 архива) + встраивание запросов в `src/syntax/CMakeLists.txt` + `LanguageSpec` в `src/syntax/language.cpp`; тест проверяет, что все запросы компилируются |
+| Язык подсветки | `b3ed_grammar(...)` в `cmake/DependenciesSyntax.cmake` (SHA-256 архива) + встраивание запросов в `src/syntax/CMakeLists.txt` + `LanguageSpec` в `src/syntax/language.cpp` (id, имя, область `source.*` для `selector`); тест проверяет, что все запросы компилируются |
 | Зависимость | FetchContent с `URL_HASH SHA256=…` (подпись GPG — если проект подписывает), таблица в `docs/THIRD_PARTY.md` |
 | Сценарий e2e | `tools/e2e/run.sh`: `scenario` (один файл, сохранить и выйти), `tabs`/`live` + `expect_tab`/`expect_file` + `finish`; каждый запуск — с чистой сессией, `KEEP_SESSION=1 tabs имя '' ''` — перезапуск с восстановлением; мышь — шаг `drag:x1,y1,x2,y2` (пиксели окна) |
 | Что-то в сессии | модель и формат — `src/workspace/session.*` (`kFormatVersion` при несовместимой смене); снятие/восстановление — `capture_session`/`restore_session` в `EditorApp` |

@@ -94,7 +94,13 @@ void EditorController::set_selections(SelectionSet sels) {
 
 void EditorController::set_options(const EditorOptions& options) {
     const bool wrap_changed = options.word_wrap != options_.word_wrap;
+    const bool tab_changed = options.indent.width != options_.indent.width;
     options_ = options;
+    if (tab_changed) {
+        // Таб рисуется шириной отступа вида: раскладка и перенос — заново.
+        measurer_->set_tab_width(options.indent.width);
+        invalidate_layout();
+    }
     if (wrap_changed) {
         update_wrap_width();
         scroll_x_ = 0;

@@ -69,6 +69,32 @@ std::vector<std::string> SettingsContext::keys() const {
     return out;
 }
 
+bool scope_matches(std::string_view scope, std::string_view selector) {
+    while (!selector.empty()) {
+        const std::size_t comma = selector.find(',');
+        std::string_view alt = selector.substr(0, comma);
+        selector = comma == std::string_view::npos ? std::string_view() : selector.substr(comma + 1);
+        while (!alt.empty() && alt.front() == ' ') alt.remove_prefix(1);
+        while (!alt.empty() && alt.back() == ' ') alt.remove_suffix(1);
+        // Совпадение по целым сегментам: "source.c" — не префикс "source.c++".
+        if (!alt.empty() && scope.starts_with(alt) && (scope.size() == alt.size() || scope[alt.size()] == '.')) return true;
+    }
+    return false;
+}
+
+std::optional<bool> LanguageContext::evaluate(const ContextCondition& c) const {
+    if (c.key != "language" && c.key != "selector") return std::nullopt;
+    const std::optional<Info> info = active_();
+    if (!info) return false;  // ключ наш, но редактора нет — условие не выполнено
+    if (c.key == "language") return test_condition(c, json::Value(info->id));
+    const std::string* selector = c.operand.as_string();
+    switch (c.op) {
+        case ContextCondition::Op::kEqual: return selector && scope_matches(info->scope, *selector);
+        case ContextCondition::Op::kNotEqual: return !selector || !scope_matches(info->scope, *selector);
+        default: return test_condition(c, json::Value(info->scope));  // regex — по имени области
+    }
+}
+
 void StateContext::add(std::string key, std::function<json::Value()> value) {
     values_.emplace_back(std::move(key), std::move(value));
 }

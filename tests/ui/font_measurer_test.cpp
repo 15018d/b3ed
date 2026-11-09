@@ -104,3 +104,24 @@ TEST_CASE("font_measurer: monospace cells, tabs, fallback and RTL") {
     CHECK(fonts->font_for(0x10FFFD) == 0);
     CHECK(fonts->font_for(0x10FFFD) == 0);
 }
+
+TEST_CASE("font_measurer: tab width per view, one shared cache") {
+    auto fonts = system_fonts();
+    if (!fonts) {
+        MESSAGE("no monospace font installed — skipping");
+        return;
+    }
+    FontMeasurer base(*fonts, 4);
+    const float cell = base.cell_width();
+    ViewMeasurer two(base, 2);
+    ViewMeasurer eight(base, 8);
+    // Одна и та же строка с табом — разная ширина в разных видах (кеш не путает их).
+    CHECK(two.layout("\tx").x_of(1) == doctest::Approx(2 * cell));
+    CHECK(eight.layout("\tx").x_of(1) == doctest::Approx(8 * cell));
+    CHECK(two.layout("\tx").x_of(1) == doctest::Approx(2 * cell));
+    CHECK(base.layout("\tx").x_of(1) == doctest::Approx(4 * cell));
+    CHECK(eight.layout("ab").width == doctest::Approx(2 * cell));
+    eight.set_tab_width(3);
+    CHECK(eight.tab_width() == 3);
+    CHECK(eight.layout("\tx").x_of(1) == doctest::Approx(3 * cell));
+}

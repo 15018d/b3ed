@@ -79,16 +79,17 @@ constexpr std::string_view kWelcome =
     "Ctrl+N new file · Ctrl+S save · Ctrl+Shift+S save as · Ctrl+W close · Ctrl+Tab next tab\n"
     "Ctrl+Z / Ctrl+Shift+Z undo / redo · Ctrl+D next occurrence · Ctrl+Q quit\n";
 
-// Опции редактора из настроек (+ определение отступов по содержимому файла).
-ui::EditorOptions editor_options_from_settings(const TextSnapshot& text, const config::Settings& s) {
-    const IndentStyle configured{.use_tabs = !s.get_bool("translate_tabs_to_spaces"),
-                                 .width = static_cast<int>(s.get_int("tab_size"))};
+// Опции редактора из настроек для языка файла (+ определение отступов по содержимому).
+ui::EditorOptions editor_options_from_settings(const TextSnapshot& text, const config::Settings& s,
+                                               std::string_view language) {
+    const IndentStyle configured{.use_tabs = !s.get_bool("translate_tabs_to_spaces", language),
+                                 .width = static_cast<int>(s.get_int("tab_size", language))};
     return ui::EditorOptions{
-        .indent = s.get_bool("detect_indentation") ? detect_indentation(text, configured) : configured,
-        .auto_indent = s.get_bool("auto_indent"),
-        .scroll_margin_lines = static_cast<float>(s.get_int("scroll_margin")),
-        .scroll_beyond_last_line = s.get_bool("scroll_past_end"),
-        .word_wrap = s.get_bool("word_wrap"),
+        .indent = s.get_bool("detect_indentation", language) ? detect_indentation(text, configured) : configured,
+        .auto_indent = s.get_bool("auto_indent", language),
+        .scroll_margin_lines = static_cast<float>(s.get_int("scroll_margin", language)),
+        .scroll_beyond_last_line = s.get_bool("scroll_past_end", language),
+        .word_wrap = s.get_bool("word_wrap", language),
     };
 }
 
@@ -428,6 +429,7 @@ private:
         // Порядок цепочки не важен: ключи у провайдеров не пересекаются.
         contexts_.add(state_context_);
         contexts_.add(editor_context_);
+        contexts_.add(language_context_);
         contexts_.add(settings_context_);
     }
 
@@ -473,7 +475,7 @@ private:
             saved_connections_[b.id()] = b.on_saved().connect([this](const std::filesystem::path& path) { on_saved(path); });
         auto editor = std::make_unique<ui::EditorWidget>(
             b.document_ptr(), measurer_, clipboard_, glyphs_,
-            editor_options_from_settings(b.document().text(), *settings_));
+            editor_options_from_settings(b.document().text(), *settings_, language_id(b)));
         editor->set_caret_blink(settings_->get_bool("caret_blink"));
         ui::EditorWidget* view = editor.get();
         if (b.id() == results_buffer_id_) {
@@ -542,6 +544,7 @@ private:
             saved_connections_.erase(b->id());
             highlighters_.erase(b->id());
             syntax_override_.erase(b->id());
+            languages_.erase(b->id());
             workspace_.close(*b);
         }
         if (!host_->focus() && !overlay_open()) host_->set_focus(group_->active());
@@ -1160,15 +1163,34 @@ private:
     // ================================================================ подсветка синтаксиса
     static constexpr std::size_t kMaxHighlightSize = std::size_t{32} << 20;  // больше — без подсветки
 
-    // Язык буфера: выбранный вручную, иначе — по имени файла, первой строке и настройкам.
+    // Язык буфера для подсветки: выбранный вручную, иначе (если подсветка включена) — по
+    // имени файла, первой строке и настройкам.
     std::optional<std::string_view> language_for(const Buffer& b) const {
+        if (!syntax_override_.contains(b.id()) && !settings_->get_bool("syntax_highlighting")) return std::nullopt;
+        return detect_language(b);
+    }
+
+    // Id языка буфера для языковых настроек и контекста ("plain" — без языка); не зависит
+    // от того, включена ли подсветка.
+    std::string language_id(const Buffer& b) const { return std::string(detect_language(b).value_or("plain")); }
+
+    // Язык (spec) буфера: выбранный вручную или определённый по файлу.
+    const syntax::LanguageSpec* language_spec(const Buffer& b) const {
+        const auto id = detect_language(b);
+        if (!id) return nullptr;
+        const auto& specs = syntax::Languages::builtin().specs();
+        const auto spec = std::ranges::find(specs, *id, &syntax::LanguageSpec::id);
+        return spec != specs.end() ? &*spec : nullptr;
+    }
+
+    std::optional<std::string_view> detect_language(const Buffer& b) const {
         if (const auto it = syntax_override_.find(b.id()); it != syntax_override_.end()) {
             if (it->second == "plain") return std::nullopt;
             const auto& specs = syntax::Languages::builtin().specs();
             const auto spec = std::ranges::find(specs, it->second, &syntax::LanguageSpec::id);
             return spec != specs.end() ? std::optional(spec->id) : std::nullopt;
         }
-        if (!settings_->get_bool("syntax_highlighting") || b.scratch()) return std::nullopt;
+        if (b.scratch()) return std::nullopt;
         std::vector<std::pair<std::string, std::string>> associations;
         if (const json::Object* o = settings_->get("file_associations").as_object())
             for (const auto& [pattern, value] : *o)
@@ -1202,6 +1224,14 @@ private:
         }
         const auto h = highlighters_.find(b.id());
         for (ui::EditorWidget* v : views_of(b)) v->view().set_styler(h != highlighters_.end() ? h->second.get() : nullptr);
+        // Сменился язык (Set Syntax, «Сохранить как» с расширением) — языковые настройки видов.
+        std::string language = language_id(b);
+        const auto [known, inserted] = languages_.try_emplace(b.id(), language);
+        if (!inserted && known->second != language) {
+            known->second = std::move(language);
+            for (ui::EditorWidget* v : views_of(b))
+                v->controller().set_options(editor_options_from_settings(b.document().text(), *settings_, known->second));
+        }
     }
 
     void open_set_syntax() {
@@ -2176,7 +2206,6 @@ private:
             layout();
         }
         if (changed("text_contrast")) renderer_->set_text_contrast(static_cast<float>(settings_->get_number("text_contrast")));
-        if (changed("tab_size")) measurer_.set_tab_width(static_cast<int>(settings_->get_int("tab_size")));
         if (changed("auto_save") || changed("auto_save_delay")) configure_auto_save();
         if (changed("syntax_highlighting") || changed("file_associations"))
             for (const auto& b : workspace_.buffers()) attach_syntax(*b);
@@ -2190,8 +2219,8 @@ private:
         for (ui::EditorWidget* e : all_views()) {
             if (changed("caret_blink")) e->set_caret_blink(settings_->get_bool("caret_blink"));
             ui::EditorController& c = e->controller();
-            c.set_options(editor_options_from_settings(c.document().text(), *settings_));
-            if (changed("tab_size")) c.invalidate_layout();
+            const Buffer* b = buffer_of(e);
+            c.set_options(editor_options_from_settings(c.document().text(), *settings_, b ? language_id(*b) : "plain"));
         }
         force_redraw_ = true;
     }
@@ -2591,7 +2620,7 @@ private:
 
     // ================================================================ отрисовка
     void update_status_bar() {
-        const ui::EditorWidget* view = group_->active();
+        ui::EditorWidget* view = group_->active();
         const ui::EditorController* active = active_editor();
         // Ошибка редактора (например, «нечего вставлять») важнее общего сообщения.
         const bool editor_error = active && !active->last_error().empty();
@@ -2601,14 +2630,14 @@ private:
             layout_->status_bar().set("", message, "", error);
             return;
         }
-        const ui::EditorController& c = view->controller();
+        ui::EditorController& c = view->controller();
         const Document& doc = c.document();
         const TextSnapshot& text = doc.text();
         const Selection& p = c.selections().primary();
         const std::size_t line = text.line_of_offset(p.head);
         // Колонка — визуальная (табы раскрыты), как в Sublime/VS Code.
         const std::string before = text.substr(text.line_start(line), p.head - text.line_start(line));
-        const auto col = static_cast<std::size_t>(std::lround(measurer_.layout(before).width / measurer_.cell_width())) + 1;
+        const auto col = static_cast<std::size_t>(std::lround(c.measurer().layout(before).width / measurer_.cell_width())) + 1;
         const IndentStyle& indent = c.options().indent;
 
         std::string left = std::format("Ln {}, Col {}", line + 1, col);
@@ -2709,6 +2738,7 @@ private:
     std::unique_ptr<syntax::SyntaxService> syntax_;
     std::unordered_map<std::uint64_t, std::unique_ptr<syntax::Highlighter>> highlighters_;
     std::unordered_map<std::uint64_t, std::string> syntax_override_;  // Set Syntax: id языка или "plain"
+    std::unordered_map<std::uint64_t, std::string> languages_;  // id буфера → язык при последнем attach_syntax
     // ---- поиск в файле
     std::optional<Finder> finder_;          // скомпилированный запрос панели (nullopt — пусто/ошибка)
     std::optional<FindQuery> finder_query_;
@@ -2767,6 +2797,16 @@ private:
     ui::EditorWidget* last_focused_view_ = nullptr;
     // Контекст привязок: активный редактор, состояние окна, настройки (позже — язык файла).
     ui::EditorContext editor_context_{[this]() -> const ui::EditorController* { return active_editor(); }};
+    ui::LanguageContext language_context_{[this]() -> std::optional<ui::LanguageContext::Info> {
+        // Язык вкладки, к которой применяются команды (поле ввода палитры — без языка).
+        const auto* w = dynamic_cast<const ui::EditorWidget*>(host_->focus());
+        if (!w) w = group_->active();
+        if (!w) return std::nullopt;
+        const Buffer* b = buffer_of(w);
+        const syntax::LanguageSpec* spec = b ? language_spec(*b) : nullptr;
+        if (!spec) return ui::LanguageContext::Info{};
+        return ui::LanguageContext::Info{.id = std::string(spec->id), .scope = std::string(spec->scope)};
+    }};
     ui::SettingsContext settings_context_{*settings_};
     ui::StateContext state_context_;
     ui::ContextChain contexts_;
@@ -2804,6 +2844,11 @@ int run_gui(const GuiOptions& options) {
 
     // Настройки: встроенные → settings.json → командная строка.
     config::Settings settings(config::builtin_schema());
+    {
+        std::vector<std::string> languages{"plain"};  // "[plain]" — файлы без языка
+        for (const syntax::LanguageSpec& spec : syntax::Languages::builtin().specs()) languages.emplace_back(spec.id);
+        settings.set_known_languages(std::move(languages));
+    }
     GuiOptions opts = options;
     if (!opts.settings_file) {
         if (const auto dir = fs::config_dir()) opts.settings_file = *dir / "settings.json";

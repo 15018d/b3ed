@@ -427,3 +427,14 @@ TEST_CASE("controller: a read-only document refuses typing with a message") {
     CHECK(f.text() == "abc");
     CHECK(f.ed->last_error().find("read-only") != std::string::npos);
 }
+
+TEST_CASE("controller: the tab is drawn with the view's indent width") {
+    Fixture f("\tx", EditorOptions{.indent = {.use_tabs = true, .width = 4}});
+    f.caret(1);
+    CHECK(f.ed->primary_caret_rect().x == doctest::Approx(40));
+    EditorOptions o = f.ed->options();
+    o.indent.width = 8;  // например, "[go]": { "tab_size": 8 }
+    f.ed->set_options(o);
+    CHECK(f.measurer.tab_width() == 8);
+    CHECK(f.ed->primary_caret_rect().x == doctest::Approx(80));
+}

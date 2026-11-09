@@ -179,21 +179,21 @@ bool Language::predicates_hold(const TSQueryMatch& match, const TextSnapshot& te
 Languages::Languages() {
     using namespace b3ed::embedded;
     specs_ = {
-        {"c", "C", {"c", "h"}, {}, {}, tree_sitter_c, {query_c_highlights}},
+        {"c", "C", "source.c", {"c", "h"}, {}, {}, tree_sitter_c, {query_c_highlights}},
         // C++ дополняет запросы C (как в tree-sitter.json грамматики): сначала C, потом свои.
-        {"cpp", "C++", {"cc", "cpp", "cxx", "c++", "hh", "hpp", "hxx", "h++", "ipp", "tpp", "inl"}, {}, {},
+        {"cpp", "C++", "source.c++", {"cc", "cpp", "cxx", "c++", "hh", "hpp", "hxx", "h++", "ipp", "tpp", "inl"}, {}, {},
          tree_sitter_cpp, {query_c_highlights, query_cpp_highlights}},
-        {"python", "Python", {"py", "pyw", "pyi"}, {"SConstruct", "SConscript"}, {"python", "python3", "python2"},
+        {"python", "Python", "source.python", {"py", "pyw", "pyi"}, {"SConstruct", "SConscript"}, {"python", "python3", "python2"},
          tree_sitter_python, {query_python_highlights}},
-        {"javascript", "JavaScript", {"js", "mjs", "cjs", "jsx"}, {}, {"node", "nodejs"}, tree_sitter_javascript,
+        {"javascript", "JavaScript", "source.js", {"js", "mjs", "cjs", "jsx"}, {}, {"node", "nodejs"}, tree_sitter_javascript,
          {query_javascript_highlights, query_javascript_jsx, query_javascript_params}},
-        {"json", "JSON", {"json", "jsonc", "json5", "geojson"}, {".clang-format-ignore"}, {}, tree_sitter_json,
+        {"json", "JSON", "source.json", {"json", "jsonc", "json5", "geojson"}, {".clang-format-ignore"}, {}, tree_sitter_json,
          {query_json_highlights}},
-        {"rust", "Rust", {"rs"}, {}, {}, tree_sitter_rust, {query_rust_highlights}},
-        {"bash", "Shell (Bash)", {"sh", "bash", "zsh", "ksh", "ebuild", "eclass"},
+        {"rust", "Rust", "source.rust", {"rs"}, {}, {}, tree_sitter_rust, {query_rust_highlights}},
+        {"bash", "Shell (Bash)", "source.shell.bash", {"sh", "bash", "zsh", "ksh", "ebuild", "eclass"},
          {".bashrc", ".bash_profile", ".bash_aliases", ".bash_logout", ".profile", ".zshrc", ".zprofile", "PKGBUILD", "APKBUILD"},
          {"bash", "sh", "zsh", "ksh", "dash"}, tree_sitter_bash, {query_bash_highlights}},
-        {"go", "Go", {"go"}, {}, {}, tree_sitter_go, {query_go_highlights}},
+        {"go", "Go", "source.go", {"go"}, {}, {}, tree_sitter_go, {query_go_highlights}},
     };
 }
 

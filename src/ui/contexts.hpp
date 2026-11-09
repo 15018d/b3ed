@@ -13,9 +13,15 @@
 //   text                    string  выделенный текст
 //   word_wrap               bool    включён мягкий перенос
 // SettingsContext — "setting.<имя>": значение настройки.
+// LanguageContext — язык файла в активном редакторе:
+//   language  string  id языка ("cpp", "python"; "plain" — без языка), как в "[cpp]" и file_associations
+//   selector  —       селектор областей, как в Sublime: "source.python", "source.c, source.c++"
+//                     (альтернативы через запятую; "source.shell" подходит и к "source.shell.bash")
 
 #include <functional>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -46,6 +52,24 @@ public:
 private:
     const config::Settings* settings_;
 };
+
+class LanguageContext final : public ContextProvider {
+public:
+    struct Info {
+        std::string id = "plain";
+        std::string scope = "text.plain";
+    };
+    // Язык активного редактора; nullopt — редактора нет.
+    explicit LanguageContext(std::function<std::optional<Info>()> active) : active_(std::move(active)) {}
+    std::optional<bool> evaluate(const ContextCondition& c) const override;
+    std::vector<std::string> keys() const override { return {"language", "selector"}; }
+
+private:
+    std::function<std::optional<Info>()> active_;
+};
+
+// Подходит ли область scope ("source.shell.bash") к селектору ("source.c, source.shell").
+bool scope_matches(std::string_view scope, std::string_view selector);
 
 // Ключи-состояния приложения: ключ → функция, дающая текущее значение (overlay_visible,
 // sidebar_has_focus, ...). Расширяется без новых классов — в том числе плагинами.

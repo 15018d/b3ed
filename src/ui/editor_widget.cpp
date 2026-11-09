@@ -17,8 +17,9 @@ constexpr auto kAutoscrollTick = 16ms;
 
 EditorWidget::EditorWidget(std::shared_ptr<Document> doc, FontMeasurer& measurer, Clipboard& clipboard,
                            render::GlyphCache& glyphs, const EditorOptions& options, EditorWidgetOptions widget_options)
-    : controller_(std::move(doc), measurer, clipboard, options),
-      view_(controller_, measurer, glyphs, widget_options.view),
+    : measurer_(measurer, options.indent.width),
+      controller_(std::move(doc), measurer_, clipboard, options),
+      view_(controller_, measurer_, glyphs, widget_options.view),
       widget_options_(widget_options) {}
 
 void EditorWidget::layout() { view_.set_bounds(bounds()); }

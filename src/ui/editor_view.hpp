@@ -24,7 +24,7 @@ struct EditorViewOptions {
 
 class EditorView {
 public:
-    EditorView(EditorController& controller, FontMeasurer& measurer, render::GlyphCache& glyphs,
+    EditorView(EditorController& controller, ViewMeasurer& measurer, render::GlyphCache& glyphs,
                EditorViewOptions options = {}) noexcept
         : controller_(&controller), measurer_(&measurer), glyphs_(&glyphs), options_(options) {}
 
@@ -66,7 +66,7 @@ private:
     void paint_glyphs(const LineLayout& layout, const Row& row, float min_x, float max_x, float baseline);
 
     EditorController* controller_;
-    FontMeasurer* measurer_;
+    ViewMeasurer* measurer_;
     render::GlyphCache* glyphs_;
     EditorViewOptions options_;
     EditorTheme theme_;

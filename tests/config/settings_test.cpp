@@ -144,3 +144,79 @@ TEST_CASE("settings: generated default file documents and roundtrips the schema"
         CHECK_MESSAGE(SettingsSchema::validate(spec, spec.default_value).empty(), spec.key);
     REQUIRE(json::parse(builtin_schema().default_settings_text()));
 }
+
+TEST_CASE("settings: per-language sections") {
+    SettingsSchema schema;
+    schema.add({.key = "tab_size", .default_value = 4, .description = "Tab width.", .min = 1, .max = 16, .per_language = true});
+    schema.add({.key = "word_wrap", .default_value = false, .description = "Wrap.", .per_language = true});
+    schema.add({.key = "font_size", .default_value = 15.0, .description = "Font size."});
+    Settings s(schema);
+    s.set_known_languages({"plain", "c", "cpp", "python"});
+
+    std::vector<std::vector<std::string>> changes;
+    auto conn = s.on_change().connect([&](const std::vector<std::string>& keys) { changes.push_back(keys); });
+    REQUIRE(s.set_layer_text(Layer::kUser, R"({
+        "tab_size": 8,
+        "[python]": { "tab_size": 4, "word_wrap": true },
+        "[c][cpp]": { "tab_size": 2 },
+        "[cpp]": { "word_wrap": true },
+    })", "settings.json"));
+    CHECK(s.diagnostics().empty());
+    CHECK(s.get_int("tab_size") == 8);          // без языка — общее значение
+    CHECK(s.get_int("tab_size", "go") == 8);    // язык без секции — тоже
+    CHECK(s.get_int("tab_size", "python") == 4);
+    CHECK(s.get_bool("word_wrap", "python"));
+    CHECK(s.get_int("tab_size", "c") == 2);
+    CHECK(s.get_int("tab_size", "cpp") == 2);   // секции "[c][cpp]" и "[cpp]" сливаются
+    CHECK(s.get_bool("word_wrap", "cpp"));
+    CHECK_FALSE(s.get_bool("word_wrap", "c"));
+    REQUIRE(changes.size() == 1);
+    CHECK(changes[0] == std::vector<std::string>{"tab_size", "word_wrap"});
+
+    // Секция языка главнее общего значения и более позднего слоя (как в VS Code).
+    REQUIRE(s.set(Layer::kCommandLine, "tab_size", json::Value(3)));
+    CHECK(s.get_int("tab_size") == 3);
+    CHECK(s.get_int("tab_size", "python") == 4);
+
+    // Изменилась только секция языка — уведомление о ключе всё равно приходит.
+    changes.clear();
+    REQUIRE(s.set_layer_text(Layer::kUser, R"({ "tab_size": 8, "[python]": { "tab_size": 2, "word_wrap": true },
+                                               "[c][cpp]": { "tab_size": 2 }, "[cpp]": { "word_wrap": true } })",
+                             "settings.json"));
+    REQUIRE(changes.size() == 1);
+    CHECK(changes[0] == std::vector<std::string>{"tab_size"});
+    // Секцию убрали — значение для языка вернулось к общему.
+    changes.clear();
+    REQUIRE(s.set_layer_text(Layer::kUser, R"({ "tab_size": 8 })", "settings.json"));
+    CHECK(s.get_int("tab_size", "python") == 3);
+    REQUIRE(changes.size() == 1);
+    CHECK(changes[0] == std::vector<std::string>{"tab_size", "word_wrap"});
+}
+
+TEST_CASE("settings: per-language mistakes are reported, the rest applies") {
+    SettingsSchema schema;
+    schema.add({.key = "tab_size", .default_value = 4, .description = "Tab width.", .min = 1, .max = 16, .per_language = true});
+    schema.add({.key = "font_size", .default_value = 15.0, .description = "Font size."});
+    Settings s(schema);
+    s.set_known_languages({"cpp", "python"});
+    REQUIRE(s.set_layer_text(Layer::kUser, R"({
+        "[pyhton]": { "tab_size": 2 },
+        "[cpp]": { "font_size": 20, "tab_siz": 3, "tab_size": 99 },
+        "[python]": { "tab_size": 6 },
+        "[Py thon]": {},
+        "[cpp]x": {},
+        "[c]": 5,
+    })", "settings.json"));
+    CHECK(s.get_int("tab_size", "python") == 6);
+    CHECK(s.get_int("tab_size", "cpp") == 4);
+    CHECK(s.get_number("font_size", "cpp") == 15.0);
+    CHECK(has_diag(s, R"(unknown language "pyhton" (did you mean "python"?))"));
+    CHECK(has_diag(s, R"("font_size" cannot be set per language)"));
+    CHECK(has_diag(s, R"(unknown setting "tab_siz" (did you mean "tab_size"?))"));
+    CHECK(has_diag(s, R"("tab_size": must be between 1 and 16)"));
+    CHECK(has_diag(s, R"("[Py thon]": expected a language section)"));
+    CHECK(has_diag(s, R"("[cpp]x": expected a language section)"));
+    CHECK(has_diag(s, R"("[c]": expected an object of settings)"));
+    CHECK(schema.default_settings_text().find("Tab width. [per language]") != std::string::npos);
+    CHECK(schema.default_settings_text().find("Font size. [per language]") == std::string::npos);
+}

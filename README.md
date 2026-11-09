@@ -62,8 +62,16 @@ cmake --preset release && cmake --build --preset release
     "font_size": 16,
     "word_wrap": true,      // Alt+Z переключает на ходу
     "tab_size": 2,
+    // Для языка (id — как в "file_associations"; "plain" — файлы без языка):
+    "[python]": { "tab_size": 4 },
+    "[c][cpp]": { "tab_size": 8, "translate_tabs_to_spaces": false },
+    "[plain]": { "word_wrap": true },
 }
 ```
+
+Для языка задаются настройки вида — отступы, перенос, прокрутка (в
+`--print-default-settings` они помечены `[per language]`); секция языка главнее общего
+значения. Язык файла — по расширению, имени, shebang или выбранный командой Set Syntax.
 
 ### Папка проекта, диалоги, меню
 
@@ -178,7 +186,9 @@ JSON, Rust, Bash, Go. Язык — по расширению, имени фай�
 ```
 
 Ключи редактора: `selection_empty`, `num_selections`, `has_multiple_selections`,
-`preceding_text`, `following_text`, `text`, `word_wrap`; настроек: `setting.<имя>`; окна:
+`preceding_text`, `following_text`, `text`, `word_wrap`; языка файла: `language` (id: `"cpp"`,
+`"python"`, `"plain"`), `selector` (как в Sublime: `"source.python"`, `"source.c, source.c++"`);
+настроек: `setting.<имя>`; окна:
 `overlay_visible`, `overlay_name`, `sidebar_visible`, `sidebar_has_focus`, `folder_open`,
 `find_panel_visible`, `find_panel_has_focus`, `find_panel_field`, `find_panel_mode`,
 `find_regex`, `find_case_sensitive`, `find_whole_word`, `view_is_find_results`.
