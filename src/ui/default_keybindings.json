@@ -193,4 +193,16 @@
     { "keys": ["escape"], "command": "overlay.cancel", "context": [{ "key": "overlay_visible" }] },
     { "keys": ["right"], "command": "menu.next", "context": [{ "key": "overlay_name", "operand": "menu" }] },
     { "keys": ["left"], "command": "menu.previous", "context": [{ "key": "overlay_name", "operand": "menu" }] },
+
+    // ---- completion and parameter hints (language servers): last, so they win while shown
+    { "keys": ["ctrl+space"], "command": "completion.trigger" },
+    { "keys": ["ctrl+shift+space"], "command": "signature.show" },
+    { "keys": ["down"], "command": "completion.next", "context": [{ "key": "completion_visible" }] },
+    { "keys": ["up"], "command": "completion.previous", "context": [{ "key": "completion_visible" }] },
+    { "keys": ["pagedown"], "command": "completion.page_down", "context": [{ "key": "completion_visible" }] },
+    { "keys": ["pageup"], "command": "completion.page_up", "context": [{ "key": "completion_visible" }] },
+    { "keys": ["enter"], "command": "completion.accept", "context": [{ "key": "completion_visible" }] },
+    { "keys": ["tab"], "command": "completion.accept", "context": [{ "key": "completion_visible" }] },
+    { "keys": ["escape"], "command": "signature.close", "context": [{ "key": "signature_help_visible" }] },
+    { "keys": ["escape"], "command": "completion.close", "context": [{ "key": "completion_active" }] },
 ]

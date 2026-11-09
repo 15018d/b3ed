@@ -6,12 +6,13 @@
 #include <algorithm>
 #include <chrono>
 #include <deque>
-#include <fstream>
-#include <thread>
 #include <filesystem>
+#include <fstream>
 #include <string>
+#include <thread>
 
 #include "lsp/client.hpp"
+#include "lsp/completion.hpp"
 #include "lsp/protocol.hpp"
 #include "lsp/servers.hpp"
 #include "tests/temp_dir.hpp"
@@ -46,7 +47,8 @@ TEST_CASE("lsp: message framing survives any split") {
     noisy.feed(std::string(9000, 'x'));
     CHECK_FALSE(noisy.next());
     MessageReader headers;  // другие заголовки и регистр — не помеха
-    headers.feed("content-length: 2\r\nContent-Type: application/vscode-jsonrpc; charset=utf-8\r\n\r\n{}");
+    headers.feed(
+        "content-length: 2\r\nContent-Type: application/vscode-jsonrpc; charset=utf-8\r\n\r\n{}");
     auto h = headers.next();
     REQUIRE(h);
     CHECK(h->has_value());
@@ -98,15 +100,19 @@ TEST_CASE("lsp: server configuration") {
     const auto servers = configured_servers(*user, diags);
     CHECK(diags.size() == 2);
     REQUIRE(server_for(servers, "cpp"));
-    CHECK(server_for(servers, "cpp")->command == std::vector<std::string>{"clangd", "--background-index"});
-    CHECK(server_for(servers, "cpp")->root_markers.front() == "compile_commands.json");  // остальное — встроенное
+    CHECK(server_for(servers, "cpp")->command ==
+          std::vector<std::string>{"clangd", "--background-index"});
+    CHECK(server_for(servers, "cpp")->root_markers.front() ==
+          "compile_commands.json");  // остальное — встроенное
     CHECK_FALSE(server_for(servers, "python"));
     CHECK(server_for(servers, "zig")->name == "zls");
     CHECK(lsp_language_id(*server_for(servers, "bash"), "bash") == "shellscript");
 
     test::TempDir dir;
     std::filesystem::create_directories(dir.path() / "proj" / "sub" / "src");
-    { std::ofstream(dir.path() / "proj" / "sub" / "compile_commands.json") << "[]"; }
+    {
+        std::ofstream(dir.path() / "proj" / "sub" / "compile_commands.json") << "[]";
+    }
     const ServerSpec& clangd = *server_for(servers, "c");
     const auto file = dir.path() / "proj" / "sub" / "src" / "a.c";
     CHECK(find_root(clangd, file, dir.path() / "proj") == dir.path() / "proj" / "sub");
@@ -138,11 +144,13 @@ public:
                 if (fail_initialize) {
                     reply_error(*id, "no");
                 } else {
-                    auto r = json::parse(R"({"capabilities": {"positionEncoding": "utf-8", "hoverProvider": true,
+                    auto r = json::parse(
+                        R"({"capabilities": {"positionEncoding": "utf-8", "hoverProvider": true,
                                             "definitionProvider": false}})");
                     reply(*id, *r);
                     // Сервер спрашивает настройки у клиента.
-                    auto q = json::parse(R"({"jsonrpc":"2.0","id":"cfg","method":"workspace/configuration",
+                    auto q = json::parse(
+                        R"({"jsonrpc":"2.0","id":"cfg","method":"workspace/configuration",
                                             "params":{"items":[{},{}]}})");
                     push(*q);
                 }
@@ -195,11 +203,14 @@ void pump(Client& c, const std::function<bool()>& done) {
 TEST_CASE("lsp: client handshake, queued requests, replies to server requests, exit") {
     auto transport = std::make_unique<FakeServer>();
     FakeServer& server = *transport;
-    Client client({.name = "fake", .root = "/tmp", .initialization_options = {}, .wake = [] {}}, std::move(transport));
+    Client client({.name = "fake", .root = "/tmp", .initialization_options = {}, .wake = [] {}},
+                  std::move(transport));
     bool ready = false;
     std::vector<std::string> notifications;
     client.on_ready = [&] { ready = true; };
-    client.on_notification = [&](const std::string& m, const json::Value&) { notifications.push_back(m); };
+    client.on_notification = [&](const std::string& m, const json::Value&) {
+        notifications.push_back(m);
+    };
     std::string error;
     client.on_error = [&](const std::string& e) { error = e; };
 
@@ -216,7 +227,8 @@ TEST_CASE("lsp: client handshake, queued requests, replies to server requests, e
     CHECK_FALSE(client.has_capability("definitionProvider"));
     REQUIRE(echoed);
     CHECK(*echoed->find("x")->as_integer() == 42);
-    // Порядок у сервера: initialize, initialized, echo; ответ на workspace/configuration — массив null.
+    // Порядок у сервера: initialize, initialized, echo; ответ на workspace/configuration — массив
+    // null.
     const auto method_of = [](const json::Value& m) {
         const json::Value* x = m.find("method");
         return x ? *x->as_string() : std::string();
@@ -225,13 +237,18 @@ TEST_CASE("lsp: client handshake, queued requests, replies to server requests, e
     CHECK(method_of(server.received[0]) == "initialize");
     CHECK(method_of(server.received[1]) == "initialized");
     CHECK(method_of(server.received[2]) == "echo");
-    pump(client, [&] { return std::ranges::any_of(server.received, [](const json::Value& m) { return m.find("result") != nullptr; }); });
-    const auto cfg = std::ranges::find_if(server.received, [](const json::Value& m) { return m.find("result") != nullptr; });
+    pump(client, [&] {
+        return std::ranges::any_of(
+            server.received, [](const json::Value& m) { return m.find("result") != nullptr; });
+    });
+    const auto cfg = std::ranges::find_if(
+        server.received, [](const json::Value& m) { return m.find("result") != nullptr; });
     REQUIRE(cfg != server.received.end());
     CHECK(cfg->find("result")->as_array()->size() == 2);
 
     std::string failed;
-    client.request("fail", json::Object{}, [&](const json::Value* r, const std::string& e) { failed = r ? "?" : e; });
+    client.request("fail", json::Object{},
+                   [&](const json::Value* r, const std::string& e) { failed = r ? "?" : e; });
     pump(client, [&] { return !failed.empty(); });
     CHECK(failed == "nope");
 
@@ -251,13 +268,154 @@ TEST_CASE("lsp: client handshake, queued requests, replies to server requests, e
 TEST_CASE("lsp: failed initialize and a crashing server are reported") {
     auto transport = std::make_unique<FakeServer>();
     transport->fail_initialize = true;
-    Client client({.name = "fake", .root = "/tmp", .initialization_options = {}, .wake = [] {}}, std::move(transport));
+    Client client({.name = "fake", .root = "/tmp", .initialization_options = {}, .wake = [] {}},
+                  std::move(transport));
     std::string error;
     client.on_error = [&](const std::string& e) { error = e; };
     std::string pending;
-    client.request("echo", json::Object{}, [&](const json::Value* r, const std::string& e) { pending = r ? "ok" : e; });
+    client.request("echo", json::Object{},
+                   [&](const json::Value* r, const std::string& e) { pending = r ? "ok" : e; });
     REQUIRE(client.start());
     pump(client, [&] { return !error.empty(); });
     CHECK(error.find("initialize failed: no") != std::string::npos);
     CHECK(client.state() == Client::State::kStopped);
+}
+
+TEST_CASE("lsp: snippets expand to text and a placeholder to select") {
+    auto s = expand_snippet("square(${1:int x})");
+    CHECK(s.text == "square(int x)");
+    REQUIRE(s.placeholder);
+    CHECK(s.text.substr(s.placeholder->first, s.placeholder->second - s.placeholder->first) ==
+          "int x");
+
+    s = expand_snippet("for (${1:i} = 0; $1 < ${2:n}; ++$1) {\n\t$0\n}");
+    CHECK(s.text == "for (i = 0; i < n; ++i) {\n\t\n}");  // повтор позиции сохраняет её значение
+    CHECK(s.placeholder == std::pair<std::size_t, std::size_t>{5, 6});
+
+    s = expand_snippet("f(${1:a, ${2:b}})$0");
+    CHECK(s.text == "f(a, b)");
+    CHECK(s.placeholder == std::pair<std::size_t, std::size_t>{2, 6});
+
+    s = expand_snippet("${1|one,two|} \\$x ${TM_FILENAME:file} $HOME");
+    CHECK(s.text == "one $x file ");
+    CHECK(expand_snippet("foo()$0").placeholder ==
+          std::nullopt);  // $0 в конце — просто каретка в конце
+    CHECK(expand_snippet("price $ 5").text == "price $ 5");
+}
+
+TEST_CASE("lsp: completion items and ranking") {
+    const PieceTree text("#include <x>\nint main() { squ }\n");
+    auto result = json::parse(R"json({"isIncomplete": true, "items": [
+        {"label": " square(int x)", "filterText": "square", "kind": 3, "detail": "int", "sortText": "2",
+         "insertTextFormat": 2,
+         "textEdit": {"range": {"start": {"line": 1, "character": 13}, "end": {"line": 1, "character": 16}},
+                      "newText": "square(${1:int x})"},
+         "additionalTextEdits": [{"range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 0}},
+                                  "newText": "#include <math.h>\n"}]},
+        {"label": "squash", "kind": 6, "sortText": "1"},
+        {"label": "struct", "kind": 14, "insertText": "struct "},
+        {"label": ""}
+    ]})json");
+    REQUIRE(result);
+    const CompletionList list = parse_completion(*result, text, Encoding::kUtf16);
+    CHECK(list.incomplete);
+    REQUIRE(list.items.size() == 3);
+    const CompletionItem& sq = list.items[0];
+    CHECK(sq.kind == "fn");
+    CHECK(sq.insert == "square(int x)");
+    REQUIRE(sq.edit_start);
+    CHECK(*sq.edit_start == text.line_start(1) + 13);
+    REQUIRE(sq.additional.size() == 1);
+    CHECK(sq.additional[0].start == text.line_start(1));
+    CHECK(list.items[2].insert == "struct ");
+
+    auto ranked = rank_completion(list.items, "squ");
+    REQUIRE(ranked.size() == 2);
+    CHECK(list.items[ranked[0].index].label ==
+          "squash");  // оба начинаются с "squ": порядок — sortText
+    ranked = rank_completion(list.items, "sqre");
+    REQUIRE(ranked.size() == 1);
+    CHECK(list.items[ranked[0].index].filter == "square");
+    CHECK(rank_completion(list.items, "").size() == 3);
+    CHECK(rank_completion(list.items, "zz").empty());
+    CHECK(parse_completion(json::Value(nullptr), text, Encoding::kUtf8).items.empty());
+}
+
+TEST_CASE("lsp: completion ranges follow typing and deletion while a reply is pending") {
+    const PieceTree text("squTAIL\nend");
+    auto reply = json::parse(R"({"items":[{"label":"square","textEdit":{
+        "range":{"start":{"line":0,"character":0},"end":{"line":0,"character":7}},"newText":"square"},
+        "additionalTextEdits":[{"range":{"start":{"line":1,"character":3},"end":{"line":1,"character":3}},"newText":"!"}]}]})");
+    REQUIRE(reply);
+    auto list = parse_completion(*reply, text, Encoding::kUtf8);
+    REQUIRE(list.items.size() == 1);
+    const TextChange changes[] = {{3, 0, 3}, {4, 2, 0}};
+    rebase_completion(list, changes);
+    CHECK(list.items[0].edit_start == 0);
+    CHECK(list.items[0].edit_end == 8);
+    REQUIRE(list.items[0].additional.size() == 1);
+    CHECK(list.items[0].additional[0].start == text.size() + 1);
+    CHECK(list.items[0].additional[0].end == text.size() + 1);
+}
+
+TEST_CASE("lsp: signature parameter offsets are UTF-16, with per-signature override") {
+    auto reply = json::parse(R"json({"activeParameter":0,"signatures":[{
+        "label":"f(😀, int x)","activeParameter":1,
+        "documentation":{"kind":"plaintext","value":"docs"},
+        "parameters":[{"label":"😀"},{"label":[6,11]}]}]})json");
+    REQUIRE(reply);
+    const auto help = parse_signature_help(*reply);
+    CHECK(help.text == "f(😀, int x)\ndocs");
+    REQUIRE(help.parameter);
+    CHECK(help.text.substr(help.parameter->first, help.parameter->second - help.parameter->first) ==
+          "int x");
+    CHECK(parse_signature_help(json::Value(nullptr)).text.empty());
+    reply = json::parse(
+        R"json({"activeParameter":9,"signatures":[{"label":"f(x)","parameters":[{"label":"x"}]}]})json");
+    REQUIRE(reply);
+    CHECK_FALSE(parse_signature_help(*reply).parameter);
+}
+
+TEST_CASE("lsp: malformed snippet nesting and large tab stops are bounded") {
+    CHECK(expand_snippet("${999999999999999999999:value}").text == "value");
+    std::string nested;
+    for (int i = 0; i < 10000; ++i) nested += "${1:";
+    nested += "value";
+    nested.append(10000, '}');
+    CHECK(expand_snippet(nested).text.empty());
+}
+
+TEST_CASE("lsp: malformed edits are ignored and insert-replace uses the insert range") {
+    const PieceTree text("squTAIL");
+    auto reply = json::parse(R"json([
+        {"label":"bad","textEdit":{"newText":"bad"}},
+        {"label":"bad","textEdit":{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":3}}}},
+        {"label":"square","textEdit":{"newText":"square",
+         "insert":{"start":{"line":0,"character":0},"end":{"line":0,"character":3}},
+         "replace":{"start":{"line":0,"character":0},"end":{"line":0,"character":7}}},
+         "additionalTextEdits":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":3}}}]},
+        {"label":"empty","insertText":""}
+    ])json");
+    REQUIRE(reply);
+    const auto list = parse_completion(*reply, text, Encoding::kUtf8);
+    REQUIRE(list.items.size() == 2);
+    CHECK(list.items[0].edit_start == 0);
+    CHECK(list.items[0].edit_end == 3);
+    CHECK(list.items[0].additional.empty());
+    CHECK(list.items[1].insert.empty());
+}
+
+TEST_CASE("lsp: signature ranges reject invalid UTF-16 boundaries and span newlines") {
+    const auto parameter = [](std::string_view offsets) {
+        const std::string value =
+            std::string(R"json({"signatures":[{"label":"f(😀,\nx)","parameters":[{"label":)json") +
+            std::string(offsets) + "}]}]}";
+        const auto parsed = json::parse(value);
+        REQUIRE(parsed);
+        return parse_signature_help(*parsed).parameter;
+    };
+    CHECK_FALSE(parameter("[3,4]"));  // середина суррогатной пары
+    CHECK_FALSE(parameter("[0,99]"));
+    CHECK_FALSE(parameter("[-1,2]"));
+    CHECK(parameter("[6,7]") == std::pair<std::size_t, std::size_t>{8, 9});
 }

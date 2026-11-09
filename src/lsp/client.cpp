@@ -120,6 +120,16 @@ Status Client::start() {
             "synchronization": { "didSave": true, "dynamicRegistration": false },
             "publishDiagnostics": { "relatedInformation": false, "versionSupport": true },
             "hover": { "contentFormat": ["plaintext", "markdown"] },
+            "completion": {
+                "completionItem": { "snippetSupport": true, "insertReplaceSupport": true,
+                                    "documentationFormat": ["plaintext", "markdown"] },
+                "contextSupport": true
+            },
+            "signatureHelp": {
+                "signatureInformation": { "documentationFormat": ["plaintext", "markdown"],
+                                          "parameterInformation": { "labelOffsetSupport": true },
+                                          "activeParameterSupport": true }
+            },
             "definition": { "linkSupport": true },
             "declaration": { "linkSupport": true }
         },

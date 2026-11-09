@@ -186,6 +186,11 @@ std::vector<ui::EditorWidget*> EditorApp::all_views() const {
 
 void EditorApp::register_contexts() {
     state_context_.add("overlay_visible", [this] { return json::Value(!overlay_name().empty()); });
+    state_context_.add("completion_active",
+                       [this] { return json::Value(completion_.has_value()); });
+    state_context_.add("completion_visible", [this] { return json::Value(completion_visible()); });
+    state_context_.add("signature_help_visible",
+                       [this] { return json::Value(signature_visible()); });
     state_context_.add("overlay_name", [this] { return json::Value(overlay_name()); });
     state_context_.add("sidebar_visible",
                        [this] { return json::Value(layout_->sidebar_visible()); });

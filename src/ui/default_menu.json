@@ -108,6 +108,8 @@
     { "id": "code", "caption": "Code", "children": [
         { "command": "lsp.goto_definition" },
         { "command": "lsp.hover" },
+        { "command": "completion.trigger" },
+        { "command": "signature.show" },
         { "caption": "-" },
         { "command": "lsp.next_diagnostic" },
         { "command": "lsp.previous_diagnostic" },

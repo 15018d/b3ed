@@ -34,6 +34,9 @@
 #include "core/indent.hpp"
 #include "core/log.hpp"
 #include "core/utf8.hpp"
+#include "lsp/client.hpp"
+#include "lsp/completion.hpp"
+#include "lsp/servers.hpp"
 #include "platform/file_watcher.hpp"
 #include "platform/fs.hpp"
 #include "platform/window/window.hpp"
@@ -45,11 +48,13 @@
 #include "render/text/glyph_cache.hpp"
 #include "syntax/highlighter.hpp"
 #include "ui/app_commands.hpp"
+#include "ui/completion_popup.hpp"
 #include "ui/contexts.hpp"
 #include "ui/editor_commands.hpp"
 #include "ui/editor_group.hpp"
 #include "ui/editor_widget.hpp"
 #include "ui/font_measurer.hpp"
+#include "ui/info_popup.hpp"
 #include "ui/keymap.hpp"
 #include "ui/menu.hpp"
 #include "ui/path_picker.hpp"
@@ -58,9 +63,6 @@
 #include "workspace/file_index.hpp"
 #include "workspace/file_ops.hpp"
 #include "workspace/git.hpp"
-#include "lsp/client.hpp"
-#include "lsp/servers.hpp"
-#include "ui/info_popup.hpp"
 #include "workspace/project_search.hpp"
 #include "workspace/project_tree.hpp"
 #include "workspace/session.hpp"
@@ -459,13 +461,13 @@ private:
     // Всё заново: исходные тексты открытых файлов и статус папки (фокус, изменения в .git).
     void git_refresh();
     void git_request_status();
-    void git_poll();                                // результаты фонового git
-    void git_update(Clock::time_point now);         // отметки изменений и blame (с задержкой)
-    void git_apply_changes(const Buffer& b);        // отметки — всем видам буфера
+    void git_poll();                          // результаты фонового git
+    void git_update(Clock::time_point now);   // отметки изменений и blame (с задержкой)
+    void git_apply_changes(const Buffer& b);  // отметки — всем видам буфера
     // Отметки буфера, актуальные для текущего текста (досчитать сейчас, если устарели);
     // nullptr — файл не в git или исходник ещё не пришёл (сообщение — в строке состояния).
     const std::vector<LineChange>* git_current_changes(const Buffer& b);
-    std::string git_blame_text() const;             // для строки состояния
+    std::string git_blame_text() const;  // для строки состояния
     ui::TreeDecoration git_decoration(const std::filesystem::path& path) const;
     std::vector<std::filesystem::path> git_watch_dirs() const;
     void git_goto_change(int direction);
@@ -490,7 +492,8 @@ private:
     void lsp_poll();
     void lsp_flush();
     void lsp_flush_buffer(std::uint64_t buffer);
-    void lsp_on_notification(LspServer& server, const std::string& method, const json::Value& params);
+    void lsp_on_notification(LspServer& server, const std::string& method,
+                             const json::Value& params);
     void lsp_apply_diagnostics(const Buffer& b);
     const LspDiagnostic* lsp_diagnostic_at_caret() const;
     std::string lsp_status_counts() const;
@@ -503,6 +506,23 @@ private:
     void lsp_show_log();
     void close_hover();
     void register_lsp_commands();
+
+    // ================================================================ автодополнение
+    // (app_completion.cpp)
+    void completion_changed(std::uint64_t buffer, const DocumentChange& change);
+    void completion_after_events();  // набор, движение каретки — фильтр, новый запрос, закрытие
+    void completion_request(bool explicit_invoke, std::string_view trigger);
+    void completion_show();  // ранжировать по префиксу и показать (пусто — закрыть)
+    void completion_accept(std::size_t row);
+    void completion_close();
+    bool completion_visible() const;
+    void signature_request();
+    void signature_close();
+    bool signature_visible() const;
+    // Всплывающие окна у каретки (hover, дополнение, параметры) — закрыть: смена вкладки,
+    // щелчок мимо, потеря фокуса.
+    void close_popups();
+    void register_completion_commands();
 
     struct Confirm {
         std::string what;  // что подтверждается: "quit", "close_all", "close:<id буфера>"
@@ -633,14 +653,17 @@ private:
     // ---- git
     std::unique_ptr<git::GitService> git_;
     struct GitBuffer {
-        std::optional<std::string> base;  // текст в git; nullopt — нет (новый файл) или ещё не пришёл
+        std::optional<std::string>
+            base;  // текст в git; nullopt — нет (новый файл) или ещё не пришёл
         bool base_known = false;
-        std::optional<std::uint64_t> diff_version;  // версия документа, для которой посчитаны отметки
+        std::optional<std::uint64_t>
+            diff_version;  // версия документа, для которой посчитаны отметки
         std::vector<LineChange> changes;
         std::vector<git::BlameLine> blame;
         std::optional<std::uint64_t> blame_version;
         std::optional<std::uint64_t> blame_requested;
-        std::filesystem::path git_dir;  // <корень>/.git — наблюдать (индекс, HEAD); пусто — не каталог
+        std::filesystem::path
+            git_dir;  // <корень>/.git — наблюдать (индекс, HEAD); пусто — не каталог
     };
     std::unordered_map<std::uint64_t, GitBuffer> git_buffers_;
     // Статус папки: точные пути (файлы и их каталоги-предки) и целые поддеревья (игнорируемые,
@@ -648,7 +671,7 @@ private:
     std::map<std::filesystem::path, ui::TreeDecoration> git_marks_;
     std::vector<std::pair<std::filesystem::path, ui::TreeDecoration>> git_subtrees_;
     std::uint64_t git_status_revision_ = 0;
-    std::filesystem::path git_project_dir_;  // .git папки проекта (пусто — нет)
+    std::filesystem::path git_project_dir_;           // .git папки проекта (пусто — нет)
     std::optional<Clock::time_point> git_diff_due_;   // пересчёт отметок после правок
     std::optional<Clock::time_point> git_blame_due_;  // blame — после паузы в наборе
     std::optional<std::uint64_t> git_blame_view_;     // открыть вид blame, когда он придёт
@@ -678,10 +701,34 @@ private:
     std::vector<lsp::ServerSpec> lsp_specs_;
     std::set<std::string> lsp_missing_;  // программы серверов, которых нет в PATH
     std::vector<std::unique_ptr<LspServer>> lsp_servers_;
-    std::unordered_map<std::uint64_t, LspDoc> lsp_docs_;  // после серверов: соединения уходят раньше
+    std::unordered_map<std::uint64_t, LspDoc>
+        lsp_docs_;  // после серверов: соединения уходят раньше
     std::unique_ptr<ui::InfoPopup> hover_;
     bool hover_open_ = false;
-    Clock::time_point status_time_;  // когда показано сообщение (информационные гаснут сами)
+    // ---- автодополнение и подсказка параметров
+    struct Completion {
+        std::uint64_t buffer = 0;
+        ui::EditorWidget* view = nullptr;
+        std::size_t word_start = 0;  // начало дополняемого слова
+        lsp::CompletionList list;
+        std::vector<lsp::RankedItem> ranked;
+        std::string prefix;
+        std::size_t caret = 0;  // конец слова; правки за его пределами закрывают список
+        std::vector<TextChange> pending_changes;  // перенос ответа, пока сервер занят
+        bool waiting = true;                      // ответ сервера ещё не пришёл
+    };
+    std::optional<Completion> completion_;  // открыто (или ждём ответ — тогда список пуст)
+    std::unique_ptr<ui::CompletionPopup> completion_popup_;
+    std::uint64_t completion_generation_ = 0;  // ответы на устаревшие запросы — не показывать
+    std::optional<std::size_t> pending_completion_click_;
+    std::string typed_;  // набранное в этой пачке событий (повод для автодополнения)
+    std::unique_ptr<ui::InfoPopup> signature_popup_;
+    bool signature_open_ = false;
+    std::uint64_t signature_generation_ = 0;
+    std::size_t signature_caret_ = 0;
+    std::uint64_t signature_buffer_ = 0;
+    std::uint64_t signature_version_ = 0;  // версия документа при запросе: правка — спросить заново
+    Clock::time_point status_time_;        // когда показано сообщение (информационные гаснут сами)
 
     // ---- сессия (nullptr — без неё: --no-session или её ведёт другое окно)
     std::optional<fs::FileLock> session_lock_;  // переживает писателя

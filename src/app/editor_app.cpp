@@ -105,6 +105,13 @@ void EditorApp::handle(const platform::Event& ev) {
         const auto* key = std::get_if<KeyEvent>(&ev);
         if ((key && key->down) || std::holds_alternative<TextInputEvent>(ev)) close_hover();
     }
+    // Набор — повод для автодополнения (после пачки событий).
+    if (const auto* t = std::get_if<TextInputEvent>(&ev)) typed_ += t->text;
+    // Щелчок мимо всплывающих окон у каретки — закрыть их (щелчок идёт дальше, в редактор).
+    if (const auto* m = std::get_if<MouseButtonEvent>(&ev); m && m->down) {
+        const auto inside = [&](const ui::Widget* p) { return p && host_->has_popup(*p) && p->contains(m->x, m->y); };
+        if (!inside(hover_.get()) && !inside(completion_popup_.get()) && !inside(signature_popup_.get())) close_popups();
+    }
     if (std::holds_alternative<KeyEvent>(ev) || std::holds_alternative<TextInputEvent>(ev) ||
         std::holds_alternative<MouseButtonEvent>(ev))
         host_->activity();
@@ -160,6 +167,7 @@ void EditorApp::on_window_focus(bool gained) {
         for (const auto& b : workspace_.buffers()) check_external_change(*b);
         git_refresh();  // коммит, checkout, git add в терминале
     } else {
+        close_popups();
         // Без фокуса окна каретка не мигает (процессор спит) и не рисуется.
         focus_before_blur_ = host_->focus();
         host_->set_focus(nullptr);
@@ -234,6 +242,7 @@ void EditorApp::after_events() {
     git_update(Clock::now());
     lsp_poll();
     lsp_flush();
+    completion_after_events();
     for (auto& [id, h] : highlighters_)
         (void)h->poll();  // готовый разбор → перерисовка через ревизию
     if (layout_->find_panel().visible())

@@ -213,3 +213,26 @@ TEST_CASE("widgets: hover enter/leave and removing a child forgets focus and cap
     Probe stranger("stranger", f.log);
     CHECK_FALSE(f.host->root().remove_child(stranger));
 }
+
+TEST_CASE("widgets: popups get the mouse where they are, keep focus, can be removed while captured") {
+    Fixture f;
+    f.host->set_focus(f.field);
+    f.log.clear();
+    Probe popup("popup", f.log, false, true);
+    popup.set_bounds({20, 20, 20, 20});
+    f.host->add_popup(popup);
+    CHECK(f.host->has_popup(popup));
+    CHECK(popup.visible());
+
+    CHECK(f.host->mouse_button(press(25, 25)));  // в окно над полем
+    CHECK(f.host->focus() == f.field);           // фокус — у редактора
+    CHECK(f.log == std::vector<std::string>{"popup:down"});
+    f.host->remove_popup(popup);  // закрыли во время захвата мыши — отпускание никуда не уходит
+    CHECK_FALSE(f.host->mouse_button(press(25, 25, false)));
+    CHECK_FALSE(popup.visible());
+
+    f.log.clear();
+    CHECK(f.host->mouse_button(press(25, 25)));  // окна нет — щелчок в поле
+    CHECK(f.log == std::vector<std::string>{"field:down"});
+    CHECK(f.host->mouse_button(press(25, 25, false)));
+}

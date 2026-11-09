@@ -95,6 +95,12 @@ const SettingsSchema& builtin_schema() {
                .default_value = true,
                .description = "Start language servers for diagnostics, go to definition and hover — built-in ones\n"
                               "(clangd, pyright, rust-analyzer, gopls, ...) when they are installed (found in PATH)."});
+        s.add({.key = "auto_complete",
+               .default_value = true,
+               .description = "Show completions from the language server while typing (Ctrl+Space always shows them)."});
+        s.add({.key = "signature_help",
+               .default_value = true,
+               .description = "Show parameter hints after typing \"(\" or \",\" in a call (Ctrl+Shift+Space shows them)."});
         s.add({.key = "lsp_servers",
                .default_value = json::Object{},
                .description = "Language servers in addition to or instead of the built-in ones: { \"clangd\": { \"command\":\n"

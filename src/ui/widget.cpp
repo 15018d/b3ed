@@ -127,6 +127,34 @@ void WidgetHost::hide_overlay() {
     request_redraw();
 }
 
+void WidgetHost::add_popup(Widget& popup) {
+    if (has_popup(popup)) return;
+    popups_.push_back(&popup);
+    popup.set_host(this);
+    popup.set_visible(true);
+    request_redraw();
+}
+
+void WidgetHost::remove_popup(Widget& popup) {
+    if (!has_popup(popup)) return;
+    std::erase(popups_, &popup);
+    if (captured_ && captured_->is_within(popup)) captured_ = nullptr;
+    if (hovered_ && hovered_->is_within(popup)) {
+        hovered_->on_hover_leave();
+        hovered_ = nullptr;
+    }
+    popup.set_visible(false);
+    request_redraw();
+}
+
+bool WidgetHost::has_popup(const Widget& popup) const { return std::ranges::find(popups_, &popup) != popups_.end(); }
+
+Widget* WidgetHost::hit(float x, float y) const {
+    for (Widget* p : std::views::reverse(popups_))
+        if (Widget* h = p->hit_test(x, y)) return h;
+    return root_->hit_test(x, y);
+}
+
 void WidgetHost::set_focus(Widget* w) {
     if (w == focus_) return;
     Widget* old = std::exchange(focus_, w);
@@ -150,7 +178,7 @@ bool WidgetHost::mouse_button(const platform::MouseButtonEvent& e) {
         if (!callback || callback(e)) return true;
         if (overlay_) return true;  // оверлей не закрыли — клик не пропускаем
     }
-    if (!hit) hit = root_->hit_test(e.x, e.y);
+    if (!hit) hit = this->hit(e.x, e.y);
     if (Widget* target = focus_target(hit)) set_focus(target);
     for (Widget* w = hit; w; w = w->parent()) {
         if (w->on_mouse_down(e)) {
@@ -165,6 +193,7 @@ void WidgetHost::forget(const Widget& subtree) {
     if (focus_ && focus_->is_within(subtree)) focus_ = nullptr;  // без on_focus_changed: виджет уходит
     if (captured_ && captured_->is_within(subtree)) captured_ = nullptr;
     if (hovered_ && hovered_->is_within(subtree)) hovered_ = nullptr;
+    std::erase_if(popups_, [&](const Widget* p) { return p->is_within(subtree); });
     if (overlay_ && overlay_->is_within(subtree)) {
         overlay_ = nullptr;
         on_outside_click_ = nullptr;
@@ -180,7 +209,7 @@ bool WidgetHost::mouse_move(const platform::MouseMoveEvent& e) {
     // Наведение: виджет под мышью (оверлей перекрывает остальное; мимо оверлея — то, что
     // под ним: например, полоса меню переключает открытое меню наведением).
     Widget* hit = overlay_ ? overlay_->hit_test(e.x, e.y) : nullptr;
-    if (!hit) hit = root_->hit_test(e.x, e.y);
+    if (!hit) hit = this->hit(e.x, e.y);
     if (hit != hovered_) {
         if (hovered_) hovered_->on_hover_leave();
         hovered_ = hit;
@@ -194,7 +223,7 @@ void WidgetHost::mouse_leave() {
 }
 
 bool WidgetHost::wheel(const platform::WheelEvent& e) {
-    Widget* hit = overlay_ ? overlay_->hit_test(e.x, e.y) : root_->hit_test(e.x, e.y);
+    Widget* hit = overlay_ ? overlay_->hit_test(e.x, e.y) : this->hit(e.x, e.y);
     for (Widget* w = hit; w; w = w->parent())
         if (w->on_wheel(e)) return true;
     return false;
@@ -210,6 +239,8 @@ void WidgetHost::activity() {
 
 void WidgetHost::paint(PaintContext& ctx) {
     root_->paint(ctx);
+    for (Widget* p : popups_)
+        if (p->visible()) p->paint(ctx);
     if (overlay_ && overlay_->visible()) overlay_->paint(ctx);
 }
 
@@ -217,6 +248,7 @@ std::uint64_t WidgetHost::revision() const {
     std::uint64_t r = revision_;
     for_each_widget(static_cast<const Widget&>(*root_), [&](const Widget& w) { r += w.content_revision(); });
     if (overlay_) for_each_widget(static_cast<const Widget&>(*overlay_), [&](const Widget& w) { r += w.content_revision(); });
+    for (const Widget* p : popups_) for_each_widget(*p, [&](const Widget& w) { r += w.content_revision(); });
     return r;
 }
 
@@ -228,6 +260,7 @@ std::optional<Widget::Clock::time_point> WidgetHost::next_tick() const {
     };
     for_each_widget(static_cast<const Widget&>(*root_), visit);
     if (overlay_) for_each_widget(static_cast<const Widget&>(*overlay_), visit);
+    for (const Widget* p : popups_) for_each_widget(*p, visit);
     return best;
 }
 
@@ -237,6 +270,7 @@ void WidgetHost::tick(Widget::Clock::time_point now) {
     };
     for_each_widget(*root_, visit);
     if (overlay_) for_each_widget(*overlay_, visit);
+    for (Widget* p : popups_) for_each_widget(*p, visit);
 }
 
 }  // namespace b3ed::ui
