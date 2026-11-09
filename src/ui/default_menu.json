@@ -2,6 +2,8 @@
 // entries with an existing "id" are appended to that menu, new ids become new menus.
 // "caption" defaults to the command title; shortcuts come from the key bindings;
 // "checkbox" uses the same conditions as "context" in keybindings.json.
+// Menus with an id starting with "context." are context menus (right click), e.g.
+// "context.sidebar" — the project tree; they are not shown in the menu bar.
 [
     { "id": "file", "caption": "File", "children": [
         { "command": "app.new_file" },
@@ -17,6 +19,8 @@
           "checkbox": [{ "key": "setting.auto_save", "operator": "not_equal", "operand": "off" }] },
         { "caption": "-" },
         { "command": "app.revert_file" },
+        { "caption": "Rename / Move...", "command": "file.rename" },
+        { "caption": "Move to Trash...", "command": "file.delete" },
         { "caption": "-" },
         { "command": "app.close_file" },
         { "command": "app.close_all" },
@@ -115,5 +119,19 @@
     { "id": "help", "caption": "Help", "children": [
         { "command": "app.command_palette" },
         { "command": "app.about" },
+    ] },
+    { "id": "context.sidebar", "caption": "Side Bar", "children": [
+        { "caption": "New File...", "command": "file.new_file" },
+        { "caption": "New Folder...", "command": "file.new_folder" },
+        { "caption": "-" },
+        { "caption": "Rename / Move...", "command": "file.rename" },
+        { "caption": "Duplicate...", "command": "file.duplicate" },
+        { "caption": "Move to Trash...", "command": "file.delete" },
+        { "caption": "-" },
+        { "caption": "Copy Path", "command": "file.copy_path" },
+        { "caption": "Copy Relative Path", "command": "file.copy_relative_path" },
+        { "caption": "-" },
+        { "caption": "Find in Folder...", "command": "file.find_in_folder" },
+        { "caption": "Refresh", "command": "app.refresh_folder" },
     ] },
 ]

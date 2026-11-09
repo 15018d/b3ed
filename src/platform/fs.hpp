@@ -78,6 +78,19 @@ std::optional<std::filesystem::path> home_dir();
 // Время последнего изменения файла (для перезагрузки конфигов при изменении).
 std::optional<std::filesystem::file_time_type> modification_time(const std::filesystem::path& path);
 
+// ---- операции с файлами дерева проекта
+// Код ошибки «цель уже существует» (у операций, которые ничего не перезаписывают).
+inline constexpr int kErrorExists = -2;
+// Создать пустой файл; уже есть — ошибка kErrorExists (O_EXCL / CREATE_NEW — без гонки).
+Status create_new_file(const std::filesystem::path& path);
+// Переименовать или переместить файл/каталог, не перезаписывая: цель есть — ошибка
+// kErrorExists (Linux — атомарно, renameat2(RENAME_NOREPLACE)).
+Status rename_no_replace(const std::filesystem::path& from, const std::filesystem::path& to);
+// Переместить в корзину: Linux — по спецификации freedesktop (корзина в $XDG_DATA_HOME или
+// $раздел/.Trash-$uid для файлов на другом разделе; восстанавливается из файлового
+// менеджера), Windows — корзина системы. Ошибка — файл не тронут.
+Status move_to_trash(const std::filesystem::path& path);
+
 // Удобная обёртка: записать data в path атомарно.
 Status write_file_atomic(const std::filesystem::path& path, std::string_view data);
 

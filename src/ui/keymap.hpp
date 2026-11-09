@@ -134,7 +134,9 @@ public:
 
     // Сочетание для команды с этими аргументами (последняя действующая безусловная привязка) —
     // для палитры и меню.
-    std::optional<std::string> shortcut_for(std::string_view command, const json::Object& args = {}) const;
+    // contexts — учитывать и условные привязки, чьи условия выполнены сейчас.
+    std::optional<std::string> shortcut_for(std::string_view command, const json::Object& args = {},
+                                            const ContextProvider* contexts = nullptr) const;
     const std::vector<Binding>& bindings() const noexcept { return bindings_; }
     std::size_t size() const noexcept { return bindings_.size(); }
 

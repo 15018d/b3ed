@@ -3,12 +3,14 @@
 
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/types.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <format>
 #include <fstream>
 #include <system_error>
@@ -208,6 +210,132 @@ FileLock::~FileLock() { release(); }
 
 void FileLock::release() noexcept {
     if (fd_ >= 0) (void)close_fd(std::exchange(fd_, -1));  // закрытие снимает flock
+}
+
+// ------------------------------------------------- переименование и корзина
+
+namespace {
+
+// Корзина freedesktop: Path= в .trashinfo — URL-кодированный путь (байты вне «безопасных» — %XX).
+std::string percent_encode(std::string_view s) {
+    static constexpr std::string_view kHex = "0123456789ABCDEF";
+    std::string out;
+    for (const char ch : s) {
+        const auto c = static_cast<unsigned char>(ch);
+        const bool safe = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '/' ||
+                          c == '-' || c == '_' || c == '.' || c == '~';
+        if (safe) {
+            out.push_back(ch);
+        } else {
+            out.push_back('%');
+            out.push_back(kHex[c >> 4U]);
+            out.push_back(kHex[c & 0xFU]);
+        }
+    }
+    return out;
+}
+
+int rename_no_replace_errno(const stdfs::path& from, const stdfs::path& to) {
+#ifdef __linux__
+    if (::renameat2(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) == 0) return 0;
+    if (errno != EINVAL && errno != ENOSYS) return errno;  // ФС без RENAME_NOREPLACE — как ниже
+#endif
+    struct stat st{};
+    if (::lstat(to.c_str(), &st) == 0) return EEXIST;
+    return ::rename(from.c_str(), to.c_str()) == 0 ? 0 : errno;
+}
+
+// Каталог корзины с files/ и info/ (создаётся с правами 0700).
+bool ensure_trash_dir(const stdfs::path& trash) {
+    for (const stdfs::path& d : {trash, trash / "files", trash / "info"}) {
+        if (::mkdir(d.c_str(), 0700) != 0 && errno != EEXIST) return false;
+        struct stat st{};
+        if (::lstat(d.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return false;  // ссылка вместо каталога — нет
+    }
+    return true;
+}
+
+// Переместить file в корзину trash; info_path — что записать в Path= (абсолютный путь или
+// путь относительно раздела для $раздел/.Trash-$uid).
+Status trash_into(const stdfs::path& trash, const stdfs::path& file, const stdfs::path& info_path) {
+    const std::string name = to_utf8(file.filename());
+    char date[32] = {};
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+    if (::localtime_r(&now, &local)) (void)std::strftime(date, sizeof date, "%Y-%m-%dT%H:%M:%S", &local);
+    const std::string info = std::format("[Trash Info]\nPath={}\nDeletionDate={}\n", percent_encode(info_path.string()), date);
+    for (int n = 1; n < 10000; ++n) {
+        const std::string candidate = n == 1 ? name : std::format("{}.{}", name, n);
+        const stdfs::path info_file = trash / "info" / (candidate + ".trashinfo");
+        // .trashinfo с O_EXCL — «бронь» имени (так требует спецификация).
+        const int fd = ::open(info_file.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);  // NOLINT(cppcoreguidelines-pro-type-vararg): POSIX API
+        if (fd < 0) {
+            if (errno == EEXIST) continue;
+            return errno_error(errno, "cannot move to trash", file);
+        }
+        const bool written = ::write(fd, info.data(), info.size()) == static_cast<ssize_t>(info.size());
+        (void)close_fd(fd);
+        if (!written) {
+            ::unlink(info_file.c_str());
+            return errno_error(EIO, "cannot move to trash", file);
+        }
+        const int err = rename_no_replace_errno(file, trash / "files" / candidate);
+        if (err == 0) return {};
+        ::unlink(info_file.c_str());
+        if (err != EEXIST) return errno_error(err, "cannot move to trash", file);
+    }
+    return errno_error(EEXIST, "cannot move to trash", file);
+}
+
+}  // namespace
+
+Status create_new_file(const stdfs::path& path) {
+    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);  // NOLINT(cppcoreguidelines-pro-type-vararg): POSIX API; права — с учётом umask
+    if (fd < 0) {
+        if (errno == EEXIST) return Error{kErrorExists, std::format("'{}' already exists", to_utf8(path))};
+        return errno_error(errno, "cannot create", path);
+    }
+    if (const int err = close_fd(fd); err != 0) return errno_error(err, "cannot create", path);
+    return {};
+}
+
+Status rename_no_replace(const stdfs::path& from, const stdfs::path& to) {
+    const int err = rename_no_replace_errno(from, to);
+    if (err == 0) return {};
+    if (err == EEXIST) return Error{kErrorExists, std::format("'{}' already exists", to_utf8(to))};
+    return errno_error(err, "cannot move", from);
+}
+
+Status move_to_trash(const stdfs::path& path) {
+    std::error_code ec;
+    const stdfs::path file = stdfs::absolute(path, ec).lexically_normal();
+    struct stat st{};
+    if (::lstat(file.c_str(), &st) != 0) return errno_error(errno, "cannot move to trash", file);
+
+    // Корзина пользователя — если файл на том же разделе (перенос — просто rename).
+    stdfs::path data;
+    if (const char* xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) {  // NOLINT(concurrency-mt-unsafe): только чтение
+        data = xdg;
+    } else if (const auto home = home_dir()) {
+        data = *home / ".local" / "share";
+    }
+    if (!data.empty()) {
+        stdfs::create_directories(data, ec);
+        const stdfs::path trash = data / "Trash";
+        struct stat ts{};
+        if (ensure_trash_dir(trash) && ::stat(trash.c_str(), &ts) == 0 && ts.st_dev == st.st_dev)
+            return trash_into(trash, file, file);
+    }
+    // Другой раздел: $раздел/.Trash-$uid (корень раздела — выше него другое устройство).
+    stdfs::path top = file.parent_path();
+    for (stdfs::path up = top.parent_path(); up != top; up = top.parent_path()) {
+        struct stat us{};
+        if (::stat(up.c_str(), &us) != 0 || us.st_dev != st.st_dev) break;
+        top = up;
+    }
+    const stdfs::path trash = top / std::format(".Trash-{}", ::getuid());
+    if (ensure_trash_dir(trash)) return trash_into(trash, file, file.lexically_relative(top));
+    return Error{0, std::format("cannot move '{}' to trash: no trash on its drive", to_utf8(file))};
 }
 
 }  // namespace b3ed::fs

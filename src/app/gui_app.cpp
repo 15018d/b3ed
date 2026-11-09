@@ -53,6 +53,7 @@
 #include "core/find.hpp"
 #include "syntax/highlighter.hpp"
 #include "workspace/file_index.hpp"
+#include "workspace/file_ops.hpp"
 #include "workspace/project_search.hpp"
 #include "workspace/project_tree.hpp"
 #include "workspace/session.hpp"
@@ -263,6 +264,13 @@ private:
         ui::TreeView& tree = layout_->sidebar();
         tree.on_toggle = [this](std::size_t i) { sidebar_toggle(i); };
         tree.on_activate = [this](std::size_t i) { sidebar_open(i); };
+        tree.on_context_menu = [this](std::size_t, float x, float y) { pending_context_menu_ = std::pair{x, y}; };
+        tree.on_drag = [this](std::size_t, float x, float y) { layout_->sidebar().set_drop_target(tree_drop_row(x, y)); };
+        tree.on_drop = [this](std::size_t row, float x, float y) {
+            layout_->sidebar().set_drop_target(std::nullopt);
+            const auto target = tree_drop_row(x, y);
+            if (target) pending_tree_drop_ = std::pair{row, *target};
+        };
     }
 
     // Новая группа (сплит): заголовки вкладок, закрытие по ×, подсказка пустой группы.
@@ -440,6 +448,7 @@ private:
 
     std::string overlay_name() const {
         if (menu_open_) return "menu";
+        if (context_menu_) return "context_menu";
         if (quick_->is_open()) return quick_->name();
         return {};
     }
@@ -920,6 +929,7 @@ private:
         register_preference_commands();
         register_overlay_commands();
         register_sidebar_commands();
+        register_file_ops_commands();
         // Все имена из списка должны получить обработчик (проверка при старте).
 #define B3ED_CHECK(id, n, t) B3ED_VERIFY_MSG(registry_.find(n) != nullptr, "app command without a handler: " n);
         B3ED_APP_COMMANDS(B3ED_CHECK)
@@ -1064,6 +1074,267 @@ private:
         add_command("menu.previous", [this] { step_menu(-1); });
     }
 
+    // ================================================================ файлы и каталоги
+    // Над чем работают команды file.*: строка дерева, если команда пришла из него (фокус в
+    // дереве, его контекстное меню, палитра, открытая из дерева), иначе файл активной вкладки.
+    std::optional<std::filesystem::path> file_target() const {
+        const ui::Widget* tree = &layout_->sidebar();
+        const bool from_tree = host_->focus() == tree || focus_after_quick_ == tree;
+        if (from_tree) {
+            if (const auto i = layout_->sidebar().selected())
+                if (const ProjectTree::Node* n = sidebar_node(*i)) return n->path;
+        }
+        if (const Buffer* b = active_buffer(); b && b->path()) return b->path();
+        return std::nullopt;
+    }
+
+    // Каталог для «нового файла здесь»: выбранный каталог, каталог выбранного файла, корень папки.
+    std::optional<std::filesystem::path> target_dir() const {
+        if (const auto t = file_target()) {
+            std::error_code ec;
+            return std::filesystem::is_directory(*t, ec) ? *t : t->parent_path();
+        }
+        if (project_) return project_->root_path();
+        return std::nullopt;
+    }
+
+    bool is_project_root(const std::filesystem::path& p) const {
+        std::error_code ec;
+        return project_ && std::filesystem::equivalent(p, project_->root_path(), ec);
+    }
+
+    // Запрос имени на быстрой панели: action — операция с файлами (ошибка — панель остаётся
+    // открытой с сообщением), then — после закрытия панели (открыть файл, выделить в дереве).
+    void prompt_path(std::string name, std::string placeholder, const std::filesystem::path& base, const std::string& initial,
+                     std::size_t select_len, std::string verb, std::function<Status(const std::filesystem::path&)> action,
+                     std::function<void(const std::filesystem::path&)> then) {
+        ui::QuickPanelSpec spec;
+        spec.name = std::move(name);
+        spec.placeholder = std::move(placeholder);
+        spec.initial_text = initial;
+        spec.items = [this, base, verb = std::move(verb)](std::string_view query) {
+            std::vector<ui::QuickItem> items;
+            auto p = file_ops::resolve_name(base, query);
+            if (!p) {
+                items.push_back({.id = "", .label = p.error().message});
+                return items;
+            }
+            std::error_code ec;
+            const bool exists = std::filesystem::exists(std::filesystem::symlink_status(*p, ec));
+            items.push_back({.id = "ok", .label = std::format("{} {}", verb, display_path(*p)),
+                             .detail = exists ? "already exists" : ""});
+            return items;
+        };
+        spec.on_accept = [this, base, action = std::move(action), then = std::move(then)](const ui::QuickItem*,
+                                                                                         std::string_view query) {
+            auto p = file_ops::resolve_name(base, query);
+            if (!p) {
+                quick_->set_message(p.error().message, true);
+                return ui::QuickAccept::kKeepOpen;
+            }
+            if (const Status st = action(*p); !st) {
+                quick_->set_message(st.error().message, true);
+                return ui::QuickAccept::kKeepOpen;
+            }
+            touch_session();
+            defer([then, path = *p] { then(path); });
+            return ui::QuickAccept::kClose;
+        };
+        show_quick_panel(std::move(spec));
+        // Выделено имя без расширения — набор сразу заменяет его (как в проводниках).
+        if (select_len > 0) quick_->input().controller().set_selections(SelectionSet(Selection::range(0, select_len)));
+    }
+
+    // Дерево — заново (не дожидаясь наблюдателя), путь — раскрыт и выделен.
+    void reveal_path(const std::filesystem::path& p) {
+        if (!project_) return;
+        project_->refresh();
+        index_dirty_ = true;
+        const ProjectTree::Node* node = project_->reveal(p);
+        update_sidebar();
+        const auto& rows = project_->rows();
+        if (const auto it = std::ranges::find(rows, node); node && it != rows.end())
+            layout_->sidebar().select(static_cast<std::size_t>(it - rows.begin()));
+    }
+
+    void file_new(bool folder) {
+        const auto dir = target_dir();
+        if (!dir) {
+            if (!folder) new_file();  // ни папки, ни файла: обычный безымянный
+            return;
+        }
+        prompt_path(folder ? "new_folder" : "new_file",
+                    folder ? "New folder name (a/b creates both)" : "New file name (sub/dirs/name.txt creates folders)", *dir, "", 0,
+                    folder ? "Create folder" : "Create file",
+                    [folder](const std::filesystem::path& p) { return folder ? file_ops::create_folder(p) : file_ops::create_file(p); },
+                    [this, folder](const std::filesystem::path& p) {
+                        reveal_path(p);
+                        if (!folder) {
+                            open_file(p);
+                            host_->set_focus(group_->active());
+                        }
+                    });
+    }
+
+    void file_rename() {
+        const auto target = file_target();
+        if (!target) return;
+        if (is_project_root(*target)) {
+            set_status("The project folder cannot be renamed from inside: close it first", true);
+            return;
+        }
+        std::error_code ec;
+        const bool dir = std::filesystem::is_directory(*target, ec);
+        const std::string name = fs::to_utf8(target->filename());
+        const std::size_t stem = dir ? name.size() : fs::to_utf8(target->stem()).size();
+        prompt_path("rename", "New name or path (sub/name moves it)", target->parent_path(), name, stem, "Rename to",
+                    [this, from = *target](const std::filesystem::path& to) -> Status {
+                        if (auto st = file_ops::move(from, to); !st) return st;
+                        for (Buffer* b : workspace_.relocate(from, to)) attach_syntax(*b);
+                        set_status(std::format("Renamed to {}", display_path(to)), false);
+                        return {};
+                    },
+                    [this](const std::filesystem::path& p) { reveal_path(p); });
+    }
+
+    void file_duplicate() {
+        const auto target = file_target();
+        if (!target || is_project_root(*target)) return;
+        const std::string name = fs::to_utf8(file_ops::copy_name(*target).filename());
+        std::error_code ec;
+        const bool dir = std::filesystem::is_directory(*target, ec);
+        const std::size_t stem = dir ? name.size() : fs::to_utf8(std::filesystem::path(fs::from_utf8(name)).stem()).size();
+        prompt_path("duplicate", "Name of the copy", target->parent_path(), name, stem, "Copy to",
+                    [from = *target](const std::filesystem::path& to) { return file_ops::duplicate(from, to); },
+                    [this, dir](const std::filesystem::path& p) {
+                        reveal_path(p);
+                        if (!dir) open_file(p);
+                    });
+    }
+
+    // Удаление — только в корзину и после подтверждения; без корзины — отдельный вопрос.
+    void file_delete() {
+        const auto target = file_target();
+        if (!target) return;
+        if (is_project_root(*target)) {
+            set_status("The project folder itself cannot be deleted from the side bar", true);
+            return;
+        }
+        confirm_delete(*target, false);
+    }
+
+    void confirm_delete(const std::filesystem::path& target, bool permanent) {
+        ui::QuickPanelSpec spec;
+        spec.name = "confirm_delete";
+        spec.placeholder = permanent ? "Moving to trash failed — delete permanently?" : "Move to trash?";
+        spec.items = [this, target, permanent](std::string_view) {
+            std::vector<ui::QuickItem> items;
+            items.push_back({.id = "yes",
+                             .label = std::format("{} {}", permanent ? "Delete permanently (cannot be undone):" : "Move to Trash:",
+                                                  display_path(target))});
+            items.push_back({.id = "no", .label = "Cancel"});
+            return items;
+        };
+        spec.on_accept = [this, target, permanent](const ui::QuickItem* item, std::string_view) {
+            if (item && item->id == "yes") defer([this, target, permanent] { delete_path(target, permanent); });
+            return ui::QuickAccept::kClose;
+        };
+        show_quick_panel(std::move(spec));
+    }
+
+    void delete_path(const std::filesystem::path& target, bool permanent) {
+        if (permanent) {
+            std::error_code ec;
+            std::filesystem::remove_all(target, ec);
+            if (ec) {
+                set_status(std::format("Cannot delete {}: {}", display_path(target), ec.message()), true);
+                return;
+            }
+        } else if (const Status st = fs::move_to_trash(target); !st) {
+            B3ED_WARN("{}", st.error().message);
+            confirm_delete(target, true);
+            return;
+        }
+        set_status(std::format("{} {}", permanent ? "Deleted" : "Moved to trash:", display_path(target)), false);
+        if (project_) {
+            project_->refresh();
+            index_dirty_ = true;
+        }
+        // Открытые файлы остаются (их можно сохранить снова) — с пометкой «удалён на диске».
+        for (const auto& b : workspace_.buffers())
+            if (b->path() && file_ops::relocated(*b->path(), target, target)) check_external_change(*b);
+    }
+
+    void copy_target_path(bool relative) {
+        const auto target = file_target();
+        if (!target) return;
+        std::string text = fs::to_utf8(*target);
+        if (relative && project_) {
+            const auto rel = target->lexically_relative(project_->root_path());
+            if (!rel.empty() && *rel.begin() != "..") text = rel.generic_string();
+        }
+        clipboard_.set_text(text);
+        set_status(std::format("Copied {}", text), false);
+    }
+
+    void find_in_folder() {
+        const auto dir = target_dir();
+        if (!dir) return;
+        std::string where = fs::to_utf8(*dir);
+        if (project_) {
+            const auto rel = dir->lexically_relative(project_->root_path());
+            if (!rel.empty() && *rel.begin() != "..") where = rel == "." ? std::string() : rel.generic_string() + "/";
+        }
+        show_find(ui::FindMode::kFindInFiles);
+        layout_->find_panel().set_text(ui::FindPanel::Field::kWhere, where);
+    }
+
+    // Строку дерева бросили: каталог под мышью (у файла — его каталог, мимо строк — корень).
+    std::optional<std::size_t> tree_drop_row(float x, float y) const {
+        if (!project_) return std::nullopt;
+        const ui::TreeView& tree = layout_->sidebar();
+        if (!tree.contains(x, y)) return std::nullopt;
+        const auto& rows = project_->rows();
+        const auto row = tree.row_at_point(x, y);
+        const ProjectTree::Node* node = row && *row < rows.size() ? rows[*row] : rows.front();
+        if (!node->is_dir && node->parent) node = node->parent;
+        const auto it = std::ranges::find(rows, node);
+        return it != rows.end() ? std::optional(static_cast<std::size_t>(it - rows.begin())) : std::nullopt;
+    }
+
+    void drop_tree_row(std::size_t row, std::size_t dir_row) {
+        const ProjectTree::Node* from = sidebar_node(row);
+        const ProjectTree::Node* dir = sidebar_node(dir_row);
+        if (!from || !dir || !from->parent || from->parent == dir) return;  // корень не двигаем; на место — ничего
+        const std::filesystem::path src = from->path;
+        const std::filesystem::path dst = dir->path / src.filename();
+        if (const Status st = file_ops::move(src, dst); !st) {
+            set_status(st.error().message, true);
+            return;
+        }
+        for (Buffer* b : workspace_.relocate(src, dst)) attach_syntax(*b);
+        set_status(std::format("Moved to {}", display_path(dst)), false);
+        touch_session();
+        reveal_path(dst);
+    }
+
+    void register_file_ops_commands() {
+        add_command("file.new_file", [this] { file_new(false); });
+        add_command("file.new_folder", [this] { file_new(true); });
+        add_command("file.rename", [this] { file_rename(); });
+        add_command("file.duplicate", [this] { file_duplicate(); });
+        add_command("file.delete", [this] { file_delete(); });
+        add_command("file.copy_path", [this] { copy_target_path(false); });
+        add_command("file.copy_relative_path", [this] { copy_target_path(true); });
+        add_command("file.find_in_folder", [this] { find_in_folder(); });
+        add_command("sidebar.context_menu", [this] {
+            ui::TreeView& tree = layout_->sidebar();
+            if (host_->focus() != &tree || !tree.selected()) return;
+            const render::Rect r = tree.row_rect(*tree.selected());
+            open_context_menu("context.sidebar", r.x + (r.w / 3), r.bottom());
+        });
+    }
+
     void register_sidebar_commands() {
         const auto tree_cmd = [this](auto fn) {
             return [this, fn] {
@@ -1116,9 +1387,16 @@ private:
     }
 
     // ================================================================ оверлеи
-    bool overlay_open() const { return quick_->is_open() || menu_open_.has_value(); }
+    bool overlay_open() const { return quick_->is_open() || menu_open_.has_value() || context_menu_.has_value(); }
 
     void close_overlay() {
+        if (context_menu_) {
+            context_menu_.reset();
+            popup_->set_visible(false);
+            host_->hide_overlay();
+            host_->set_focus(focus_before_menu_ ? focus_before_menu_ : group_->active());
+            focus_before_menu_ = nullptr;
+        }
         if (menu_open_) {
             menu_open_.reset();
             layout_->menu_bar().set_open(std::nullopt);
@@ -1144,7 +1422,7 @@ private:
     }
 
     void overlay_move(int delta) {
-        if (menu_open_) {
+        if (menu_open_ || context_menu_) {
             popup_->move_selection(delta);
         } else if (quick_->is_open()) {
             quick_->move_selection(delta);
@@ -1156,7 +1434,7 @@ private:
     }
 
     void overlay_accept() {
-        if (menu_open_) {
+        if (menu_open_ || context_menu_) {
             activate_menu_item();
             return;
         }
@@ -2056,6 +2334,13 @@ private:
         for (const auto& d : diags) B3ED_WARN("{}", d);
         if (!diags.empty()) report_problem(diags.front() + (diags.size() > 1 ? std::format(" (+{} more)", diags.size() - 1) : ""));
         if (menu_open_) close_overlay();
+        // Меню "context.*" — контекстные (правая кнопка), в полосе меню их нет.
+        context_menus_.clear();
+        std::erase_if(menus, [&](ui::MenuItem& m) {
+            if (!m.id.starts_with("context.")) return false;
+            context_menus_.push_back(std::move(m));
+            return true;
+        });
         menus_ = std::move(menus);
         std::vector<std::string> captions;
         captions.reserve(menus_.size());
@@ -2063,9 +2348,10 @@ private:
         layout_->menu_bar().set_captions(std::move(captions));
     }
 
-    std::vector<ui::MenuRow> menu_rows(std::size_t index) const {
+    // contexts — показать и условные сочетания, действующие сейчас (контекстное меню).
+    std::vector<ui::MenuRow> menu_rows(const ui::MenuItem& menu, const ui::ContextProvider* contexts = nullptr) const {
         std::vector<ui::MenuRow> rows;
-        for (const ui::MenuItem& item : menus_[index].children) {
+        for (const ui::MenuItem& item : menu.children) {
             if (item.separator) {
                 rows.push_back({.caption = {}, .shortcut = {}, .separator = true});
                 continue;
@@ -2074,7 +2360,7 @@ private:
             std::string caption = item.caption;
             if (caption.empty()) caption = info ? info->title : item.command;
             rows.push_back({.caption = std::move(caption),
-                            .shortcut = ui::display_keys(keymap_.shortcut_for(item.command, item.args).value_or("")),
+                            .shortcut = ui::display_keys(keymap_.shortcut_for(item.command, item.args, contexts).value_or("")),
                             .separator = false,
                             .checkbox = item.is_checkbox,
                             .checked = item.is_checkbox && ui::conditions_hold(item.checkbox, &contexts_)});
@@ -2098,7 +2384,7 @@ private:
             host_->set_focus(nullptr);  // набор текста при открытом меню не попадает в редактор
         }
         menu_open_ = index;
-        popup_->set_rows(menu_rows(index));
+        popup_->set_rows(menu_rows(menus_[index]));
         place_menu_popup();
         if (select_first) popup_->select_first();
         layout_->menu_bar().set_open(index);
@@ -2120,12 +2406,32 @@ private:
     }
 
     void activate_menu_item() {
-        if (!menu_open_) return;
+        const ui::MenuItem* menu = nullptr;
+        if (menu_open_) menu = &menus_[*menu_open_];
+        if (context_menu_) menu = &context_menus_[*context_menu_];
         const auto selected = popup_->selected();
-        if (!selected) return;
-        const ui::MenuItem item = menus_[*menu_open_].children[*selected];
+        if (!menu || !selected || *selected >= menu->children.size()) return;
+        const ui::MenuItem item = menu->children[*selected];
         close_overlay();
         execute(item.command, item.args);
+    }
+
+    // Контекстное меню ("context.<имя>" из меню JSON) у точки окна.
+    void open_context_menu(std::string_view id, float x, float y) {
+        const auto it = std::ranges::find(context_menus_, id, &ui::MenuItem::id);
+        if (it == context_menus_.end() || it->children.empty()) return;
+        if (overlay_open()) close_overlay();
+        popup_->set_rows(menu_rows(*it, &contexts_));  // пока фокус там, откуда меню вызвали
+        focus_before_menu_ = host_->focus();
+        host_->set_focus(nullptr);
+        context_menu_ = static_cast<std::size_t>(it - context_menus_.begin());
+        popup_->place({x, y, 0, 0}, host_->root().bounds());
+        popup_->select_first();
+        popup_->set_visible(true);
+        host_->show_overlay(*popup_, [this](const platform::MouseButtonEvent&) {
+            close_overlay();
+            return true;
+        });
     }
 
     // ================================================================ цикл
@@ -2140,6 +2446,8 @@ private:
         if (std::exchange(pending_overlay_accept_, false)) overlay_accept();  // выбор мышью
         if (std::exchange(pending_goto_result_, false)) goto_result();     // двойной щелчок в результатах
         if (auto drop = std::exchange(pending_tab_drop_, std::nullopt)) drop_tab(*drop->view, drop->target);
+        if (auto at = std::exchange(pending_context_menu_, std::nullopt)) open_context_menu("context.sidebar", at->first, at->second);
+        if (auto drop = std::exchange(pending_tree_drop_, std::nullopt)) drop_tree_row(drop->first, drop->second);
         if (session_) {
             if (auto error = session_->take_error()) set_status("Session not saved: " + *error, true);
         }
@@ -2930,6 +3238,10 @@ private:
     std::unique_ptr<ui::QuickPanel> quick_;  // оверлеи
     std::unique_ptr<ui::MenuPopup> popup_;
     std::optional<std::size_t> menu_open_;
+    std::vector<ui::MenuItem> context_menus_;    // меню "context.*" (правая кнопка)
+    std::optional<std::size_t> context_menu_;    // открытое контекстное меню
+    std::optional<std::pair<float, float>> pending_context_menu_;  // правый щелчок по дереву
+    std::optional<std::pair<std::size_t, std::size_t>> pending_tree_drop_;  // строка → строка-каталог
     bool pending_overlay_accept_ = false;
     std::function<void()> after_close_;
     std::vector<std::string> recent_commands_;

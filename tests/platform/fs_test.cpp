@@ -179,3 +179,57 @@ TEST_CASE("fs: state directory") {
     REQUIRE(dir);  // в тестовом окружении HOME/LOCALAPPDATA заданы
     CHECK(dir->filename() == "b3ed");
 }
+
+TEST_CASE("fs: create_new_file and rename_no_replace never overwrite") {
+    test::TempDir dir;
+    const auto a = dir.path() / "a.txt";
+    const auto b = dir.path() / "b.txt";
+    REQUIRE(fs::create_new_file(a));
+    auto again = fs::create_new_file(a);
+    REQUIRE_FALSE(again);
+    CHECK(again.error().code == fs::kErrorExists);
+    REQUIRE(fs::write_file_atomic(b, "keep me"));
+    auto clash = fs::rename_no_replace(a, b);
+    REQUIRE_FALSE(clash);
+    CHECK(clash.error().code == fs::kErrorExists);
+    CHECK(slurp(b) == "keep me");
+    REQUIRE(fs::rename_no_replace(a, dir.path() / "c.txt"));
+    CHECK_FALSE(stdfs::exists(a));
+    stdfs::create_directories(dir.path() / "d" / "e");
+    REQUIRE(fs::rename_no_replace(dir.path() / "d", dir.path() / "f"));  // каталоги тоже
+    CHECK(stdfs::is_directory(dir.path() / "f" / "e"));
+}
+
+#ifndef _WIN32
+TEST_CASE("fs: move to trash (freedesktop layout)") {
+    test::TempDir dir;
+    const auto data = dir.path() / "data";
+    // NOLINTBEGIN(concurrency-mt-unsafe): тест, окружение меняется до потоков проверки
+    const char* old = std::getenv("XDG_DATA_HOME");
+    const std::string saved = old ? old : "";
+    ::setenv("XDG_DATA_HOME", data.c_str(), 1);
+    const auto file = dir.path() / "doomed file.txt";
+    REQUIRE(fs::write_file_atomic(file, "1"));
+    REQUIRE(fs::move_to_trash(file));
+    CHECK_FALSE(stdfs::exists(file));
+    CHECK(slurp(data / "Trash" / "files" / "doomed file.txt") == "1");
+    const std::string info = slurp(data / "Trash" / "info" / "doomed file.txt.trashinfo");
+    CHECK(info.starts_with("[Trash Info]\nPath="));
+    CHECK(info.find("doomed%20file.txt\n") != std::string::npos);
+    CHECK(info.find("DeletionDate=") != std::string::npos);
+    // То же имя ещё раз — рядом, не поверх.
+    REQUIRE(fs::write_file_atomic(file, "2"));
+    REQUIRE(fs::move_to_trash(file));
+    CHECK(slurp(data / "Trash" / "files" / "doomed file.txt.2") == "2");
+    stdfs::create_directories(dir.path() / "dir" / "sub");
+    REQUIRE(fs::move_to_trash(dir.path() / "dir"));
+    CHECK(stdfs::is_directory(data / "Trash" / "files" / "dir" / "sub"));
+    CHECK_FALSE(fs::move_to_trash(dir.path() / "missing"));
+    if (old) {
+        ::setenv("XDG_DATA_HOME", saved.c_str(), 1);
+    } else {
+        ::unsetenv("XDG_DATA_HOME");
+    }
+    // NOLINTEND(concurrency-mt-unsafe)
+}
+#endif

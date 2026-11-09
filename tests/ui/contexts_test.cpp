@@ -179,3 +179,18 @@ TEST_CASE("contexts: language and selector") {
     active.reset();  // редактора нет
     CHECK(ctx.evaluate(cond("language", Op::kEqual, "plain")) == false);
 }
+
+TEST_CASE("contexts: shortcut of a command, with conditional bindings that hold now") {
+    StateContext state;
+    bool tree_focused = false;
+    state.add("sidebar_has_focus", [&] { return json::Value(tree_focused); });
+    Keymap k;
+    CHECK(load(k, R"([
+        { "keys": ["ctrl+k", "ctrl+r"], "command": "file.rename" },
+        { "keys": ["f2"], "command": "file.rename", "context": [{ "key": "sidebar_has_focus" }] },
+    ])", &state).empty());
+    CHECK(k.shortcut_for("file.rename") == "ctrl+k ctrl+r");            // строка меню: без условий
+    CHECK(k.shortcut_for("file.rename", {}, &state) == "ctrl+k ctrl+r");  // F2 сейчас не действует
+    tree_focused = true;
+    CHECK(k.shortcut_for("file.rename", {}, &state) == "f2");             // контекстное меню дерева
+}

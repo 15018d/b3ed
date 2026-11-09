@@ -239,7 +239,8 @@ void MenuPopup::place(const render::Rect& anchor, const render::Rect& window) {
         if (!r.shortcut.empty()) shortcut_w = std::max(shortcut_w, measurer_->layout(r.shortcut).width);
     }
     // Слева место под галочку, между заголовком и сочетанием — зазор.
-    float w = std::round((cell * 3) + caption_w + (shortcut_w > 0 ? (cell * 4) + shortcut_w : 0) + (cell * 2));
+    // Те же поля, что в paint(): слева 3 ячейки, справа 3 (2 — после сочетания).
+    float w = std::round((cell * 3) + caption_w + (shortcut_w > 0 ? (cell * 4) + shortcut_w : 0) + (cell * 3));
     w = std::min(std::max(w, cell * 18), window.w);
     float x = anchor.x;
     if (x + w > window.right()) x = std::max(window.x, window.right() - w);

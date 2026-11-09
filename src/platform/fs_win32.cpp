@@ -8,6 +8,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <shellapi.h>
 
 #include <algorithm>
 #include <format>
@@ -218,6 +219,44 @@ FileLock::~FileLock() { release(); }
 
 void FileLock::release() noexcept {
     if (handle_) ::CloseHandle(as_handle(std::exchange(handle_, nullptr)));
+}
+
+// ------------------------------------------------- переименование и корзина
+
+Status create_new_file(const stdfs::path& path) {
+    const HANDLE h = ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        const DWORD err = ::GetLastError();
+        if (err == ERROR_FILE_EXISTS || err == ERROR_ALREADY_EXISTS)
+            return Error{kErrorExists, std::format("'{}' already exists", to_utf8(path))};
+        return win_error(err, "cannot create", path);
+    }
+    ::CloseHandle(h);
+    return {};
+}
+
+Status rename_no_replace(const stdfs::path& from, const stdfs::path& to) {
+    // Без MOVEFILE_REPLACE_EXISTING цель не перезаписывается; COPY_ALLOWED — файл на другой диск.
+    if (::MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_COPY_ALLOWED)) return {};
+    const DWORD err = ::GetLastError();
+    if (err == ERROR_ALREADY_EXISTS || err == ERROR_FILE_EXISTS)
+        return Error{kErrorExists, std::format("'{}' already exists", to_utf8(to))};
+    return win_error(err, "cannot move", from);
+}
+
+Status move_to_trash(const stdfs::path& path) {
+    std::error_code ec;
+    std::wstring from = stdfs::absolute(path, ec).lexically_normal().wstring();
+    from.push_back(L'\0');  // список путей завершается двумя нулями
+    SHFILEOPSTRUCTW op{};
+    op.wFunc = FO_DELETE;
+    op.pFrom = from.c_str();
+    // ALLOWUNDO — в корзину; WANTNUKEWARNING — если в корзину нельзя, спросить, а не удалить молча.
+    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING;
+    const int rc = ::SHFileOperationW(&op);
+    if (rc != 0 || op.fAnyOperationsAborted)
+        return Error{rc, std::format("cannot move '{}' to the Recycle Bin (error {})", to_utf8(path), rc)};
+    return {};
 }
 
 }  // namespace b3ed::fs

@@ -83,6 +83,16 @@
     X(OverlayCancel, "overlay.cancel", "Overlay: Close")                            \
     X(MenuNext, "menu.next", "Menu: Next Menu")                                     \
     X(MenuPrevious, "menu.previous", "Menu: Previous Menu")                         \
+    /* файлы и каталоги: строка дерева (команда из дерева), иначе файл активной вкладки */ \
+    X(FileNewFile, "file.new_file", "File: New File Here...")                       \
+    X(FileNewFolder, "file.new_folder", "File: New Folder...")                      \
+    X(FileRename, "file.rename", "File: Rename / Move...")                          \
+    X(FileDuplicate, "file.duplicate", "File: Duplicate...")                        \
+    X(FileDelete, "file.delete", "File: Move to Trash...")                          \
+    X(FileCopyPath, "file.copy_path", "File: Copy Path")                            \
+    X(FileCopyRelativePath, "file.copy_relative_path", "File: Copy Relative Path")  \
+    X(FileFindInFolder, "file.find_in_folder", "File: Find in Folder...")           \
+    X(SidebarContextMenu, "sidebar.context_menu", "Side Bar: Context Menu")         \
     /* боковая панель (активны, пока она в фокусе) */                               \
     X(SidebarNext, "sidebar.select_next", "Side Bar: Select Next")                  \
     X(SidebarPrevious, "sidebar.select_previous", "Side Bar: Select Previous")      \

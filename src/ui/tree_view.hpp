@@ -4,8 +4,10 @@
 #pragma once
 // Дерево (боковая панель проекта, позже — структура файла, результаты поиска).
 // Не знает о файлах: строки даёт владелец (set_rows), действия — колбэки.
-// Мышь: щелчок по каталогу — раскрыть/свернуть, по файлу — открыть. Клавиатура —
-// команды sidebar.* (перепривязываемые), набор букв — переход к строке на эту букву.
+// Мышь: щелчок по каталогу — раскрыть/свернуть, по файлу — открыть (при отпускании: нажали
+// и потянули — это перетаскивание строки, владелец решает, куда её можно бросить); правая
+// кнопка — контекстное меню. Клавиатура — команды sidebar.* (перепривязываемые), набор
+// букв — переход к строке на эту букву.
 
 #include <cstddef>
 #include <functional>
@@ -44,11 +46,24 @@ public:
 
     std::function<void(std::size_t)> on_toggle;    // раскрыть/свернуть каталог
     std::function<void(std::size_t)> on_activate;  // открыть файл (щелчок, Enter)
+    std::function<void(std::size_t row, float x, float y)> on_context_menu;  // правая кнопка
+    // Перетаскивание строки (координаты окна): on_drag — при движении, on_drop — при отпускании.
+    std::function<void(std::size_t row, float x, float y)> on_drag;
+    std::function<void(std::size_t row, float x, float y)> on_drop;
+
+    // Прямоугольник строки в координатах окна (контекстное меню с клавиатуры).
+    render::Rect row_rect(std::size_t row) const;
+    // Строка под точкой окна (nullopt — мимо строк).
+    std::optional<std::size_t> row_at_point(float x, float y) const;
+    // Подсветить строку-цель перетаскивания (каталог, куда переместится строка).
+    void set_drop_target(std::optional<std::size_t> row);
 
     bool focusable() const override { return true; }
     void layout() override;
     void paint(PaintContext& ctx) override;
     bool on_mouse_down(const platform::MouseButtonEvent& e) override;
+    void on_mouse_drag(const platform::MouseMoveEvent& e) override;
+    void on_mouse_up(const platform::MouseButtonEvent& e) override;
     bool on_wheel(const platform::WheelEvent& e) override;
     bool on_text(std::string_view text) override;
     void on_hover(const platform::MouseMoveEvent& e) override;
@@ -67,7 +82,15 @@ private:
     std::vector<std::string> empty_hint_;
     std::optional<std::size_t> selected_;
     std::optional<std::size_t> hover_;
+    std::optional<std::size_t> drop_target_;
     float scroll_ = 0;  // пиксели
+    struct Press {
+        std::size_t row = 0;
+        float x = 0;
+        float y = 0;
+        bool dragging = false;
+    };
+    std::optional<Press> press_;  // левая кнопка нажата на строке
 };
 
 // Перетаскиваемая граница между панелями: сообщает положение мыши (x — для вертикальной

@@ -34,6 +34,12 @@ GPU-рендер (SDL3 + OpenGL 3.3, FreeType + HarfBuzz), подсветка н
 
 ## Сборка и проверка (каждый кусок)
 
+Ninja сам загружает все ядра; меньше — `-j N` (`cmake --build --preset debug -j 8`) или
+`CMAKE_BUILD_PARALLEL_LEVEL`. Если ccache установлен, он подключается сам (`-DB3ED_CCACHE=OFF` —
+без него); архивы зависимостей — в общем кеше `~/.cache/b3ed/downloads` (`B3ED_DOWNLOAD_DIR`):
+новый каталог сборки не ходит в сеть. Мало памяти — `-DB3ED_LINK_JOBS=2`. Замеры и почему без
+PCH и быстрого линкера — `cmake/BuildSpeed.cmake`.
+
 ```bash
 ./scripts/install-deps-ubuntu.sh            # один раз: тулчейн, X11/Wayland, Xvfb
 cmake --preset debug && cmake --build --preset debug   # GCC, ASan+UBSan, -Werror в CI
@@ -111,5 +117,6 @@ tools/e2e/run.sh build/tsan/src/app/b3ed    # e2e на TSan-сборке (дол
   ~2 с); причина не найдена, запас времени увеличен — если повторится, расследовать.
 - Сессия (`hot_exit`): выход **не спрашивает** о несохранённом. В e2e, проверяющих вопрос при
   выходе, — `{ "hot_exit": false }`; каталог состояния e2e изолирован (`XDG_STATE_HOME`).
-- `src/app/gui_app.cpp` большой (~2,9 тыс. строк, `EditorApp`): новые подсистемы лучше
-  выносить в отдельные файлы `src/app/` (см. долги в ROADMAP).
+- `src/app/gui_app.cpp` большой (~3,2 тыс. строк, `EditorApp`) и самый долгий шаг сборки
+  (~25 с, 73% — генерация кода): правка в нём — это 25 с ожидания. Новые подсистемы — в
+  отдельные файлы `src/app/` (см. долги в ROADMAP).

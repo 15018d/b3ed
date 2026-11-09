@@ -35,6 +35,9 @@ public:
     Buffer* find(std::uint64_t id) const;
     // Закрыть буфер (виды должны быть закрыты раньше). Файл запоминается для reopen.
     void close(const Buffer& buffer);
+    // Файл или каталог переместили: пути буферов внутри него (и недавно закрытых) — новые.
+    // Возвращает затронутые буферы.
+    std::vector<Buffer*> relocate(const std::filesystem::path& from, const std::filesystem::path& to);
     // Путь последнего закрытого файла, который сейчас не открыт.
     std::optional<std::filesystem::path> pop_closed();
     // Недавно закрытые (последний — в конце): для сессии.

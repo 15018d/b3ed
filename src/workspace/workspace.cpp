@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <utility>
 
+#include "workspace/file_ops.hpp"
+
 namespace b3ed {
 
 bool same_file(const std::filesystem::path& a, const std::filesystem::path& b) {
@@ -68,6 +70,20 @@ std::optional<std::filesystem::path> Workspace::pop_closed() {
         if (!find(p)) return p;
     }
     return std::nullopt;
+}
+
+std::vector<Buffer*> Workspace::relocate(const std::filesystem::path& from, const std::filesystem::path& to) {
+    std::vector<Buffer*> moved;
+    for (const auto& b : buffers_) {
+        if (!b->path()) continue;
+        if (auto p = file_ops::relocated(*b->path(), from, to)) {
+            b->set_path(*p);
+            moved.push_back(b.get());
+        }
+    }
+    for (auto& p : closed_)
+        if (auto r = file_ops::relocated(p, from, to)) p = std::move(*r);
+    return moved;
 }
 
 void Workspace::set_closed(std::vector<std::filesystem::path> paths) {

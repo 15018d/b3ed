@@ -15,6 +15,7 @@ namespace {
 
 constexpr std::string_view kCollapsed = "▸";
 constexpr std::string_view kExpanded = "▾";
+constexpr float kDragThresholdCells = 0.6F;
 
 char ascii_lower(char c) noexcept { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); }
 
@@ -31,6 +32,7 @@ void TreeView::set_rows(std::vector<TreeRow> rows) {
     rows_ = std::move(rows);
     if (selected_ && *selected_ >= rows_.size()) selected_ = rows_.empty() ? std::nullopt : std::optional(rows_.size() - 1);
     if (hover_ && *hover_ >= rows_.size()) hover_.reset();
+    if (drop_target_ && *drop_target_ >= rows_.size()) drop_target_.reset();
     clamp_scroll();
     request_redraw();
 }
@@ -86,18 +88,58 @@ std::optional<std::size_t> TreeView::row_at(float y) const {
     return i;
 }
 
+render::Rect TreeView::row_rect(std::size_t row) const {
+    const float rh = row_height();
+    return {bounds().x, bounds().y + (static_cast<float>(row) * rh) - scroll_, bounds().w, rh};
+}
+
+std::optional<std::size_t> TreeView::row_at_point(float x, float y) const {
+    if (!contains(x, y)) return std::nullopt;
+    return row_at(y);
+}
+
+void TreeView::set_drop_target(std::optional<std::size_t> row) {
+    if (row == drop_target_) return;
+    drop_target_ = row;
+    request_redraw();
+}
+
 bool TreeView::on_mouse_down(const platform::MouseButtonEvent& e) {
     const auto i = row_at(e.y);
     if (!i) return true;
     selected_ = i;
     request_redraw();
-    if (e.button != platform::MouseButton::Left) return true;
-    if (rows_[*i].expandable) {
-        if (on_toggle) on_toggle(*i);
-    } else if (on_activate) {
-        on_activate(*i);
+    if (e.button == platform::MouseButton::Right) {
+        if (on_context_menu) on_context_menu(*i, e.x, e.y);
+    } else if (e.button == platform::MouseButton::Left) {
+        press_ = Press{.row = *i, .x = e.x, .y = e.y, .dragging = false};
     }
     return true;
+}
+
+void TreeView::on_mouse_drag(const platform::MouseMoveEvent& e) {
+    if (!press_ || press_->row >= rows_.size()) return;
+    if (!press_->dragging) {
+        const float threshold = measurer_->cell_width() * kDragThresholdCells;
+        if (std::abs(e.x - press_->x) < threshold && std::abs(e.y - press_->y) < threshold) return;
+        press_->dragging = true;
+    }
+    if (on_drag) on_drag(press_->row, e.x, e.y);
+}
+
+void TreeView::on_mouse_up(const platform::MouseButtonEvent& e) {
+    const std::optional<Press> press = std::exchange(press_, std::nullopt);
+    if (!press || press->row >= rows_.size()) return;
+    if (press->dragging) {
+        if (on_drop) on_drop(press->row, e.x, e.y);
+        return;
+    }
+    // Щелчок (без перетаскивания): каталог — раскрыть/свернуть, файл — открыть.
+    if (rows_[press->row].expandable) {
+        if (on_toggle) on_toggle(press->row);
+    } else if (on_activate) {
+        on_activate(press->row);
+    }
 }
 
 bool TreeView::on_wheel(const platform::WheelEvent& e) {
@@ -158,7 +200,11 @@ void TreeView::paint(PaintContext& ctx) {
         const float top = b.y + (static_cast<float>(i) * rh) - scroll_;
         if (top > b.bottom()) break;
         const TreeRow& r = rows_[i];
-        if (selected_ == i) {
+        if (drop_target_ == i) {
+            render::Color c = th.tab_accent;
+            c.a = 0.3F;
+            ctx.renderer.fill_rect({b.x, top, b.w, rh}, c);
+        } else if (selected_ == i) {
             ctx.renderer.fill_rect({b.x, top, b.w, rh}, focused() ? th.list_selected : th.sidebar_selected_inactive);
         } else if (hover_ == i) {
             ctx.renderer.fill_rect({b.x, top, b.w, rh}, th.tab_hover_background);

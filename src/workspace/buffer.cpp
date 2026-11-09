@@ -79,6 +79,11 @@ Status Buffer::save() {
     return {};
 }
 
+void Buffer::set_path(const std::filesystem::path& path) {
+    path_ = absolute_path(path);
+    disk_mtime_ = fs::modification_time(*path_);  // rename время изменения не меняет — для нас это тот же файл
+}
+
 Status Buffer::save_as(const std::filesystem::path& path) {
     if (auto st = save_document(*doc_, path); !st) return st;
     path_ = absolute_path(path);

@@ -350,12 +350,15 @@ Keymap::Match Keymap::feed(const platform::KeyEvent& ev, const ContextProvider* 
     return {Match::Kind::kNone, nullptr, was_pending};
 }
 
-std::optional<std::string> Keymap::shortcut_for(std::string_view command, const json::Object& args) const {
+std::optional<std::string> Keymap::shortcut_for(std::string_view command, const json::Object& args,
+                                                const ContextProvider* contexts) const {
     // С конца (поздние привязки главнее); клавиши, перехваченные более поздней
-    // безусловной привязкой (другой командой или отключением ""), уже не годятся.
+    // действующей привязкой (другой командой или отключением ""), уже не годятся.
     std::vector<const std::vector<KeyChord>*> shadowed;
     for (const Binding& b : std::views::reverse(bindings_)) {
-        if (!b.context.empty()) continue;  // условные (палитра, контексты) — не «сочетание команды»
+        // Условные — только если их условия выполнены сейчас (контекстное меню дерева: F2);
+        // без провайдера — не «сочетание команды» (палитра, контексты).
+        if (!b.context.empty() && (!contexts || !conditions_hold(b.context, contexts))) continue;
         const bool taken = std::ranges::any_of(shadowed, [&](const auto* keys) { return *keys == b.keys; });
         if (!taken && b.command == command && b.args == args) return format_keys(b.keys);
         shadowed.push_back(&b.keys);

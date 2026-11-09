@@ -36,7 +36,7 @@
 ./scripts/install-deps-ubuntu.sh   # или ./scripts/install-deps-arch.sh
 
 cmake --preset debug             # Debug + ASan/UBSan
-cmake --build --preset debug
+cmake --build --preset debug     # все ядра; -j 8 — меньше. ccache подключается сам, если установлен
 ctest --preset debug
 
 cmake --preset mingw && cmake --build --preset mingw   # кросс-сборка под Windows
@@ -83,6 +83,14 @@ cmake --preset release && cmake --build --preset release
   (стрелки, Enter, буква — переход к имени, Esc — назад в редактор). Каталоги читаются
   при раскрытии, поэтому даже огромный репозиторий открывается мгновенно. Скрываемое —
   настройки `folder_exclude_patterns` и `file_exclude_patterns` (как в Sublime).
+- Файлы в дереве — правая кнопка (или Shift+F10) открывает меню: New File (Ctrl+N), New Folder
+  (Ctrl+Shift+N), Rename / Move (F2; в имени можно указать путь — `../lib/x.c` переместит
+  файл), Duplicate (Ctrl+D), Move to Trash (Del, с подтверждением), Copy Path, Find in Folder.
+  Строку можно перетащить мышью на папку. Ничто не перезаписывает существующий файл;
+  удаление — только в корзину системы (на Linux — по спецификации freedesktop, файл
+  восстанавливается из файлового менеджера). Открытые вкладки следуют за переименованными и
+  перемещёнными файлами. Те же команды — в палитре (`File: Rename / Move...` и т. д.) для
+  файла активной вкладки. Меню дерева — `"context.sidebar"` в `menu.json`, его можно дополнять.
 - Ctrl+O / Ctrl+Shift+S — системный диалог (xdg-портал на Linux, родной на Windows).
   Если его нет (минимальный WM, удалённая сессия) или `"file_dialogs": "builtin"` —
   встроенный: путь набирается с нечётким поиском, Tab дополняет, `~` — домой.

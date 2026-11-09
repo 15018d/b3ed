@@ -31,6 +31,7 @@ trap 'rm -rf "$WORK"' EXIT
 # не влияют на сценарии.
 export XDG_CONFIG_HOME="$WORK/config"
 export XDG_STATE_HOME="$WORK/state"
+export XDG_DATA_HOME="$WORK/data"  # корзина (Move to Trash) — не настоящая
 STARTUP=${B3ED_E2E_STARTUP:-3}  # секунд на появление окна и получение фокуса
 failed=0
 
@@ -374,6 +375,30 @@ tabs folder_switch "$BUILTIN" 'A A/a.txt' text:1 ctrl+k ctrl+o sleep:0.3 'text:.
     LOG=folder_switch finish folder_switch_quit ctrl+q &&
     KEEP_SESSION=1 tabs folder_switch "$BUILTIN" 'A' ctrl+s sleep:0.3 &&
     expect_tab folder_switch A/a.txt '1' && finish folder_switch ctrl+q
+
+# ---- операции с файлами в дереве проекта
+# Ctrl+N в дереве: имя с подкаталогом — каталоги создаются, файл открывается.
+mkdir -p "$WORK/tree_new_file"
+tabs tree_new_file '' '.' ctrl+shift+e ctrl+n sleep:0.2 'text:sub/new.txt' sleep:0.2 Return sleep:0.3 text:N ctrl+s sleep:0.3 &&
+    expect_tab tree_new_file sub/new.txt 'N' && finish tree_new_file ctrl+q
+
+# F2: выделено имя без расширения — набор заменяет его; открытая вкладка (с несохранённым)
+# следует за файлом.
+mkdir -p "$WORK/tree_rename" && : > "$WORK/tree_rename/r.txt"
+tabs tree_rename '' '. r.txt' text:X ctrl+shift+e F2 sleep:0.2 text:s sleep:0.2 Return sleep:0.3 ctrl+s sleep:0.3 &&
+    expect_tab tree_rename s.txt 'X' && expect_tab tree_rename r.txt - && finish tree_rename ctrl+q
+
+# Delete: подтверждение, файл — в корзину (восстанавливаемо), не удалён насовсем.
+mkdir -p "$WORK/tree_delete" && printf 'D' > "$WORK/tree_delete/d.txt"
+tabs tree_delete '' '.' ctrl+shift+e Down Delete sleep:0.2 Return sleep:0.3 &&
+    expect_tab tree_delete d.txt - &&
+    if [[ "$(cat "$XDG_DATA_HOME/Trash/files/d.txt" 2>/dev/null)" == D ]]; then finish tree_delete ctrl+q
+    else echo "FAIL tree_delete: not in trash"; failed=1; kill -TERM "$LIVE_PID"; fi
+
+# Перетаскивание строки на каталог — перемещение (дерево: корень y≈46, sub y≈74, m.txt y≈102).
+mkdir -p "$WORK/tree_drag/sub" && printf 'M' > "$WORK/tree_drag/m.txt"
+tabs tree_drag '' '.' drag:60,102,60,74 sleep:0.5 &&
+    expect_tab tree_drag sub/m.txt 'M' && expect_tab tree_drag m.txt - && finish tree_drag ctrl+q
 
 # ---- перетаскивание вкладок мышью (окно 1200×800; вкладки — в полосе на y≈52, шириной ~88 px)
 # Вторую вкладку — к правому краю: новый сплит справа с ней; первая остаётся слева.
