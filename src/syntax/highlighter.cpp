@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#include "syntax/highlighter.hpp"
+
+#include <tree_sitter/api.h>
+
+#include <algorithm>
+#include <utility>
+
+namespace b3ed::syntax {
+namespace {
+
+constexpr std::size_t kMaxPaintRange = std::size_t{2} << 20;  // раскрашиваем не больше 2 МБ за раз
+
+TSPoint point_at(const TextSnapshot& text, std::size_t offset) {
+    const std::size_t line = text.line_of_offset(offset);
+    return {static_cast<std::uint32_t>(line), static_cast<std::uint32_t>(offset - text.line_start(line))};
+}
+
+// Чтение текста для парсера кусками piece tree — без копии документа.
+const char* read_snapshot(void* payload, std::uint32_t byte, TSPoint /*point*/, std::uint32_t* bytes_read) {
+    const auto* text = static_cast<const TextSnapshot*>(payload);
+    const TextSnapshot::Chunk chunk = text->chunk_at(byte);
+    if (chunk.data.empty()) {
+        *bytes_read = 0;
+        return "";
+    }
+    const std::string_view rest = chunk.data.substr(byte - chunk.start);
+    *bytes_read = static_cast<std::uint32_t>(rest.size());
+    return rest.data();
+}
+
+struct Candidate {
+    std::uint32_t start;
+    std::uint32_t end;
+    std::uint32_t pattern;
+    Style style;
+};
+
+}  // namespace
+
+// --------------------------------------------------------------------- Job
+
+struct SyntaxService::Job {
+    const Language* language;
+    std::mutex mutex;
+    // Ожидает разбора (под mutex):
+    std::vector<TSInputEdit> edits;
+    std::optional<TextSnapshot> text;
+    std::uint64_t version = 0;
+    bool queued = false;
+    // Готовый результат (под mutex):
+    TSTree* ready = nullptr;
+    std::uint64_t ready_version = 0;
+    std::condition_variable ready_cv;  // для wait_ready
+    // Отмена текущего разбора: пришла новая правка или документ закрыт.
+    std::atomic<bool> newer{false};
+    std::atomic<bool> closed{false};
+    // Только поток разбора:
+    TSParser* parser = nullptr;
+    TSTree* tree = nullptr;
+
+    explicit Job(const Language* lang) : language(lang) {}
+    Job(const Job&) = delete;
+    Job& operator=(const Job&) = delete;
+    Job(Job&&) = delete;
+    Job& operator=(Job&&) = delete;
+    ~Job() {
+        if (ready) ts_tree_delete(ready);
+        if (tree) ts_tree_delete(tree);
+        if (parser) ts_parser_delete(parser);
+    }
+};
+
+// ----------------------------------------------------------- SyntaxService
+
+SyntaxService::SyntaxService(std::function<void()> notify)
+    : notify_(std::move(notify)), worker_([this](const std::stop_token& stop) { run(stop); }) {}
+
+SyntaxService::~SyntaxService() {
+    worker_.request_stop();
+    cv_.notify_all();
+}
+
+void SyntaxService::submit(const std::shared_ptr<Job>& job) {
+    {
+        const std::scoped_lock lock(mutex_);
+        queue_.push_back(job);
+    }
+    cv_.notify_one();
+}
+
+void SyntaxService::run(const std::stop_token& stop) {
+    for (;;) {
+        std::shared_ptr<Job> job;
+        {
+            std::unique_lock lock(mutex_);
+            if (!cv_.wait(lock, stop, [&] { return !queue_.empty(); })) return;
+            job = std::move(queue_.front());
+            queue_.pop_front();
+        }
+        std::vector<TSInputEdit> edits;
+        std::optional<TextSnapshot> text;
+        std::uint64_t version = 0;
+        {
+            const std::scoped_lock lock(job->mutex);
+            job->queued = false;
+            edits = std::exchange(job->edits, {});
+            text = std::exchange(job->text, std::nullopt);
+            version = job->version;
+            job->newer = false;
+        }
+        if (job->closed || !text) continue;
+        if (!job->parser) {
+            job->parser = ts_parser_new();
+            ts_parser_set_language(job->parser, job->language->grammar());
+        }
+        for (const TSInputEdit& e : edits)
+            if (job->tree) ts_tree_edit(job->tree, &e);
+
+        const TSInput input{&*text, read_snapshot, TSInputEncodingUTF8, nullptr};
+        struct Cancel {
+            const Job* job;
+            const std::stop_token* stop;
+        } cancel{job.get(), &stop};
+        TSParseOptions options{};
+        options.payload = &cancel;
+        options.progress_callback = [](TSParseState* state) {
+            const auto* c = static_cast<const Cancel*>(state->payload);
+            return c->job->newer.load(std::memory_order_relaxed) || c->job->closed.load(std::memory_order_relaxed) ||
+                   c->stop->stop_requested();
+        };
+        TSTree* parsed = ts_parser_parse_with_options(job->parser, job->tree, input, options);
+        if (!parsed) {
+            // Отменён: дерево с применёнными правками остаётся основой следующего разбора.
+            ts_parser_reset(job->parser);
+            continue;
+        }
+        if (job->tree) ts_tree_delete(job->tree);
+        job->tree = parsed;
+        {
+            const std::scoped_lock lock(job->mutex);
+            if (job->ready) ts_tree_delete(job->ready);
+            job->ready = ts_tree_copy(parsed);
+            job->ready_version = version;
+        }
+        job->ready_cv.notify_all();
+        if (notify_) notify_();
+    }
+}
+
+// ------------------------------------------------------------- Highlighter
+
+Highlighter::Highlighter(SyntaxService& service, const Language& language, std::shared_ptr<Document> doc)
+    : service_(&service), language_(&language), doc_(std::move(doc)),
+      job_(std::make_shared<SyntaxService::Job>(&language)), cursor_(ts_query_cursor_new()) {
+    doc_changed_ = doc_->on_change().connect([this](const DocumentChange& c) { on_change(c); });
+    enqueue(doc_->text());
+}
+
+Highlighter::~Highlighter() {
+    doc_changed_ = {};
+    job_->closed = true;  // поток бросит разбор и не возьмётся за задание
+    if (tree_) ts_tree_delete(tree_);
+    ts_query_cursor_delete(cursor_);
+}
+
+void Highlighter::enqueue(const TextSnapshot& text) {
+    bool submit = false;
+    {
+        const std::scoped_lock lock(job_->mutex);
+        job_->text = TextSnapshot(text);  // O(1): копия корня, байты неизменяемы — читать из потока безопасно
+        job_->version = version_;
+        job_->newer = true;
+        submit = !job_->queued;
+        job_->queued = true;
+    }
+    if (submit) service_->submit(job_);
+}
+
+void Highlighter::on_change(const DocumentChange& c) {
+    ++version_;
+    if (!c.changes.empty()) {
+        // Пакет изменений идёт по возрастанию, каждое — в координатах после предыдущих:
+        // объединяем в одну правку [начало первого, конец последнего).
+        const TextChange& first = c.changes.front();
+        const TextChange& last = c.changes.back();
+        long long delta = 0;
+        for (const TextChange& ch : c.changes)
+            delta += static_cast<long long>(ch.new_length) - static_cast<long long>(ch.old_length);
+        const std::size_t start = first.offset;
+        const std::size_t new_end = last.offset + last.new_length;
+        const auto old_end = static_cast<std::size_t>(static_cast<long long>(new_end) - delta);
+        TSInputEdit e{};
+        e.start_byte = static_cast<std::uint32_t>(start);
+        e.old_end_byte = static_cast<std::uint32_t>(old_end);
+        e.new_end_byte = static_cast<std::uint32_t>(new_end);
+        e.start_point = point_at(c.before, start);
+        e.old_end_point = point_at(c.before, old_end);
+        e.new_end_point = point_at(c.after, new_end);
+        if (tree_) ts_tree_edit(tree_, &e);  // подсветка сдвигается сразу, до нового разбора
+        const std::scoped_lock lock(job_->mutex);
+        job_->edits.push_back(e);
+    }
+    enqueue(c.after);
+}
+
+bool Highlighter::wait_ready(std::chrono::milliseconds timeout) {
+    {
+        std::unique_lock lock(job_->mutex);
+        job_->ready_cv.wait_for(lock, timeout, [&] { return job_->ready && job_->ready_version == version_; });
+    }
+    return poll() || tree_ != nullptr;
+}
+
+bool Highlighter::poll() {
+    TSTree* fresh = nullptr;
+    {
+        const std::scoped_lock lock(job_->mutex);
+        if (!job_->ready) return false;
+        if (job_->ready_version != version_) {
+            // После этого разбора были правки — ждём следующего (он уже в очереди).
+            ts_tree_delete(std::exchange(job_->ready, nullptr));
+            return false;
+        }
+        fresh = std::exchange(job_->ready, nullptr);
+    }
+    if (tree_) ts_tree_delete(tree_);
+    tree_ = fresh;
+    ++revision_;
+    return true;
+}
+
+void Highlighter::styles(const TextSnapshot& text, std::size_t start, std::size_t end, std::vector<StyleSpan>& out) {
+    out.clear();
+    const TSQuery* query = language_->query();
+    if (!tree_ || !query || end <= start) return;
+    end = std::min({end, text.size(), start + kMaxPaintRange});
+
+    ts_query_cursor_set_byte_range(cursor_, static_cast<std::uint32_t>(start), static_cast<std::uint32_t>(end));
+    ts_query_cursor_exec(cursor_, query, ts_tree_root_node(tree_));
+    std::vector<Candidate> found;
+    TSQueryMatch match;
+    while (ts_query_cursor_next_match(cursor_, &match)) {
+        if (!language_->predicates_hold(match, text)) continue;
+        for (std::uint16_t i = 0; i < match.capture_count; ++i) {
+            const auto style = language_->capture_style(match.captures[i].index);
+            if (!style) continue;
+            const TSNode n = match.captures[i].node;
+            found.push_back({ts_node_start_byte(n), ts_node_end_byte(n), match.pattern_index, *style});
+        }
+    }
+    // Для одного узла главнее шаблон, что ПОЗЖЕ в запросе: запросы грамматик начинаются
+    // с общих правил ((identifier) @variable) и уточняют их ниже (@constant, @function);
+    // так же склеиваются файлы (C, затем C++). Вложенный узел перекрывает объемлющий.
+    std::ranges::sort(found, [](const Candidate& a, const Candidate& b) {
+        if (a.start != b.start) return a.start < b.start;
+        if (a.end != b.end) return a.end > b.end;
+        return a.pattern > b.pattern;
+    });
+    paint_.assign(end - start, static_cast<std::uint8_t>(Style::kDefault));
+    for (std::size_t i = 0; i < found.size(); ++i) {
+        const Candidate& c = found[i];
+        if (i > 0 && found[i - 1].start == c.start && found[i - 1].end == c.end) continue;  // тот же узел
+        const std::size_t a = std::max<std::size_t>(c.start, start);
+        const std::size_t b = std::min<std::size_t>(c.end, end);
+        if (a >= b) continue;
+        std::fill(paint_.begin() + static_cast<std::ptrdiff_t>(a - start), paint_.begin() + static_cast<std::ptrdiff_t>(b - start),
+                  static_cast<std::uint8_t>(c.style));
+    }
+    for (std::size_t i = 0; i < paint_.size();) {
+        std::size_t j = i + 1;
+        while (j < paint_.size() && paint_[j] == paint_[i]) ++j;
+        if (paint_[i] != static_cast<std::uint8_t>(Style::kDefault))
+            out.push_back({start + i, start + j, static_cast<Style>(paint_[i])});
+        i = j;
+    }
+}
+
+}  // namespace b3ed::syntax

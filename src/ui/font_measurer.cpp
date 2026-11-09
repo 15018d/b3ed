@@ -65,7 +65,8 @@ void FontMeasurer::shape_run(std::string_view line, std::size_t base, std::size_
         const float cluster_x = pen;
         std::size_t h = g;
         while (h < shaped_.size() && shaped_[h].cluster == cluster) {
-            out.glyphs.push_back({shaped_[h].glyph, pen + shaped_[h].x_offset, shaped_[h].y_offset, font_index});
+            out.glyphs.push_back({shaped_[h].glyph, pen + shaped_[h].x_offset, shaped_[h].y_offset, font_index,
+                                  static_cast<std::uint32_t>(base + cluster)});
             pen += shaped_[h].x_advance;
             ++h;
         }

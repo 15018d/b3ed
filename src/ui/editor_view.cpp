@@ -59,6 +59,33 @@ void EditorView::paint_gutter(render::Renderer& r, std::size_t first, std::size_
     }
 }
 
+void EditorView::paint_highlights(render::Renderer& r, const LineLayout& layout, const Row& row) {
+    const auto& hl = controller_->highlights();
+    const std::size_t row_start = row.ls + row.rs;
+    const std::size_t row_end = row.ls + row.re;
+    auto h = std::ranges::lower_bound(hl, row_start, std::less<>{}, &TextRange::end);
+    for (; h != hl.end() && h->start < row_end + (row.last ? 1 : 0); ++h) {
+        if (h->end <= row_start) continue;
+        const float a = layout.x_of(std::max(h->start, row_start) - row.ls);
+        const float b = layout.x_of(std::min({h->end, row.le, row_end}) - row.ls);
+        if (b > a) r.fill_rect({row.shift + a, row.top, b - a, row.height}, theme_.find_match);
+    }
+}
+
+void EditorView::paint_glyphs(const LineLayout& layout, const Row& row, float min_x, float max_x, float baseline) {
+    // Отрезки раскраски, задевающие строку (отсортированы: ищем бинарно).
+    const auto span_from = std::ranges::upper_bound(spans_, row.ls, std::less<>{}, &StyleSpan::end);
+    for (const LineLayout::Glyph& g : layout.glyphs) {
+        if (g.x < min_x - 0.01F) continue;
+        if (g.x >= max_x) break;
+        render::Color color = theme_.text;
+        const std::size_t byte = row.ls + g.byte;
+        const auto sp = std::ranges::upper_bound(span_from, spans_.end(), byte, std::less<>{}, &StyleSpan::end);
+        if (sp != spans_.end() && sp->start <= byte) color = theme_.syntax[static_cast<std::size_t>(sp->style)];
+        glyphs_->draw_glyph(measurer_->fonts().font(g.font), g.id, row.shift + g.x, row.top + baseline, g.y_offset, color);
+    }
+}
+
 void EditorView::paint(render::Renderer& r, bool caret_visible) {
     const render::Font& font = measurer_->font();
     const render::FontMetrics& m = font.metrics();
@@ -81,6 +108,9 @@ void EditorView::paint(render::Renderer& r, bool caret_visible) {
     r.push_clip(area);
 
     const float caret_w = std::max(1.0F, std::round(m.cell_width * 0.12F));
+    // Раскраска всего видимого диапазона — одним запросом на кадр.
+    spans_.clear();
+    if (styler_ && first <= last) styler_->styles(text, text.line_start(first), text.line_end(last), spans_);
     std::string line_text;
     for (std::size_t line = first; line <= last; ++line) {
         const std::size_t ls = text.line_start(line);
@@ -116,17 +146,9 @@ void EditorView::paint(render::Renderer& r, bool caret_visible) {
             // 1) Подсветка строки с кареткой (под выделениями).
             if (caret_on_line && options_.highlight_current_line) r.fill_rect({area.x, top, area.w, lh}, theme_.current_line);
 
+            const Row geom{ls, le, rs, re, last_row, top, shift, lh};
             // 2) Подсветка (совпадения поиска) — под выделениями.
-            {
-                const auto& hl = controller_->highlights();
-                auto h = std::ranges::lower_bound(hl, ls + rs, std::less<>{}, [](const TextRange& t) { return t.end; });
-                for (; h != hl.end() && h->start < ls + re + (last_row ? 1 : 0); ++h) {
-                    if (h->end <= ls + rs) continue;
-                    const float a = layout.x_of(std::max(h->start, ls + rs) - ls);
-                    const float b = layout.x_of(std::min({h->end, le, ls + re}) - ls);
-                    if (b > a) r.fill_rect({shift + a, top, b - a, lh}, theme_.find_match);
-                }
-            }
+            paint_highlights(r, layout, geom);
 
             // 3) Выделения в пределах ряда.
             on_line([&](const Selection& s) {
@@ -142,12 +164,7 @@ void EditorView::paint(render::Renderer& r, bool caret_visible) {
             // 4) Текст: глифы ряда, видимые по горизонтали.
             const float min_x = std::max(row_x0, sx + row_x0 - (row > 0 ? wrap.indent : 0) - (m.cell_width * 4));
             const float max_x = std::min(row_x1, sx + row_x0 + area.w);
-            for (const LineLayout::Glyph& g : layout.glyphs) {
-                if (g.x < min_x - 0.01F) continue;
-                if (g.x >= max_x) break;
-                glyphs_->draw_glyph(measurer_->fonts().font(g.font), g.id, shift + g.x, top + baseline_in_line,
-                                    g.y_offset, theme_.text);
-            }
+            paint_glyphs(layout, geom, min_x, max_x, baseline_in_line);
 
             // 5) Каретки этого ряда.
             if (caret_visible) {

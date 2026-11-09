@@ -4,6 +4,7 @@ add_library(b3ed_core STATIC
   case_fold.cpp
   document.cpp
   find.cpp
+  text_style.cpp
   editing.cpp
   encoding.cpp
   fuzzy.cpp

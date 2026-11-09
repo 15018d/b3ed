@@ -22,13 +22,14 @@ add_executable(b3ed_tests
   core/utf8_test.cpp
   platform/file_watcher_test.cpp
   platform/fs_test.cpp
+  syntax/highlighter_test.cpp
   workspace/auto_save_test.cpp
   workspace/buffer_test.cpp
   workspace/project_search_test.cpp
   workspace/project_tree_test.cpp
   workspace/document_file_test.cpp
 )
-target_link_libraries(b3ed_tests PRIVATE b3ed_core b3ed_platform b3ed_workspace b3ed_config doctest::doctest)
+target_link_libraries(b3ed_tests PRIVATE b3ed_core b3ed_platform b3ed_workspace b3ed_config b3ed_syntax doctest::doctest)
 b3ed_set_warnings(b3ed_tests)
 b3ed_link_sanitizer_support(b3ed_tests)
 add_test(NAME b3ed_tests COMMAND b3ed_tests)

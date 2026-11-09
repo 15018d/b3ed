@@ -81,6 +81,12 @@ cmake --preset release && cmake --build --preset release
 [ { "id": "file", "children": [ { "caption": "-" }, { "caption": "Go to Tab 3", "command": "app.select_file", "args": { "index": 2 } } ] } ]
 ```
 
+### Подсветка синтаксиса
+
+tree-sitter, разбор в фоне (ввод не ждёт даже в огромных файлах): C, C++, Python, JavaScript,
+JSON, Rust, Bash, Go. Язык — по расширению, имени файла или shebang; View > Set Syntax —
+вручную; свои сопоставления — `"file_associations": { "*.h": "cpp" }`.
+
 ### Поиск
 
 - Ctrl+F — поиск по мере набора: все совпадения подсвечены, счётчик «3 of 17», Enter /

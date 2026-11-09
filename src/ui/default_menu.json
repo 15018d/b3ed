@@ -76,6 +76,7 @@
         { "caption": "Menu Bar", "command": "app.toggle_menu_bar", "checkbox": [{ "key": "setting.menu_bar" }] },
         { "caption": "-" },
         { "caption": "Word Wrap", "command": "editor.toggle_word_wrap", "checkbox": [{ "key": "word_wrap" }] },
+        { "command": "app.set_syntax" },
         { "caption": "-" },
         { "command": "app.zoom_in" },
         { "command": "app.zoom_out" },

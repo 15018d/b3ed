@@ -74,6 +74,15 @@ const SettingsSchema& builtin_schema() {
                               "unavailable) or \"builtin\" (keyboard-driven path picker inside the window).",
                .choices = {"native", "builtin"}});
 
+        // ---- подсветка синтаксиса
+        s.add({.key = "syntax_highlighting",
+               .default_value = true,
+               .description = "Highlight syntax (tree-sitter grammars, parsed in the background)."});
+        s.add({.key = "file_associations",
+               .default_value = json::Object{},
+               .description = "File name patterns to languages, e.g. { \"*.h\": \"cpp\", \"*.conf\": \"bash\" }.\n"
+                              "Language ids: c, cpp, python, javascript, json, rust, bash, go; \"plain\" — no highlighting."});
+
         // ---- проект и интерфейс
         s.add({.key = "folder_exclude_patterns",
                .default_value = json::Array{".git", ".svn", ".hg", "CVS", ".Trash", ".Trash-*"},

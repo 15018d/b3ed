@@ -290,4 +290,12 @@ tabs find_in_files '' '.' ctrl+shift+f text:needle Return sleep:1 F4 text:N ctrl
     expect_tab find_in_files a.txt 'one N' && expect_tab find_in_files sub/b.txt 'x\nneedle two' &&
     finish find_in_files ctrl+q
 
+
+# ---- подсветка синтаксиса: правки, отмена и смена синтаксиса при фоновом разборе
+# (содержимое — точное; санитайзеры и TSan в логе — провал сценария).
+mkdir -p "$WORK/syntax_edit" && printf 'def f(x):\n    return "s"  # c\n' > "$WORK/syntax_edit/a.py"
+tabs syntax_edit '' 'a.py' ctrl+End 'text:print(f(1))' ctrl+z ctrl+shift+z ctrl+shift+p 'text:set syntax' sleep:0.2 Return \
+    'text:plain' sleep:0.2 Return ctrl+shift+p 'text:set syntax' sleep:0.2 Return 'text:pyth' sleep:0.2 Return ctrl+s sleep:0.3 &&
+    expect_tab syntax_edit a.py 'def f(x):\n    return "s"  # c\nprint(f(1))' && finish syntax_edit ctrl+q
+
 exit $failed

@@ -4,6 +4,9 @@
 #pragma once
 // Цвета интерфейса. TODO(фаза 4): загрузка тем из JSON, светлая тема.
 
+#include <array>
+
+#include "core/text_style.hpp"
 #include "render/renderer.hpp"
 
 namespace b3ed::ui {
@@ -17,6 +20,33 @@ struct EditorTheme {
     render::Color current_line = render::Color::rgb(0x26282E);
     render::Color selection = render::Color::rgb(0x214283);
     render::Color find_match = render::Color::rgb(0x52472A);  // все совпадения поиска (текущее — выделение)
+    // Подсветка синтаксиса: цвет каждого стиля (порядок — enum Style; kDefault — цвет text).
+    std::array<render::Color, kStyleCount> syntax = {
+        render::Color::rgb(0xBCBEC4),  // default
+        render::Color::rgb(0x7A7E85),  // comment
+        render::Color::rgb(0xCF8E6D),  // keyword
+        render::Color::rgb(0x6AAB73),  // string
+        render::Color::rgb(0xCF8E6D),  // string.escape
+        render::Color::rgb(0x2AACB8),  // number
+        render::Color::rgb(0xC77DBB),  // constant
+        render::Color::rgb(0xCF8E6D),  // constant.builtin (true, nullptr)
+        render::Color::rgb(0x16BAAC),  // type
+        render::Color::rgb(0xCF8E6D),  // type.builtin (int, char)
+        render::Color::rgb(0x56A8F5),  // function
+        render::Color::rgb(0x56A8F5),  // function.builtin
+        render::Color::rgb(0xB3AE60),  // function.macro
+        render::Color::rgb(0xBCBEC4),  // variable
+        render::Color::rgb(0xCF8E6D),  // variable.builtin (this, self)
+        render::Color::rgb(0xBCBEC4),  // variable.parameter
+        render::Color::rgb(0xC77DBB),  // property
+        render::Color::rgb(0xB3AE60),  // attribute
+        render::Color::rgb(0xD5B778),  // tag
+        render::Color::rgb(0x7A7E85),  // label
+        render::Color::rgb(0x16BAAC),  // module
+        render::Color::rgb(0xBCBEC4),  // operator
+        render::Color::rgb(0xA1A3AB),  // punctuation
+        render::Color::rgb(0xBCBEC4),  // embedded
+    };
     render::Color caret = render::Color::rgb(0xCED0D6);
     render::Color preedit_background = render::Color::rgb(0x2B2D30);
     render::Color preedit_underline = render::Color::rgb(0xCED0D6);

@@ -56,6 +56,13 @@ Regex::~Regex() = default;
 
 std::size_t Regex::capture_count() const noexcept { return impl_->capture_count; }
 bool Regex::jit() const noexcept { return impl_->jit; }
+
+bool Regex::search(std::string_view subject) const {
+    const MatchDataPtr md(pcre2_match_data_create_from_pattern(impl_->code, nullptr));
+    if (!md) return false;
+    const int rc = pcre2_match(impl_->code, as_sptr(subject), subject.size(), 0, 0, md.get(), nullptr);
+    return rc >= 0;
+}
 const RegexOptions& Regex::options() const noexcept { return impl_->options; }
 
 Result<Regex> Regex::compile(std::string_view pattern, const RegexOptions& options) {

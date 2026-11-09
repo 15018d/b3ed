@@ -6,7 +6,11 @@
 # Файл остаётся обычным JSON в репозитории: его видно, его можно скопировать,
 # а при изменении он автоматически перевстраивается (зависимость CMake).
 function(b3ed_embed_text target file symbol)
-  set(src "${CMAKE_CURRENT_SOURCE_DIR}/${file}")
+  if(IS_ABSOLUTE "${file}")
+    set(src "${file}")  # файл из зависимости (запросы подсветки грамматик)
+  else()
+    set(src "${CMAKE_CURRENT_SOURCE_DIR}/${file}")
+  endif()
   set(out "${CMAKE_CURRENT_BINARY_DIR}/embedded_${symbol}.cpp")
   file(READ "${src}" content)
   # Разделитель raw-строки не должен встречаться в содержимом.

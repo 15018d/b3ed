@@ -6,6 +6,9 @@
 // выделения, текст, каретки, композиция IME. Состояние берёт у EditorController
 // и ничего в нём не меняет, кроме размера области просмотра.
 
+#include <vector>
+
+#include "core/text_style.hpp"
 #include "render/renderer.hpp"
 #include "render/text/glyph_cache.hpp"
 #include "ui/editor_controller.hpp"
@@ -35,6 +38,9 @@ public:
     std::pair<float, float> to_text(float x, float y) const noexcept;
 
     void set_theme(const EditorTheme& theme) { theme_ = theme; }
+    // Раскраска (подсветка синтаксиса); nullptr — одним цветом. Владелец — снаружи.
+    void set_styler(TextStyler* styler) noexcept { styler_ = styler; }
+    TextStyler* styler() const noexcept { return styler_; }
     const EditorTheme& theme() const noexcept { return theme_; }
 
     void paint(render::Renderer& r, bool caret_visible);
@@ -43,11 +49,29 @@ private:
     float gutter_width() const;
     void paint_gutter(render::Renderer& r, std::size_t first, std::size_t last);
 
+    // Визуальный ряд строки на экране: байты строки [ls, le), ряда — [ls+rs, ls+re).
+    struct Row {
+        std::size_t ls = 0;
+        std::size_t le = 0;
+        std::size_t rs = 0;
+        std::size_t re = 0;
+        bool last = false;
+        float top = 0;
+        float shift = 0;  // x раскладки строки → x на экране
+        float height = 0;
+    };
+    // Подсветка диапазонов (совпадения поиска) в ряду — под выделениями.
+    void paint_highlights(render::Renderer& r, const LineLayout& layout, const Row& row);
+    // Глифы ряда в пределах [min_x, max_x) раскладки — цветом раскраски (подсветка синтаксиса).
+    void paint_glyphs(const LineLayout& layout, const Row& row, float min_x, float max_x, float baseline);
+
     EditorController* controller_;
     FontMeasurer* measurer_;
     render::GlyphCache* glyphs_;
     EditorViewOptions options_;
     EditorTheme theme_;
+    TextStyler* styler_ = nullptr;
+    std::vector<StyleSpan> spans_;  // раскраска видимого диапазона (переиспользуется)
     render::Rect bounds_;
 };
 

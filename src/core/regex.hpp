@@ -51,6 +51,9 @@ public:
     ~Regex();
 
     std::size_t capture_count() const noexcept;  // без группы 0
+    // Есть ли совпадение где-нибудь в строке (короткие строки: имена, значения узлов
+    // синтаксического дерева). Потокобезопасно: свои данные сопоставления на вызов.
+    bool search(std::string_view subject) const;
     bool jit() const noexcept;                   // удалось ли JIT-скомпилировать
     const RegexOptions& options() const noexcept;
 

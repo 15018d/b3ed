@@ -32,6 +32,7 @@ struct LineLayout {
         float x = 0;
         float y_offset = 0;
         std::uint16_t font = 0;  // индекс шрифта в наборе (0 — основной, иначе запасной)
+        std::uint32_t byte = 0;  // начало кластера в строке (байт): по нему — цвет подсветки
     };
 
     std::vector<Caret> carets;

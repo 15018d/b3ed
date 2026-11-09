@@ -214,3 +214,13 @@ TEST_CASE("replace: plan and apply as a single undo step") {
     SelectionSet s2;
     CHECK(apply_replacements(doc, s2, {}));  // пустой план — no-op
 }
+
+TEST_CASE("regex: search in a plain string") {
+    auto rx = Regex::compile("^[A-Z][A-Z\\d_]+$");
+    REQUIRE(rx);
+    CHECK(rx->search("MAX_SIZE"));
+    CHECK_FALSE(rx->search("MaxSize"));
+    auto ci = Regex::compile("привет", RegexOptions{.case_sensitive = false});
+    REQUIRE(ci);
+    CHECK(ci->search("Скажи ПРИВЕТ миру"));
+}

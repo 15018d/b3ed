@@ -51,7 +51,7 @@ const LineLayout& CellMeasurer::layout(std::string_view line) {
         if (d.cp == U'\t') {
             x = next_tab_stop(x, cell_, tab_width_);
         } else {
-            l.glyphs.push_back({d.cp, x, 0, 0});
+            l.glyphs.push_back({d.cp, x, 0, 0, static_cast<std::uint32_t>(i)});
             x += cell_;
         }
         i += d.len;

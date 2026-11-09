@@ -14,6 +14,7 @@
 #include <cmath>
 #include <format>
 #include <map>
+#include <thread>
 #include <charconv>
 #include <set>
 #include <iterator>
@@ -50,6 +51,7 @@
 #include "ui/widget.hpp"
 #include "platform/file_watcher.hpp"
 #include "core/find.hpp"
+#include "syntax/highlighter.hpp"
 #include "workspace/file_index.hpp"
 #include "workspace/project_search.hpp"
 #include "workspace/project_tree.hpp"
@@ -140,6 +142,7 @@ public:
         watcher_ = std::make_unique<platform::FileWatcher>([p = platform_] { p->wake(); });
         index_ = std::make_unique<FileIndex>([p = platform_] { p->wake(); });
         search_ = std::make_unique<ProjectSearch>([p = platform_] { p->wake(); });
+        syntax_ = std::make_unique<syntax::SyntaxService>([p = platform_] { p->wake(); });
         layout_->find_panel().on_query_changed = [this] { update_find(true); };
         settings_changed_ = settings_->on_change().connect([this](const std::vector<std::string>& keys) {
             apply_settings(keys);
@@ -424,11 +427,14 @@ private:
         }
         buffer_of_[view] = &b;  // до add: группа сразу спросит заголовок вкладки
         group_->add(std::move(editor));
+        attach_syntax(b);
         return *view;
     }
 
     // Сохранён файл: settings.json и т. п. применяются сразу, дерево видит новые файлы.
     void on_saved(const std::filesystem::path& path) {
+        for (const auto& b : workspace_.buffers())
+            if (b->path() && *b->path() == path) attach_syntax(*b);  // «Сохранить как» дало имя — язык мог появиться
         std::error_code ec;
         if (options_.settings_file && std::filesystem::equivalent(path, *options_.settings_file, ec)) reload_config(true);
         if (const auto file = keybindings_file(); file && std::filesystem::equivalent(path, *file, ec)) reload_config(true);
@@ -479,6 +485,8 @@ private:
         remove_view(view);
         if (last_view) {
             saved_connections_.erase(b->id());
+            highlighters_.erase(b->id());
+            syntax_override_.erase(b->id());
             workspace_.close(*b);
         }
         if (!host_->focus() && !overlay_open()) host_->set_focus(group_->active());
@@ -812,6 +820,7 @@ private:
         add_command("app.goto_file", [this] { open_goto_file(""); });
         add_command("app.goto_line", [this] { open_goto_file(":"); });
         add_command("app.revert_file", [this] { revert_file(); });
+        add_command("app.set_syntax", [this] { open_set_syntax(); });
         add_command("app.save", [this] { save(); });
         add_command("app.save_as", [this] { save_as(); });
         add_command("app.save_all", [this] { save_all(); });
@@ -1081,6 +1090,77 @@ private:
                 recent_commands_.insert(recent_commands_.begin(), item->id);
                 if (recent_commands_.size() > kMaxRecentCommands) recent_commands_.resize(kMaxRecentCommands);
                 defer([this, name = item->id] { execute(name); });
+            }
+            return ui::QuickAccept::kClose;
+        };
+        show_quick_panel(std::move(spec));
+    }
+
+    // ================================================================ подсветка синтаксиса
+    static constexpr std::size_t kMaxHighlightSize = std::size_t{32} << 20;  // больше — без подсветки
+
+    // Язык буфера: выбранный вручную, иначе — по имени файла, первой строке и настройкам.
+    std::optional<std::string_view> language_for(const Buffer& b) const {
+        if (const auto it = syntax_override_.find(b.id()); it != syntax_override_.end()) {
+            if (it->second == "plain") return std::nullopt;
+            const auto& specs = syntax::Languages::builtin().specs();
+            const auto spec = std::ranges::find(specs, it->second, &syntax::LanguageSpec::id);
+            return spec != specs.end() ? std::optional(spec->id) : std::nullopt;
+        }
+        if (!settings_->get_bool("syntax_highlighting") || b.scratch()) return std::nullopt;
+        std::vector<std::pair<std::string, std::string>> associations;
+        if (const json::Object* o = settings_->get("file_associations").as_object())
+            for (const auto& [pattern, value] : *o)
+                if (const std::string* id = value.as_string()) associations.emplace_back(pattern, *id);
+        const TextSnapshot& text = b.document().text();
+        const std::string first_line = text.substr(0, std::min<std::size_t>(text.line_end(0), 256));
+        const std::filesystem::path name = b.path() ? *b.path() : std::filesystem::path(b.name());
+        return syntax::Languages::builtin().detect(name, first_line, associations);
+    }
+
+    // Создать/заменить/убрать подсветку буфера и раздать её всем его видам.
+    void attach_syntax(Buffer& b) {
+        std::optional<std::string_view> id = language_for(b);
+        if (b.document().text().size() > kMaxHighlightSize) id.reset();
+        const auto it = highlighters_.find(b.id());
+        const bool same = it != highlighters_.end() && id && it->second->language().spec().id == *id;
+        if (!same) {
+            if (it != highlighters_.end()) {
+                for (ui::EditorWidget* v : views_of(b)) v->view().set_styler(nullptr);
+                highlighters_.erase(it);
+            }
+            if (id) {
+                if (const syntax::Language* lang = syntax::Languages::builtin().get(*id); lang && lang->query()) {
+                    auto h = std::make_unique<syntax::Highlighter>(*syntax_, *lang, b.document_ptr());
+                    (void)h->wait_ready(std::chrono::milliseconds(30));  // обычный файл — сразу в цвете, огромный не ждём
+                    highlighters_[b.id()] = std::move(h);
+                }
+            }
+        }
+        const auto h = highlighters_.find(b.id());
+        for (ui::EditorWidget* v : views_of(b)) v->view().set_styler(h != highlighters_.end() ? h->second.get() : nullptr);
+    }
+
+    void open_set_syntax() {
+        const Buffer* b = active_buffer();
+        if (!b) return;
+        ui::QuickPanelSpec spec;
+        spec.name = "set_syntax";
+        spec.placeholder = "Syntax for this file";
+        spec.items = [this, id = b->id()](std::string_view query) {
+            std::vector<ui::QuickItem> items;
+            const auto current = highlighters_.find(id);
+            const std::string_view active = current != highlighters_.end() ? current->second->language().spec().id : "plain";
+            items.push_back({.id = "plain", .label = "Plain Text", .hint = active == "plain" ? "current" : ""});
+            for (const syntax::LanguageSpec& s : syntax::Languages::builtin().specs())
+                items.push_back({.id = std::string(s.id), .label = std::string(s.name), .hint = active == s.id ? "current" : ""});
+            ui::fuzzy_filter(items, query);
+            return items;
+        };
+        spec.on_accept = [this, id = b->id()](const ui::QuickItem* item, std::string_view) {
+            if (item) {
+                syntax_override_[id] = item->id;
+                if (Buffer* target = workspace_.find(id)) attach_syntax(*target);
             }
             return ui::QuickAccept::kClose;
         };
@@ -1905,6 +1985,7 @@ private:
         if (std::exchange(pending_overlay_accept_, false)) overlay_accept();  // выбор мышью
         if (std::exchange(pending_goto_result_, false)) goto_result();     // двойной щелчок в результатах
         drain_project_search();
+        for (auto& [id, h] : highlighters_) (void)h->poll();  // готовый разбор → перерисовка через ревизию
         if (layout_->find_panel().visible()) update_find(false);  // правки, другая вкладка — подсветка заново
         // Вкладка потеряла фокус (палитра, другая вкладка, окно) — повод для on_focus_change.
         auto* focused_view = dynamic_cast<ui::EditorWidget*>(host_->focus());
@@ -2025,6 +2106,8 @@ private:
         if (changed("text_contrast")) renderer_->set_text_contrast(static_cast<float>(settings_->get_number("text_contrast")));
         if (changed("tab_size")) measurer_.set_tab_width(static_cast<int>(settings_->get_int("tab_size")));
         if (changed("auto_save") || changed("auto_save_delay")) configure_auto_save();
+        if (changed("syntax_highlighting") || changed("file_associations"))
+            for (const auto& b : workspace_.buffers()) attach_syntax(*b);
         if (changed("menu_bar")) layout_->set_menu_bar_visible(settings_->get_bool("menu_bar"));
         if (changed("sidebar_width"))
             layout_->set_sidebar_width(static_cast<float>(settings_->get_int("sidebar_width")) * window_->display_scale());
@@ -2269,10 +2352,15 @@ private:
         std::string auto_save;
         if (const Buffer* b = buffer_of(view); b && b->auto_save().enabled())
             auto_save = b->auto_save().conflict() ? "Auto Save: paused   " : "Auto Save   ";
-        std::string right = std::format("{}{}{} {}   {}{}   {}   {:.1f} ms", auto_save,
+        std::string language = "Plain Text";
+        if (const Buffer* b = buffer_of(view)) {
+            if (const auto it = highlighters_.find(b->id()); it != highlighters_.end())
+                language = std::string(it->second->language().spec().name);
+        }
+        std::string right = std::format("{}{}{} {}   {}{}   {}   {}   {:.1f} ms", auto_save,
                                         c.word_wrap_active() ? "Wrap   " : "", indent.use_tabs ? "Tabs:" : "Spaces:",
                                         indent.width, to_string(doc.encoding()), doc.has_bom() ? " BOM" : "",
-                                        to_string(doc.line_ending()), frame_ms_);
+                                        to_string(doc.line_ending()), language, frame_ms_);
         layout_->status_bar().set(std::move(left), message, std::move(right), error);
     }
 
@@ -2348,6 +2436,10 @@ private:
     std::unique_ptr<ProjectTree> project_;  // открытая папка
     std::unique_ptr<FileIndex> index_;      // файлы папки для Ctrl+P (фоновый обход)
     std::unique_ptr<ProjectSearch> search_;  // Find in Files (фоновый поиск)
+    // Подсветка синтаксиса: один поток разбора, подсветка на буфер (общая для его видов).
+    std::unique_ptr<syntax::SyntaxService> syntax_;
+    std::unordered_map<std::uint64_t, std::unique_ptr<syntax::Highlighter>> highlighters_;
+    std::unordered_map<std::uint64_t, std::string> syntax_override_;  // Set Syntax: id языка или "plain"
     // ---- поиск в файле
     std::optional<Finder> finder_;          // скомпилированный запрос панели (nullopt — пусто/ошибка)
     std::optional<FindQuery> finder_query_;
@@ -2447,6 +2539,21 @@ int run_gui(const GuiOptions& options) {
     if (opts.font_size) cli("font_size", *opts.font_size);
     if (opts.text_contrast) cli("text_contrast", *opts.text_contrast);
     trace.mark("settings");
+
+    // Запросы подсветки для файлов из командной строки компилируются в фоне, пока
+    // создаются окно и GL-контекст (десятки миллисекунд каждое — параллельно, а не подряд).
+    std::vector<std::string_view> warm_languages;
+    if (settings.get_bool("syntax_highlighting")) {
+        for (const auto& f : opts.files) {
+            std::error_code ec;
+            if (std::filesystem::is_directory(f, ec)) continue;
+            if (const auto id = syntax::Languages::builtin().detect(f, ""); id && std::ranges::find(warm_languages, *id) == warm_languages.end())
+                warm_languages.push_back(*id);
+        }
+    }
+    const std::jthread prewarm([warm_languages] {
+        for (const std::string_view id : warm_languages) (void)syntax::Languages::builtin().get(id);
+    });
 
     auto platform = platform::Platform::init();
     if (!platform) {

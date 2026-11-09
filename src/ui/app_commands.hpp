@@ -14,6 +14,7 @@
     X(GotoFile, "app.goto_file", "Go to File...")                                   \
     X(GotoLine, "app.goto_line", "Go to Line...")                                   \
     X(RevertFile, "app.revert_file", "Revert File")                                 \
+    X(SetSyntax, "app.set_syntax", "Set Syntax...")                                 \
     X(CloseFolder, "app.close_folder", "Close Folder")                              \
     X(Save, "app.save", "Save")                                                     \
     X(SaveAs, "app.save_as", "Save As...")                                          \
