@@ -304,6 +304,12 @@ mkdir -p "$WORK/find_all" && printf 'ab ab ab' > "$WORK/find_all/f.txt"
 tabs find_all '' 'f.txt' ctrl+f text:ab alt+Return text:Z ctrl+s sleep:0.3 &&
     expect_tab find_all f.txt 'Z Z Z' && finish find_all ctrl+q
 
+# Вкладку закрыли при открытой панели поиска (фокус переходит в оставшуюся вкладку) — подсветка
+# совпадений не пишется в удалённый вид
+# (было: use-after-free, в release — «double free or corruption»; санитайзер — провал сценария).
+tabs find_close_tab '' 'a.txt b.txt' ctrl+f text:x sleep:0.3 ctrl+w sleep:0.5 text:A ctrl+s sleep:0.3 &&
+    expect_tab find_close_tab a.txt 'A' && finish find_close_tab ctrl+q
+
 # Find in Files: результаты во вкладке, F4 — к первому совпадению (оно выделено).
 mkdir -p "$WORK/find_in_files/sub" && printf 'one needle' > "$WORK/find_in_files/a.txt" &&
     printf 'x\nneedle two' > "$WORK/find_in_files/sub/b.txt"
