@@ -15,6 +15,7 @@ if(B3ED_SANITIZE AND B3ED_TSAN)
 endif()
 option(B3ED_WERROR     "Treat compiler warnings as errors (used in CI)" OFF)
 
+include(cmake/BuildSpeed.cmake)  # до зависимостей: ccache и линкер — и для них
 include(cmake/Warnings.cmake)
 include(cmake/EmbedText.cmake)
 include(cmake/Dependencies.cmake)

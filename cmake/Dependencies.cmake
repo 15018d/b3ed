@@ -24,6 +24,7 @@ set(BUILD_SHARED_LIBS        OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(pcre2
   URL      https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.45/pcre2-10.45.tar.bz2
   URL_HASH SHA256=21547f3516120c75597e5b30a992e27a592a31950b5140e7b8bfde3f192033c4
+  DOWNLOAD_DIR "${B3ED_DOWNLOAD_DIR}" DOWNLOAD_NAME pcre2-10.45.tar.bz2
   DOWNLOAD_EXTRACT_TIMESTAMP TRUE
   SYSTEM)  # чужие заголовки — системные: наши -W* на них не срабатывают
 FetchContent_MakeAvailable(pcre2)

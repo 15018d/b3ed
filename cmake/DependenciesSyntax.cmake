@@ -14,6 +14,7 @@ include(FetchContent)
 FetchContent_Declare(tree_sitter
   URL      https://github.com/tree-sitter/tree-sitter/archive/refs/tags/v0.25.10.tar.gz
   URL_HASH SHA256=ad5040537537012b16ef6e1210a572b927c7cdc2b99d1ee88d44a7dcdc3ff44c
+  DOWNLOAD_DIR "${B3ED_DOWNLOAD_DIR}" DOWNLOAD_NAME tree-sitter-v0.25.10.tar.gz
   DOWNLOAD_EXTRACT_TIMESTAMP TRUE
   SOURCE_SUBDIR _no_cmake)
 FetchContent_MakeAvailable(tree_sitter)
@@ -34,6 +35,7 @@ function(b3ed_grammar id repo tag sha)
   FetchContent_Declare(grammar_${id}
     URL      https://github.com/${repo}/archive/refs/tags/${tag}.tar.gz
     URL_HASH SHA256=${sha}
+    DOWNLOAD_DIR "${B3ED_DOWNLOAD_DIR}" DOWNLOAD_NAME grammar-${id}-${tag}.tar.gz  # теги у грамматик совпадают
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     SOURCE_SUBDIR _no_cmake)
   FetchContent_MakeAvailable(grammar_${id})
