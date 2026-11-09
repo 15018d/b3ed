@@ -1,0 +1,112 @@
+# b3ed — как продолжать разработку
+
+Этот файл — точка входа для нового разработчика или нового чата с AI-ассистентом.
+Что за проект — [README.md](README.md); как устроен — [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md);
+что сделано и что дальше — [docs/ROADMAP.md](docs/ROADMAP.md) (раздел «Текущее состояние»).
+
+## Суть
+
+Свободный редактор кода на C++20: скорость Sublime Text, кроссплатформенность (Linux сейчас,
+Windows учитываем в каждом решении, macOS позже), модульность и удобство VS Code. Свой
+GPU-рендер (SDL3 + OpenGL 3.3, FreeType + HarfBuzz), подсветка на tree-sitter, плагины —
+в плане (Lua + C ABI). GPL-3.0-or-later.
+
+Неизменные принципы:
+- **Никакой телеметрии, сети, встроенного ИИ, рекламы.** Редактор не ходит в сеть вообще.
+- **Гибкость через данные:** настройки, клавиши, меню — JSON-файлы (формат Sublime), всё
+  поведение — именованные команды. Новое — сначала как команда + конфиг, а не жёсткий код.
+- **UI-поток не блокируется:** I/O, разбор, поиск — в фоне. 0 % CPU в простое.
+- **Бюджеты:** первый кадр < 150 мс (сейчас ~125 мс с подсветкой обычного файла, release),
+  клавиша → кадр < 8 мс. Регрессии запуска проверять замером (`B3ED_LOG=debug`).
+- **Платформенный код — только в `src/platform/`.**
+
+## Работа с автором
+
+- Общение — по-русски. Комментарии в коде и документация — по-русски; сообщения коммитов,
+  имена в коде, тексты интерфейса — по-английски.
+- Качество важнее скорости: «профессионально, по стандартам и лучшим практикам, с расчётом
+  на будущее развитие».
+- **Коммиты и push делает автор сам.** Ассистент не коммитит. В конце каждого куска работы —
+  готовое сообщение для коммита (по-английски, в стиле `git log`). Перед началом нового куска —
+  `git status`: если есть незакоммиченное, попросить закоммитить, чтобы куски не смешивались.
+- Работа идёт кусками (фича + тесты + документация + сообщение коммита). Крупные решения
+  (зависимости, архитектура) — с обоснованием; спорные — спросить.
+
+## Сборка и проверка (каждый кусок)
+
+```bash
+./scripts/install-deps-ubuntu.sh            # один раз: тулчейн, X11/Wayland, Xvfb
+cmake --preset debug && cmake --build --preset debug   # GCC, ASan+UBSan, -Werror в CI
+./build/debug/tests/b3ed_tests              # юнит-тесты (doctest)
+
+# Clang + ASan (Clang ловит то, что пропускает GCC, и наоборот)
+CC=clang CXX=clang++ cmake --preset debug -B build/clang-asan -DB3ED_WERROR=ON
+cmake --build build/clang-asan && build/clang-asan/tests/b3ed_tests
+
+cmake --preset release && cmake --build --preset release && build/release/tests/b3ed_tests
+# (release с fortify даёт свои предупреждения — например, неиспользованный результат write())
+
+# ThreadSanitizer — обязателен, если трогали потоки (наблюдатель, индекс, поиск, подсветка)
+CC=clang CXX=clang++ cmake --preset debug -B build/tsan -DB3ED_SANITIZE=OFF -DB3ED_TSAN=ON
+cmake --build build/tsan
+export TSAN_OPTIONS="suppressions=$PWD/tools/sanitizers/tsan.supp"
+build/tsan/tests/b3ed_tests
+
+run-clang-tidy -p build/debug -quiet "^$PWD/src/"   # должно быть 0 замечаний
+
+tools/e2e/run.sh                            # e2e в изолированном Xvfb (~8 мин; можно в фоне)
+tools/e2e/run.sh build/tsan/src/app/b3ed    # e2e на TSan-сборке (дольше)
+```
+
+Скриншот для визуальной проверки: `build/debug/src/app/b3ed <файл> --exec <команда>
+--exec type:текст --scroll <строк> --screenshot out.png` (кадр рисуется до разбора в фоне —
+для цветов подсветки смотрите release-сборку). CI (`.forgejo/workflows/ci.yml`): GCC и Clang
+с санитайзерами + e2e, GCC 13 (минимальный), clang-tidy, TSan, кросс-сборка MinGW.
+
+## Соглашения
+
+- Файл начинается с `// SPDX-License-Identifier: GPL-3.0-or-later` и
+  `// Copyright (C) 2026 The b3ed Authors`. Заголовок модуля — комментарий «что и зачем».
+- `namespace b3ed` (+ `ui`, `syntax`, `config`, `commands`, `platform`, `app`); файлы `snake_case`,
+  типы `PascalCase`, поля `name_`, константы `kName`. Ошибки — `Result<T>` / `Status`
+  (`core/result.hpp`), не исключения.
+- Агрегаты с designated init: GCC `-Wmissing-field-initializers` требует `= {}` у полей, а
+  clang-tidy считает это лишним — оборачивать в `// NOLINTBEGIN(readability-redundant-member-init)`.
+- clang-tidy строгий: const-корректность, без вложенных `?:`, без `do-while`, проверка
+  `optional` перед `*` в той же функции, лишние временные строки при конкатенации.
+- Порядок вычисления аргументов не определён: не передавать `std::move(x)` и `f(x)` в один вызов.
+- Колбэки с фоновых потоков будят цикл событий через `Platform::wake()`; данные — под мьютексом,
+  тексты документов — только через снапшоты (`TextSnapshot` неизменяем, копия — O(1)).
+
+## Рецепты
+
+| Что добавить | Где |
+|---|---|
+| Команда приложения | X-макрос в `src/ui/app_commands.hpp` + обработчик в `EditorApp::register_*_commands` (`src/app/gui_app.cpp`); при старте проверяется, что у каждого имени есть обработчик |
+| Команда редактора | X-макрос в `src/ui/editor_commands.hpp` + `EditorController::execute` |
+| Настройка | схема в `src/config/builtin_settings.cpp` (ключ, умолчание, описание, ограничения) + применение в `EditorApp::apply_settings` |
+| Клавиша | `src/ui/default_keybindings.json` (позже — главнее; `"context"` — условия) |
+| Пункт меню | `src/ui/default_menu.json` (`"checkbox"` — те же условия, что `"context"`) |
+| Ключ контекста состояния окна | `kAppStateKeys` в `src/ui/app_commands.hpp` + `state_context_.add` в `EditorApp::register_contexts` |
+| Язык подсветки | `b3ed_grammar(...)` в `cmake/DependenciesSyntax.cmake` (SHA-256 архива) + встраивание запросов в `src/syntax/CMakeLists.txt` + `LanguageSpec` в `src/syntax/language.cpp`; тест проверяет, что все запросы компилируются |
+| Зависимость | FetchContent с `URL_HASH SHA256=…` (подпись GPG — если проект подписывает), таблица в `docs/THIRD_PARTY.md` |
+| Сценарий e2e | `tools/e2e/run.sh`: `scenario` (один файл, сохранить и выйти), `tabs`/`live` + `expect_tab`/`expect_file` + `finish` |
+
+Тесты встроенных конфигов: кеймап и меню проверяются против реестра команд и
+`kAppStateKeys` (`tests/ui/keymap_layout_test.cpp`, `tests/ui/menu_test.cpp`) — опечатка
+в имени команды или ключа ловится до запуска.
+
+## Подводные камни (уже наступали)
+
+- Порядок шаблонов в `highlights.scm`: **позже — главнее** (запросы грамматик начинаются с
+  общего `(identifier) @variable`); C++ склеивается после C.
+- `WidgetHost`: удаление виджета — через `remove_child` (сбрасывает фокус/захват/наведение);
+  во время обработки мыши не удалять виджет под курсором — откладывать (`pending_*` в `after_events`).
+- Объявления методов видят только уже объявленные вложенные типы (тела — весь класс).
+- Сравнивать итераторы одного контейнера: `keys()` возвращает вектор по значению.
+- TSan в GUI-сборке видит ложные «инверсии блокировок» внутри libX11/libGLX/libdbus —
+  подавлены в `tools/sanitizers/tsan.supp` (только `deadlock:` и только для этих библиотек).
+- e2e `autosave_toggle` однажды падал под сильной нагрузкой (цикл событий не просыпался
+  ~2 с); причина не найдена, запас времени увеличен — если повторится, расследовать.
+- `src/app/gui_app.cpp` большой (~2,6 тыс. строк, `EditorApp`): новые подсистемы лучше
+  выносить в отдельные файлы `src/app/` (см. долги в ROADMAP).

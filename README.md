@@ -8,11 +8,11 @@
 модульность и удобство VS Code. Без Electron: нативный код, собственный GPU-рендер,
 плагины на Lua и C. И без телеметрии, встроенного ИИ, рекламы и прочего мусора.
 
-> ⚠️ Проект на ранней стадии. Готово ядро: хранение текста, документы, undo/redo,
-> мультикурсоры, поиск и замена (в т. ч. regex), кодировки, атомарное сохранение.
-> GUI: вкладки, папка проекта с деревом файлов, меню, палитра команд, диалоги
-> «Открыть»/«Сохранить как», автосохранение (`b3ed <файлы или папка>`).
-> План — в [docs/ROADMAP.md](docs/ROADMAP.md).
+> ⚠️ Проект в разработке (до 1.0). Уже можно работать: вкладки и сплиты, папка проекта с
+> деревом файлов, меню, палитра команд, Ctrl+P, поиск и замена (в т. ч. regex) в файле и по
+> файлам, подсветка синтаксиса (tree-sitter), мультикурсоры, автосохранение, слежение за
+> внешними изменениями, настройки и клавиши в JSON (`b3ed <файлы или папка>`).
+> Состояние и план — [docs/ROADMAP.md](docs/ROADMAP.md); как вести разработку — [CLAUDE.md](CLAUDE.md).
 
 ## Принципы
 
@@ -20,7 +20,8 @@
   встроенного ИИ, без платных функций. Всё, что редактор знает о вас, — ваши конфиги.
 - **Быстрый.** Старт < 150 мс, от нажатия до кадра < 8 мс, гигабайтные файлы без зависаний.
 - **Модульный.** Всё, что делает редактор, — именованная команда; плагины на Lua и через стабильный C ABI.
-- **Не блокирует ввод.** I/O, парсинг, поиск, LSP и плагины работают вне UI-потока.
+- **Не блокирует ввод.** I/O, разбор, поиск (позже LSP и плагины) работают вне UI-потока.
+- **Настраиваемый.** Настройки, клавиши и меню — JSON-файлы в формате Sublime Text.
 
 Подробнее — в [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -73,7 +74,7 @@ cmake --preset release && cmake --build --preset release
 - Ctrl+O / Ctrl+Shift+S — системный диалог (xdg-портал на Linux, родной на Windows).
   Если его нет (минимальный WM, удалённая сессия) или `"file_dialogs": "builtin"` —
   встроенный: путь набирается с нечётким поиском, Tab дополняет, `~` — домой.
-- Меню — тоже данные: Preferences > Menu открывает ваш `menu.json`, пункты с тем же
+- Меню — тоже данные (Alt+F… или F10): Preferences > Menu открывает ваш `menu.json`, пункты с тем же
   `"id"` дописываются в существующее меню. Сочетания в меню берутся из кеймапа,
   галочки задаются условиями как `"context"` в `keybindings.json`.
 
@@ -125,6 +126,8 @@ JSON, Rust, Bash, Go. Язык — по расширению, имени фай�
 - Ошибка записи (нет прав, нет места) — одно сообщение, повтор после следующей правки.
 - При выходе несохранённые правки сохраняются; в статус-баре — индикатор «Auto Save».
 
+### Клавиши и контексты
+
 Клавиши — `keybindings.json` рядом с `settings.json`, в формате Sublime Text. Записи
 дополняют и переопределяют встроенные (`b3ed --print-default-keybindings`):
 
@@ -148,16 +151,20 @@ JSON, Rust, Bash, Go. Язык — по расширению, имени фай�
   "context": [{ "key": "preceding_text", "operator": "regex_match", "operand": ".*\\w$", "match_all": true }] }
 ```
 
-Ключи: `selection_empty`, `num_selections`, `has_multiple_selections`, `preceding_text`,
-`following_text`, `text`, `word_wrap`, `overlay_visible`, `overlay_name`, `setting.<имя>`. Операторы: `equal`, `not_equal`,
-`regex_match`, `not_regex_match`, `regex_contains`, `not_regex_contains`.
+Ключи редактора: `selection_empty`, `num_selections`, `has_multiple_selections`,
+`preceding_text`, `following_text`, `text`, `word_wrap`; настроек: `setting.<имя>`; окна:
+`overlay_visible`, `overlay_name`, `sidebar_visible`, `sidebar_has_focus`, `folder_open`,
+`find_panel_visible`, `find_panel_has_focus`, `find_panel_field`, `find_panel_mode`,
+`find_regex`, `find_case_sensitive`, `find_whole_word`, `view_is_find_results`.
+Операторы: `equal`, `not_equal`, `regex_match`, `not_regex_match`, `regex_contains`,
+`not_regex_contains`. Все встроенные привязки — `b3ed --print-default-keybindings`.
 
 ## Клавиши
 
 | | |
 |---|---|
 | Ctrl+Shift+P, F1 | палитра команд (нечёткий поиск по всем командам) |
-| Alt+F / E / S / V / P / H, F10 | меню |
+| Alt+F / E / S / I / V / L / P / H, F10 | меню (File, Edit, Selection, Find, View, Layout, Preferences, Help) |
 | Ctrl+F / Ctrl+H | найти / заменить (панель снизу; Alt+R regex, Alt+C регистр, Alt+W слово) |
 | F3 / Shift+F3, Alt+Enter | следующее / предыдущее совпадение, выделить все |
 | Ctrl+Shift+F | найти в файлах (результаты — во вкладке, Enter / F4 — к совпадению) |
@@ -193,8 +200,9 @@ JSON, Rust, Bash, Go. Язык — по расширению, имени фай�
 ```bash
 ctest --preset debug          # юнит-тесты
 tools/e2e/run.sh              # end-to-end GUI в изолированном Xvfb (B3ED_E2E_LIVE=1 — на живом дисплее)
+run-clang-tidy -p build/debug -quiet "^$PWD/src/"   # статический анализ (0 замечаний)
 
-# ThreadSanitizer (фоновые потоки: наблюдатель за файлами, индекс Ctrl+P)
+# ThreadSanitizer (фоновые потоки: наблюдатель, индекс Ctrl+P, поиск по файлам, подсветка)
 CC=clang CXX=clang++ cmake --preset debug -B build/tsan -DB3ED_SANITIZE=OFF -DB3ED_TSAN=ON
 cmake --build build/tsan
 export TSAN_OPTIONS="suppressions=$PWD/tools/sanitizers/tsan.supp"
@@ -204,23 +212,27 @@ build/tsan/tests/b3ed_tests && tools/e2e/run.sh build/tsan/src/app/b3ed
 ## Структура
 
 ```
-src/core/       ядро: piece tree, Document, undo, поиск, JSON(C), кодировки, UTF-8, лог
-src/config/     настройки: схема, слои, проверка, settings.json
-src/platform/   платформенный слой: файлы (POSIX / Win32), окно и ввод (SDL3)
-src/render/     OpenGL-рендер, шрифты и текст
-src/ui/         виджеты (редактор, палитра, статус-бар), кеймап, контексты, раскладка текста
-src/workspace/  буферы (открытые файлы), загрузка и сохранение, автосохранение
-tools/e2e/      end-to-end тесты GUI
-src/app/        исполняемый файл b3ed
-tests/          тесты (doctest)
+src/core/       ядро: piece tree, Document, undo, курсоры, поиск/regex/замена, JSONC, UTF-8, лог
+src/platform/   файлы (POSIX / Win32), наблюдение за каталогами; window/ — окно, ввод, диалоги (SDL3)
+src/render/     OpenGL-рендер, шрифты и текст (FreeType + HarfBuzz)
+src/config/     настройки: схема, слои, проверка, запись settings.json
+src/commands/   реестр именованных команд
+src/workspace/  буферы ↔ файлы, автосохранение, папка проекта, индекс Ctrl+P, поиск по файлам
+src/syntax/     подсветка: языки (tree-sitter + запросы), фоновый разбор
+src/ui/         виджеты (редактор, вкладки, сплиты, дерево, меню, панели), кеймап, контексты
+src/app/        исполняемый файл b3ed (EditorApp, раскладка окна, main)
+tests/          юнит-тесты (doctest)
+tools/          e2e-тесты GUI (XTEST в Xvfb), подавления санитайзеров
 bench/          бенчмарки
-docs/           roadmap и архитектура
+cmake/          зависимости, предупреждения, встраивание конфигов
+docs/           roadmap, архитектура, сторонние компоненты
 ```
 
 ## Зависимости
 
-Подтягиваются CMake автоматически, версии зафиксированы: PCRE2, SDL3, FreeType, HarfBuzz;
-doctest — только для тестов. Системные: fontconfig и заголовки X11/Wayland (Linux).
+Подтягиваются CMake автоматически, версии зафиксированы по SHA-256: PCRE2, SDL3, FreeType,
+HarfBuzz, tree-sitter и грамматики; doctest — только для тестов. Системные: fontconfig и
+заголовки X11/Wayland (Linux).
 Подробности и порядок обновления — [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md).
 
 ## Лицензия
