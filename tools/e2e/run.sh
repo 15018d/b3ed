@@ -124,7 +124,9 @@ live autosave_delay '{ "auto_save": "after_delay", "auto_save_delay": 200 }' tex
     expect_file autosave_delay 'hello' && finish autosave_delay ctrl+q
 
 # Включение одной командой из палитры: пишет settings.json и сразу действует.
-live autosave_toggle '' ctrl+shift+p 'text:toggle auto save' sleep:0.2 Return text:hi sleep:2 &&
+# Запас 4 с при задержке 1 с: под нагрузкой (debug + ASan + llvmpipe) цикл может
+# простаивать дольше обычного — проверяем, что сохранение происходит само, а не скорость.
+live autosave_toggle '' ctrl+shift+p 'text:toggle auto save' sleep:0.2 Return text:hi sleep:4 &&
     expect_file autosave_toggle 'hi' &&
     if grep -q '"auto_save": "after_delay"' "$XDG_CONFIG_HOME/b3ed/settings.json"; then
         finish autosave_toggle ctrl+q
@@ -262,5 +264,30 @@ tabs tree_watch '' '.' sleep:0.3 &&
     { : > "$WORK/tree_watch/zzz.txt"; sleep 0.7; } &&
     python3 "$HERE/xkeys.py" ctrl+shift+e End Return text:Z ctrl+s sleep:0.3 &&
     expect_tab tree_watch zzz.txt 'Z' && finish tree_watch ctrl+q
+
+
+# ---- поиск и замена
+mkdir -p "$WORK/find_next" && printf 'x1 x2 x3' > "$WORK/find_next/f.txt"
+tabs find_next '' 'f.txt' ctrl+f text:x Return Return Escape text:Y ctrl+s sleep:0.3 &&
+    expect_tab find_next f.txt 'x1 x2 Y3' && finish find_next ctrl+q
+
+mkdir -p "$WORK/replace_all" && printf 'a b a b a' > "$WORK/replace_all/f.txt"
+tabs replace_all '' 'f.txt' ctrl+h text:a Tab text:X ctrl+alt+Return ctrl+s sleep:0.3 &&
+    expect_tab replace_all f.txt 'X b X b X' && finish replace_all ctrl+q
+
+mkdir -p "$WORK/replace_regex" && printf 'x=1 y=22' > "$WORK/replace_regex/f.txt"
+tabs replace_regex '' 'f.txt' ctrl+h alt+r 'text:(\w)=(\d+)' Tab 'text:$2:\U$1' ctrl+alt+Return ctrl+s sleep:0.3 &&
+    expect_tab replace_regex f.txt '1:X 22:Y' && finish replace_regex ctrl+q
+
+mkdir -p "$WORK/find_all" && printf 'ab ab ab' > "$WORK/find_all/f.txt"
+tabs find_all '' 'f.txt' ctrl+f text:ab alt+Return text:Z ctrl+s sleep:0.3 &&
+    expect_tab find_all f.txt 'Z Z Z' && finish find_all ctrl+q
+
+# Find in Files: результаты во вкладке, F4 — к первому совпадению (оно выделено).
+mkdir -p "$WORK/find_in_files/sub" && printf 'one needle' > "$WORK/find_in_files/a.txt" &&
+    printf 'x\nneedle two' > "$WORK/find_in_files/sub/b.txt"
+tabs find_in_files '' '.' ctrl+shift+f text:needle Return sleep:1 F4 text:N ctrl+s sleep:0.3 &&
+    expect_tab find_in_files a.txt 'one N' && expect_tab find_in_files sub/b.txt 'x\nneedle two' &&
+    finish find_in_files ctrl+q
 
 exit $failed

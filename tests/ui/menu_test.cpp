@@ -33,7 +33,7 @@ TEST_CASE("menu: built-in default_menu.json is valid") {
     config::Settings settings(config::builtin_schema());
     const SettingsContext settings_ctx(settings);
     StateContext state;
-    state.add("sidebar_visible", [] { return json::Value(true); });
+    for (const std::string_view key : kAppStateKeys) state.add(std::string(key), [] { return json::Value(false); });
     const EditorContext editor([] { return static_cast<const EditorController*>(nullptr); });
     ContextChain chain;
     chain.add(settings_ctx);

@@ -405,3 +405,25 @@ TEST_CASE("controller: column selection with Alt+Shift+drag") {
         CHECK(g.text() == "aa|aa\nbb|bb\ncc|cc");
     }
 }
+
+TEST_CASE("controller: highlights follow edits; touched ones disappear") {
+    Fixture f("foo bar foo baz foo");
+    f.ed->set_highlights({{0, 3}, {8, 11}, {16, 19}});
+    f.caret(4);
+    f.ed->type("XY");  // перед вторым и третьим — они сдвигаются
+    CHECK(f.ed->highlights() == std::vector<TextRange>{{0, 3}, {10, 13}, {18, 21}});
+    f.caret(11);
+    f.ed->type("!");  // внутри второго — он исчезает
+    CHECK(f.ed->highlights() == std::vector<TextRange>{{0, 3}, {19, 22}});
+    f.ed->set_highlights({});
+    CHECK(f.ed->highlights().empty());
+}
+
+TEST_CASE("controller: a read-only document refuses typing with a message") {
+    Fixture f("abc");
+    f.doc->set_read_only(true);
+    f.caret(3);
+    f.ed->type("d");
+    CHECK(f.text() == "abc");
+    CHECK(f.ed->last_error().find("read-only") != std::string::npos);
+}

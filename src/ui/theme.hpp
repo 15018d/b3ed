@@ -16,6 +16,7 @@ struct EditorTheme {
     render::Color text = render::Color::rgb(0xBCBEC4);
     render::Color current_line = render::Color::rgb(0x26282E);
     render::Color selection = render::Color::rgb(0x214283);
+    render::Color find_match = render::Color::rgb(0x52472A);  // все совпадения поиска (текущее — выделение)
     render::Color caret = render::Color::rgb(0xCED0D6);
     render::Color preedit_background = render::Color::rgb(0x2B2D30);
     render::Color preedit_underline = render::Color::rgb(0xCED0D6);

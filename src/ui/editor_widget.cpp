@@ -74,6 +74,7 @@ bool EditorWidget::on_mouse_down(const platform::MouseButtonEvent& e) {
     if (e.button != platform::MouseButton::Left) return false;
     controller_.mouse_down(x, y, e.clicks, e.mods);
     restart_blink();
+    if (e.clicks == 2 && on_double_click) on_double_click();
     return true;  // захватить мышь: протягивание придёт сюда же
 }
 

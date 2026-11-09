@@ -5,6 +5,7 @@
 // Виджет редактора: EditorController (логика) + EditorView (отрисовка) + поведение
 // окна: мышь с автопрокруткой, ввод текста и IME, мигание каретки.
 
+#include <functional>
 #include <memory>
 #include <string_view>
 
@@ -28,6 +29,9 @@ public:
     const EditorController& controller() const noexcept { return controller_; }
     EditorView& view() noexcept { return view_; }
     void set_caret_blink(bool blink) { widget_options_.caret_blink = blink; restart_blink(); }
+
+    // Двойной щелчок (после выделения слова): например, переход к результату поиска.
+    std::function<void()> on_double_click;
 
     // Прямоугольник каретки в координатах окна (для окна кандидатов IME).
     render::Rect caret_rect();

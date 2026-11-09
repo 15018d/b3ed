@@ -116,7 +116,19 @@ void EditorView::paint(render::Renderer& r, bool caret_visible) {
             // 1) Подсветка строки с кареткой (под выделениями).
             if (caret_on_line && options_.highlight_current_line) r.fill_rect({area.x, top, area.w, lh}, theme_.current_line);
 
-            // 2) Выделения в пределах ряда.
+            // 2) Подсветка (совпадения поиска) — под выделениями.
+            {
+                const auto& hl = controller_->highlights();
+                auto h = std::ranges::lower_bound(hl, ls + rs, std::less<>{}, [](const TextRange& t) { return t.end; });
+                for (; h != hl.end() && h->start < ls + re + (last_row ? 1 : 0); ++h) {
+                    if (h->end <= ls + rs) continue;
+                    const float a = layout.x_of(std::max(h->start, ls + rs) - ls);
+                    const float b = layout.x_of(std::min({h->end, le, ls + re}) - ls);
+                    if (b > a) r.fill_rect({shift + a, top, b - a, lh}, theme_.find_match);
+                }
+            }
+
+            // 3) Выделения в пределах ряда.
             on_line([&](const Selection& s) {
                 if (s.empty() || s.end() <= ls + rs || s.start() > ls + re) return;
                 if (!last_row && s.start() == ls + re) return;  // начинается со следующего ряда
@@ -127,7 +139,7 @@ void EditorView::paint(render::Renderer& r, bool caret_visible) {
                 if (b > a) r.fill_rect({shift + a, top, b - a, lh}, theme_.selection);
             });
 
-            // 3) Текст: глифы ряда, видимые по горизонтали.
+            // 4) Текст: глифы ряда, видимые по горизонтали.
             const float min_x = std::max(row_x0, sx + row_x0 - (row > 0 ? wrap.indent : 0) - (m.cell_width * 4));
             const float max_x = std::min(row_x1, sx + row_x0 + area.w);
             for (const LineLayout::Glyph& g : layout.glyphs) {
@@ -137,7 +149,7 @@ void EditorView::paint(render::Renderer& r, bool caret_visible) {
                                     g.y_offset, theme_.text);
             }
 
-            // 4) Каретки этого ряда.
+            // 5) Каретки этого ряда.
             if (caret_visible) {
                 on_line([&](const Selection& s) {
                     if (s.head < ls || s.head > le || wrap.row_of(s.head - ls) != row) return;

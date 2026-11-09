@@ -67,6 +67,7 @@ Document Document::from_bytes(std::string&& bytes, LoadInfo* info, LineEnding fa
 // ------------------------------------------------------------------- правки
 
 Status Document::apply(std::span<const TextEdit> edits, const EditOptions& options) {
+    if (read_only_) return Error{0, "the document is read-only"};
     // Проверяем весь набор до первой мутации — правка атомарна.
     const std::size_t size = text_.size();
     for (std::size_t i = 0; i < edits.size(); ++i) {
@@ -130,6 +131,7 @@ Status Document::replace(std::size_t offset, std::size_t length, std::string_vie
 }
 
 bool Document::undo() {
+    if (read_only_) return false;
     const History::Entry* e = history_.undo();
     if (!e) return false;
     const TextSnapshot before = text_.snapshot();
@@ -140,6 +142,7 @@ bool Document::undo() {
 }
 
 bool Document::redo() {
+    if (read_only_) return false;
     const History::Entry* e = history_.redo();
     if (!e) return false;
     const TextSnapshot before = text_.snapshot();

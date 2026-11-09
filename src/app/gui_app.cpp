@@ -9,9 +9,11 @@
 #include "app/gui_app.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <format>
+#include <map>
 #include <charconv>
 #include <set>
 #include <iterator>
@@ -26,6 +28,7 @@
 #include "core/document.hpp"
 #include "core/indent.hpp"
 #include "core/log.hpp"
+#include "core/utf8.hpp"
 #include "platform/fs.hpp"
 #include "platform/window/window.hpp"
 #include "render/gl.hpp"
@@ -46,7 +49,9 @@
 #include "ui/quick_panel.hpp"
 #include "ui/widget.hpp"
 #include "platform/file_watcher.hpp"
+#include "core/find.hpp"
 #include "workspace/file_index.hpp"
+#include "workspace/project_search.hpp"
 #include "workspace/project_tree.hpp"
 #include "workspace/workspace.hpp"
 
@@ -134,6 +139,8 @@ public:
         // Фоновые потоки будят цикл событий через Platform::wake (потокобезопасно).
         watcher_ = std::make_unique<platform::FileWatcher>([p = platform_] { p->wake(); });
         index_ = std::make_unique<FileIndex>([p = platform_] { p->wake(); });
+        search_ = std::make_unique<ProjectSearch>([p = platform_] { p->wake(); });
+        layout_->find_panel().on_query_changed = [this] { update_find(true); };
         settings_changed_ = settings_->on_change().connect([this](const std::vector<std::string>& keys) {
             apply_settings(keys);
         });
@@ -197,7 +204,7 @@ public:
 private:
     // ================================================================ виджеты
     void build_widgets() {
-        auto root = std::make_unique<MainLayout>(measurer_);
+        auto root = std::make_unique<MainLayout>(measurer_, glyphs_, clipboard_);
         layout_ = root.get();
         split_ = &root->split();
         host_ = std::make_unique<ui::WidgetHost>(std::move(root));
@@ -333,6 +340,33 @@ private:
         state_context_.add("sidebar_visible", [this] { return json::Value(layout_->sidebar_visible()); });
         state_context_.add("sidebar_has_focus", [this] { return json::Value(host_->focus() == &layout_->sidebar()); });
         state_context_.add("folder_open", [this] { return json::Value(project_ != nullptr); });
+        state_context_.add("find_panel_visible", [this] { return json::Value(layout_->find_panel().visible()); });
+        state_context_.add("find_panel_has_focus", [this] { return json::Value(find_field().has_value()); });
+        state_context_.add("find_panel_field", [this] {
+            static constexpr std::array<std::string_view, 3> kNames{"find", "replace", "where"};
+            const auto f = find_field();
+            return json::Value(f ? std::string(kNames[static_cast<std::size_t>(*f)]) : std::string());
+        });
+        state_context_.add("find_panel_mode", [this] {
+            switch (layout_->find_panel().mode()) {
+                case ui::FindMode::kFind: return json::Value("find");
+                case ui::FindMode::kReplace: return json::Value("replace");
+                case ui::FindMode::kFindInFiles: break;
+            }
+            return json::Value("in_files");
+        });
+        state_context_.add("find_regex", [this] { return json::Value(layout_->find_panel().query().regex); });
+        state_context_.add("find_case_sensitive", [this] { return json::Value(layout_->find_panel().query().case_sensitive); });
+        state_context_.add("find_whole_word", [this] { return json::Value(layout_->find_panel().query().whole_word); });
+        state_context_.add("view_is_find_results", [this] {
+            const auto* w = dynamic_cast<const ui::EditorWidget*>(host_->focus());
+            const Buffer* b = buffer_of(w);
+            return json::Value(b && b->id() == results_buffer_id_);
+        });
+        const std::vector<std::string> registered = state_context_.keys();
+        for (const std::string_view key : ui::kAppStateKeys)
+            B3ED_VERIFY_MSG(std::ranges::find(registered, key) != registered.end(), "state context key without a value");
+        B3ED_VERIFY_MSG(registered.size() == ui::kAppStateKeys.size(), "state key missing in kAppStateKeys");
         // Порядок цепочки не важен: ключи у провайдеров не пересекаются.
         contexts_.add(state_context_);
         contexts_.add(editor_context_);
@@ -384,6 +418,10 @@ private:
             editor_options_from_settings(b.document().text(), *settings_));
         editor->set_caret_blink(settings_->get_bool("caret_blink"));
         ui::EditorWidget* view = editor.get();
+        if (b.id() == results_buffer_id_) {
+            view->on_double_click = [this] { pending_goto_result_ = true; };
+            view->controller().set_highlights(results_highlights_);
+        }
         buffer_of_[view] = &b;  // до add: группа сразу спросит заголовок вкладки
         group_->add(std::move(editor));
         return *view;
@@ -754,6 +792,7 @@ private:
     }
 
     void register_app_commands() {
+        register_find_commands();
         register_file_commands();
         register_view_commands();
         register_preference_commands();
@@ -1046,6 +1085,418 @@ private:
             return ui::QuickAccept::kClose;
         };
         show_quick_panel(std::move(spec));
+    }
+
+    // ================================================================ поиск в файле
+    // Куда ведёт строка вкладки результатов Find in Files.
+    struct ResultTarget {
+        std::filesystem::path path;
+        std::size_t line = 0;
+        std::size_t column = 0;
+        std::size_t length = 0;
+    };
+
+    static constexpr std::size_t kMaxFindMatches = 10000;
+
+    std::optional<ui::FindPanel::Field> find_field() const {
+        const ui::FindPanel& p = const_cast<MainLayout*>(layout_)->find_panel();  // NOLINT(cppcoreguidelines-pro-type-const-cast): только чтение
+        return p.visible() ? p.field_of(host_->focus()) : std::nullopt;
+    }
+
+    // Редактор, в котором ищем: активная вкладка (не поле панели).
+    ui::EditorController* find_target() const {
+        ui::EditorWidget* w = group_->active();
+        return w ? &w->controller() : nullptr;
+    }
+
+    void show_find(ui::FindMode mode) {
+        ui::FindPanel& panel = layout_->find_panel();
+        if (const ui::EditorController* c = find_target()) {
+            // Выделение (одна строка) — в поле поиска, как в Sublime/VS Code.
+            const Selection& s = c->selections().primary();
+            if (!s.empty() && s.length() < 500) {
+                const std::string sel = c->document().text().substr(s.start(), s.length());
+                if (sel.find('\n') == std::string::npos) panel.set_text(ui::FindPanel::Field::kFind, sel);
+            }
+            find_anchor_ = s.start();
+        }
+        if (mode == ui::FindMode::kFindInFiles && panel.text(ui::FindPanel::Field::kWhere).empty() && !project_)
+            panel.set_status("No folder open: searching open files", false);
+        panel.show(mode);
+        layout_->set_find_panel_visible(true);
+        ui::EditorWidget& field = panel.field(ui::FindPanel::Field::kFind);
+        field.controller().set_selections(SelectionSet(Selection{0, field.controller().document().text().size()}));
+        host_->set_focus(&field);
+        find_cache_ = {};
+        update_find(false);
+    }
+
+    void close_find() {
+        if (highlighted_editor_) highlighted_editor_->set_highlights({});
+        highlighted_editor_ = nullptr;
+        find_cache_ = {};
+        const bool had_focus = find_field().has_value();
+        layout_->set_find_panel_visible(false);
+        if (had_focus || !host_->focus()) host_->set_focus(group_->active());
+    }
+
+    // Скомпилировать запрос панели (кеш: тот же запрос — та же регулярка). nullptr — ошибка/пусто.
+    const Finder* compile_find() {
+        const FindQuery q = layout_->find_panel().query();
+        if (finder_query_ != q) {
+            finder_query_ = q;
+            finder_.reset();
+            auto f = Finder::create(q);
+            if (!f) {
+                layout_->find_panel().set_status(f.error().message, true);
+                return nullptr;
+            }
+            finder_.emplace(std::move(*f));
+        }
+        if (!finder_ || q.pattern.empty()) return nullptr;
+        return &*finder_;
+    }
+
+    // Подсветить совпадения в активной вкладке; move_selection — поиск по мере набора
+    // (выделить первое совпадение от места, где начали искать).
+    void update_find(bool move_selection) {
+        ui::FindPanel& panel = layout_->find_panel();
+        ui::EditorController* target = find_target();
+        if (highlighted_editor_ && highlighted_editor_ != target) highlighted_editor_->set_highlights({});
+        highlighted_editor_ = target;
+        if (!panel.visible() || panel.mode() == ui::FindMode::kFindInFiles || !target) {
+            if (target) target->set_highlights({});
+            if (panel.mode() == ui::FindMode::kFindInFiles) {
+                panel.set_status(project_ ? std::format("in {}", project_->root().name) : "in open files", false);
+            }
+            return;
+        }
+        const Finder* finder = compile_find();
+        if (!finder) {
+            target->set_highlights({});
+            find_matches_.clear();
+            if (finder_ && panel.query().pattern.empty()) panel.set_status("", false);
+            return;
+        }
+        const FindCache key{target, target->document().version(), finder_query_};
+        if (key != find_cache_ || move_selection) {
+            find_cache_ = key;
+            const TextSnapshot& text = target->document().text();
+            auto matches = finder->find_all(text, {0, text.size()}, kMaxFindMatches, &find_truncated_);
+            if (!matches) {
+                panel.set_status(matches.error().message, true);
+                return;
+            }
+            find_matches_ = std::move(*matches);
+            target->set_highlights(find_matches_);
+            if (move_selection && !find_matches_.empty()) {
+                const auto it = std::ranges::lower_bound(find_matches_, find_anchor_, {}, &TextRange::start);
+                const TextRange m = it != find_matches_.end() ? *it : find_matches_.front();
+                target->set_selections(SelectionSet(Selection{m.start, m.end}));
+                target->reveal_primary();
+            }
+        }
+        update_find_status();
+    }
+
+    void update_find_status(std::string_view suffix = {}) {
+        ui::FindPanel& panel = layout_->find_panel();
+        const ui::EditorController* target = find_target();
+        if (find_matches_.empty()) {
+            panel.set_status(panel.query().pattern.empty() ? "" : "No results", !panel.query().pattern.empty());
+            return;
+        }
+        const std::string total = std::format("{}{}", find_matches_.size(), find_truncated_ ? "+" : "");
+        std::string text = std::format("{} matches", total);
+        if (target) {
+            const Selection& s = target->selections().primary();
+            const auto it = std::ranges::find(find_matches_, TextRange{s.start(), s.end()});
+            if (it != find_matches_.end()) text = std::format("{} of {}", (it - find_matches_.begin()) + 1, total);
+        }
+        panel.set_status(text + std::string(suffix), false);
+    }
+
+    // F3 / Enter в панели: следующее (или предыдущее) совпадение, по кругу.
+    void find_step(bool forward) {
+        ui::EditorController* target = find_target();
+        if (!target) return;
+        const Finder* finder = compile_find();
+        if (!finder) {
+            if (!layout_->find_panel().visible()) show_find(ui::FindMode::kFind);
+            return;
+        }
+        const TextSnapshot& text = target->document().text();
+        const Selection& s = target->selections().primary();
+        auto r = forward ? finder->find_next(text, s.end() > s.start() ? s.end() : s.head, true)
+                         : finder->find_prev(text, s.start(), true);
+        if (!r) {
+            set_status(r.error().message, true);
+            return;
+        }
+        if (!r->has_value()) {
+            set_status(std::format("\"{}\" not found", layout_->find_panel().query().pattern), true);
+            return;
+        }
+        const TextRange m = **r;
+        const bool wrapped = forward ? m.start < s.start() : m.start > s.start();
+        target->set_selections(SelectionSet(Selection{m.start, m.end}));
+        target->reveal_primary();
+        find_anchor_ = m.start;
+        if (layout_->find_panel().visible()) {
+            update_find(false);
+            update_find_status(wrapped ? "  (wrapped)" : "");
+        }
+    }
+
+    // Alt+Enter: все совпадения — мультикурсором.
+    void find_all() {
+        ui::EditorController* target = find_target();
+        const Finder* finder = target ? compile_find() : nullptr;
+        if (!finder) return;
+        const TextSnapshot& text = target->document().text();
+        auto matches = finder->find_all(text, {0, text.size()}, kMaxFindMatches);
+        if (!matches || matches->empty()) return;
+        std::vector<Selection> sels;
+        sels.reserve(matches->size());
+        for (const TextRange& m : *matches) sels.push_back(Selection{m.start, m.end});
+        target->set_selections(SelectionSet(std::move(sels)));
+        close_find();
+        set_status(std::format("{} selections", matches->size()), false);
+    }
+
+    // Заменить выделенное совпадение и перейти к следующему.
+    void replace_next() {
+        ui::EditorController* target = find_target();
+        const Finder* finder = target ? compile_find() : nullptr;
+        if (!finder) return;
+        const TextSnapshot& text = target->document().text();
+        const Selection& s = target->selections().primary();
+        auto at = finder->find_next(text, s.start(), false);
+        if (at && *at == std::optional<TextRange>(TextRange{s.start(), s.end()})) {
+            auto plan = finder->plan_replace(text, layout_->find_panel().text(ui::FindPanel::Field::kReplace),
+                                              {s.start(), s.end()}, 1);
+            if (!plan) {
+                set_status(plan.error().message, true);
+                return;
+            }
+            SelectionSet sels(Selection::caret(s.start() + (plan->empty() ? 0 : plan->front().text.size())));
+            if (auto st = apply_replacements(*target->document_ptr(), sels, *plan); !st) {
+                set_status(st.error().message, true);
+                return;
+            }
+            target->set_selections(sels);
+        }
+        find_step(true);
+    }
+
+    void replace_all() {
+        ui::EditorController* target = find_target();
+        const Finder* finder = target ? compile_find() : nullptr;
+        if (!finder) return;
+        const TextSnapshot& text = target->document().text();
+        auto plan = finder->plan_replace(text, layout_->find_panel().text(ui::FindPanel::Field::kReplace), {0, text.size()});
+        if (!plan) {
+            set_status(plan.error().message, true);
+            return;
+        }
+        SelectionSet sels = target->selections();
+        if (auto st = apply_replacements(*target->document_ptr(), sels, *plan); !st) {
+            set_status(st.error().message, true);
+            return;
+        }
+        target->set_selections(sels);
+        set_status(std::format("Replaced {} occurrences (one undo step)", plan->size()), false);
+        find_cache_ = {};
+        update_find(false);
+    }
+
+    void register_find_commands() {
+        add_command("find.show", [this] { show_find(ui::FindMode::kFind); });
+        add_command("find.show_replace", [this] { show_find(ui::FindMode::kReplace); });
+        add_command("find.show_in_files", [this] { show_find(ui::FindMode::kFindInFiles); });
+        add_command("find.next", [this] { find_step(true); });
+        add_command("find.previous", [this] { find_step(false); });
+        add_command("find.all", [this] { find_all(); });
+        add_command("find.replace_next", [this] { replace_next(); });
+        add_command("find.replace_all", [this] { replace_all(); });
+        add_command("find.run_in_files", [this] { run_find_in_files(); });
+        add_command("find.toggle_regex", [this] { layout_->find_panel().toggle_regex(); });
+        add_command("find.toggle_case", [this] { layout_->find_panel().toggle_case(); });
+        add_command("find.toggle_whole_word", [this] { layout_->find_panel().toggle_whole_word(); });
+        add_command("find.next_field", [this] { step_find_field(1); });
+        add_command("find.previous_field", [this] { step_find_field(-1); });
+        add_command("find.close", [this] { close_find(); });
+        add_command("find.goto_result", [this] { goto_result(); });
+        add_command("find.next_result", [this] { step_result(1); });
+        add_command("find.previous_result", [this] { step_result(-1); });
+    }
+
+    void step_find_field(int direction) {
+        ui::FindPanel& panel = layout_->find_panel();
+        const auto f = find_field();
+        if (!f) return;
+        ui::EditorWidget& next = panel.field(panel.neighbour_field(*f, direction));
+        next.controller().set_selections(SelectionSet(Selection{0, next.controller().document().text().size()}));
+        host_->set_focus(&next);
+    }
+
+    // ================================================================ Find in Files
+    Buffer& results_buffer() {
+        if (Buffer* b = workspace_.find(results_buffer_id_)) return *b;
+        Buffer& b = workspace_.new_untitled();
+        b.set_display_name("Find Results");
+        b.set_scratch(true);
+        b.document().set_read_only(true);
+        results_buffer_id_ = b.id();
+        return b;
+    }
+
+    // Изменить текст вкладки результатов (она только для чтения).
+    static void write_results(Document& doc, std::size_t offset, std::size_t erase, std::string_view text) {
+        doc.set_read_only(false);
+        (void)doc.replace(offset, erase, text);
+        doc.set_read_only(true);
+    }
+
+    void set_results_highlights() {
+        if (const Buffer* b = workspace_.find(results_buffer_id_))
+            for (ui::EditorWidget* v : views_of(*b)) v->controller().set_highlights(results_highlights_);
+    }
+
+    void run_find_in_files() {
+        ui::FindPanel& panel = layout_->find_panel();
+        const FindQuery query = panel.query();
+        if (query.pattern.empty()) return;
+        auto finder = Finder::create(query);
+        if (!finder) {
+            panel.set_status(finder.error().message, true);
+            return;
+        }
+        const std::string where = panel.text(ui::FindPanel::Field::kWhere);
+        const std::filesystem::path root = project_ ? project_->root_path() : std::filesystem::path();
+        std::map<std::filesystem::path, TextSnapshot> open;
+        for (const auto& b : workspace_.buffers())
+            if (b->path()) open.emplace(*b->path(), b->document().snapshot());
+
+        Buffer& rb = results_buffer();
+        if (!activate_existing_view(rb)) open_view(rb);
+        std::string flags;
+        if (query.regex) flags += ", regex";
+        if (query.case_sensitive) flags += ", case sensitive";
+        if (query.whole_word) flags += ", whole word";
+        std::string scope = where;
+        if (scope.empty()) scope = project_ ? project_->root().name : std::string("open files");
+        write_results(rb.document(), 0, rb.document().text().size(),
+                      std::format("Searching for \"{}\" in {}{}\n", query.pattern, scope, flags));
+        result_lines_.clear();
+        results_highlights_.clear();
+        result_cursor_.reset();
+        set_results_highlights();
+        search_done_reported_ = false;
+        search_->start(std::move(*finder), parse_where(where, root, file_filter_from_settings(*settings_)), std::move(open));
+        close_find();
+        if (const auto views = views_of(rb); !views.empty()) host_->set_focus(views.front());
+        set_status("Searching...", false);
+    }
+
+    std::string display_path(const std::filesystem::path& p) const {
+        if (project_) {
+            const auto rel = p.lexically_relative(project_->root_path());
+            if (!rel.empty() && *rel.begin() != "..") return rel.generic_string();
+        }
+        return fs::to_utf8(p);
+    }
+
+    // Новые результаты — в конец вкладки (по мере нахождения).
+    void drain_project_search() {
+        if (search_done_reported_) return;
+        ProjectSearch::Stats stats;
+        auto batch = search_->take(&stats);
+        Buffer* rb = workspace_.find(results_buffer_id_);
+        if (!rb) {  // вкладку закрыли — поиск больше не нужен
+            search_->cancel();
+            search_done_reported_ = true;
+            return;
+        }
+        Document& doc = rb->document();
+        std::string text;
+        std::size_t line = doc.text().line_count() - 1;  // текст всегда кончается '\n'
+        std::size_t offset = doc.text().size();
+        const auto add = [&](std::string_view s) {
+            text += s;
+            offset += s.size();
+            line += static_cast<std::size_t>(std::ranges::count(s, '\n'));
+        };
+        for (const FileHits& fh : batch) {
+            add("\n");
+            add(display_path(fh.path) + ":\n");
+            for (const LineHit& h : fh.hits) {
+                const std::string prefix = std::format("{:>7}:  ", h.line + 1);
+                result_lines_[line] = ResultTarget{fh.path, h.line, h.column, h.length};
+                results_highlights_.push_back({offset + prefix.size() + h.text_offset,
+                                               offset + prefix.size() + h.text_offset + h.length});
+                add(prefix);
+                add(h.line_text);
+                add("\n");
+            }
+        }
+        if (stats.done) {
+            add(std::format("\n{} matches in {} files ({} files searched){}\n", stats.hits, stats.files_matched,
+                            stats.files_searched, stats.truncated ? " — stopped at the limit" : ""));
+            search_done_reported_ = true;
+            set_status(std::format("Find in Files: {} matches in {} files", stats.hits, stats.files_matched), false);
+        }
+        if (text.empty()) return;
+        write_results(doc, doc.text().size(), 0, text);
+        set_results_highlights();
+    }
+
+    // Enter / двойной щелчок в результатах: открыть совпадение под кареткой.
+    void goto_result() {
+        const Buffer* rb = workspace_.find(results_buffer_id_);
+        if (!rb || result_lines_.empty()) return;
+        const auto* focused = dynamic_cast<const ui::EditorWidget*>(host_->focus());
+        const ui::EditorWidget* view = buffer_of(focused) == rb ? focused : nullptr;
+        if (!view) return;
+        const TextSnapshot& text = rb->document().text();
+        const std::size_t line = text.line_of_offset(view->controller().selections().primary().head);
+        auto it = result_lines_.lower_bound(line);  // строка файла — ведём к его первому совпадению
+        if (it == result_lines_.end()) return;
+        result_cursor_ = it->first;
+        open_result(it->second);
+    }
+
+    // F4 / Shift+F4: следующий/предыдущий результат (по кругу).
+    void step_result(int direction) {
+        if (result_lines_.empty()) return;
+        auto it = result_lines_.end();
+        if (!result_cursor_) {
+            it = direction > 0 ? result_lines_.begin() : std::prev(result_lines_.end());
+        } else if (direction > 0) {
+            it = result_lines_.upper_bound(*result_cursor_);
+            if (it == result_lines_.end()) it = result_lines_.begin();
+        } else {
+            it = result_lines_.lower_bound(*result_cursor_);
+            it = it == result_lines_.begin() ? std::prev(result_lines_.end()) : std::prev(it);
+        }
+        result_cursor_ = it->first;
+        // Каретка во вкладке результатов — на этой строке (видно, где мы).
+        if (const Buffer* rb = workspace_.find(results_buffer_id_)) {
+            const std::size_t pos = rb->document().text().line_start(it->first);
+            for (ui::EditorWidget* v : views_of(*rb)) v->controller().set_selections(SelectionSet(Selection::caret(pos)));
+        }
+        open_result(it->second);
+    }
+
+    void open_result(const ResultTarget& t) {
+        open_file(t.path);
+        ui::EditorController* c = find_target();
+        if (!c) return;
+        const TextSnapshot& text = c->document().text();
+        const std::size_t start = std::min(text.line_start(t.line) + t.column, text.size());
+        c->set_selections(SelectionSet(Selection{start, std::min(start + t.length, text.size())}));
+        c->reveal_primary();
+        host_->set_focus(group_->active());
     }
 
     // ---- Ctrl+P: файлы папки и открытые файлы; "имя:строка", ":строка" — строка в текущем
@@ -1452,6 +1903,9 @@ private:
             quick_->refresh();
         }
         if (std::exchange(pending_overlay_accept_, false)) overlay_accept();  // выбор мышью
+        if (std::exchange(pending_goto_result_, false)) goto_result();     // двойной щелчок в результатах
+        drain_project_search();
+        if (layout_->find_panel().visible()) update_find(false);  // правки, другая вкладка — подсветка заново
         // Вкладка потеряла фокус (палитра, другая вкладка, окно) — повод для on_focus_change.
         auto* focused_view = dynamic_cast<ui::EditorWidget*>(host_->focus());
         if (!buffer_of(focused_view)) focused_view = nullptr;  // поле ввода панели — не вкладка
@@ -1807,7 +2261,11 @@ private:
 
         std::string left = std::format("Ln {}, Col {}", line + 1, col);
         if (c.selections().size() > 1) left += std::format("   {} cursors", c.selections().size());
-        if (!p.empty()) left += std::format("   ({} selected)", p.length());
+        // Выделено — в символах (кодовых точках), а не в байтах UTF-8; большие — не считаем.
+        if (!p.empty())
+            left += p.length() <= (std::size_t{1} << 20)
+                        ? std::format("   ({} selected)", utf8::length(text.substr(p.start(), p.length())))
+                        : std::format("   ({} bytes selected)", p.length());
         std::string auto_save;
         if (const Buffer* b = buffer_of(view); b && b->auto_save().enabled())
             auto_save = b->auto_save().conflict() ? "Auto Save: paused   " : "Auto Save   ";
@@ -1889,6 +2347,28 @@ private:
     std::unordered_map<std::uint64_t, Connection> saved_connections_;  // id буфера → on_saved
     std::unique_ptr<ProjectTree> project_;  // открытая папка
     std::unique_ptr<FileIndex> index_;      // файлы папки для Ctrl+P (фоновый обход)
+    std::unique_ptr<ProjectSearch> search_;  // Find in Files (фоновый поиск)
+    // ---- поиск в файле
+    std::optional<Finder> finder_;          // скомпилированный запрос панели (nullopt — пусто/ошибка)
+    std::optional<FindQuery> finder_query_;
+    std::size_t find_anchor_ = 0;           // откуда искать по мере набора
+    struct FindCache {
+        const ui::EditorController* editor = nullptr;
+        std::uint64_t version = 0;
+        std::optional<FindQuery> query;
+        friend bool operator==(const FindCache&, const FindCache&) = default;
+    };
+    FindCache find_cache_;
+    std::vector<TextRange> find_matches_;
+    bool find_truncated_ = false;
+    ui::EditorController* highlighted_editor_ = nullptr;
+    // ---- результаты Find in Files
+    std::uint64_t results_buffer_id_ = 0;
+    std::map<std::size_t, ResultTarget> result_lines_;  // строка вкладки результатов → куда вести
+    std::vector<TextRange> results_highlights_;
+    std::optional<std::size_t> result_cursor_;           // строка текущего результата (F4)
+    bool search_done_reported_ = true;
+    bool pending_goto_result_ = false;
     bool index_dirty_ = false;              // файлы появились/исчезли — перестроить при Ctrl+P
     std::unique_ptr<platform::FileWatcher> watcher_;
     // Что сейчас наблюдаем: набор пересчитывается, только когда дерево или файлы изменились.

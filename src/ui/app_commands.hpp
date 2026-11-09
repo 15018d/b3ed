@@ -23,6 +23,25 @@
     X(CloseAll, "app.close_all", "Close All Files")                                 \
     X(ReopenClosed, "app.reopen_closed_file", "Reopen Closed File")                 \
     X(Quit, "app.quit", "Quit")                                                     \
+    /* поиск */                                                                     \
+    X(FindShow, "find.show", "Find...")                                             \
+    X(FindShowReplace, "find.show_replace", "Replace...")                           \
+    X(FindShowInFiles, "find.show_in_files", "Find in Files...")                    \
+    X(FindNext, "find.next", "Find Next")                                           \
+    X(FindPrevious, "find.previous", "Find Previous")                               \
+    X(FindAll, "find.all", "Find All (Select All Matches)")                         \
+    X(FindReplaceNext, "find.replace_next", "Replace Next")                         \
+    X(FindReplaceAll, "find.replace_all", "Replace All")                            \
+    X(FindRunInFiles, "find.run_in_files", "Find in Files: Search")                 \
+    X(FindToggleRegex, "find.toggle_regex", "Find: Toggle Regular Expression")      \
+    X(FindToggleCase, "find.toggle_case", "Find: Toggle Case Sensitive")            \
+    X(FindToggleWord, "find.toggle_whole_word", "Find: Toggle Whole Word")          \
+    X(FindNextField, "find.next_field", "Find: Next Field")                         \
+    X(FindPreviousField, "find.previous_field", "Find: Previous Field")             \
+    X(FindClose, "find.close", "Find: Close Panel")                                 \
+    X(FindGotoResult, "find.goto_result", "Go to Search Result")                    \
+    X(FindNextResult, "find.next_result", "Next Search Result")                     \
+    X(FindPreviousResult, "find.previous_result", "Previous Search Result")         \
     /* вкладки */                                                                   \
     X(NextFile, "app.next_file", "Next Tab")                                        \
     X(PreviousFile, "app.previous_file", "Previous Tab")                            \
@@ -73,3 +92,19 @@
     X(SidebarCollapse, "sidebar.collapse", "Side Bar: Collapse")                    \
     X(SidebarOpen, "sidebar.open", "Side Bar: Open")                                \
     X(SidebarFocusEditor, "sidebar.focus_editor", "Side Bar: Back to Editor")
+
+#include <array>
+#include <string_view>
+
+namespace b3ed::ui {
+
+// Ключи состояния окна для "context" в кеймапе и "checkbox" в меню (StateContext
+// приложения). Единый список: приложение при старте проверяет, что все заданы, а тесты
+// проверяют встроенные кеймап и меню против него.
+inline constexpr std::array<std::string_view, 13> kAppStateKeys{
+    "overlay_visible",  "overlay_name",          "sidebar_visible",  "sidebar_has_focus",  "folder_open",
+    "find_panel_visible", "find_panel_has_focus", "find_panel_field", "find_panel_mode", "find_regex",
+    "find_case_sensitive", "find_whole_word",     "view_is_find_results",
+};
+
+}  // namespace b3ed::ui

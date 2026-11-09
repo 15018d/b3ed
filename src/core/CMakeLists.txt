@@ -3,6 +3,7 @@ add_library(b3ed_core STATIC
   assert.cpp
   case_fold.cpp
   document.cpp
+  find.cpp
   editing.cpp
   encoding.cpp
   fuzzy.cpp

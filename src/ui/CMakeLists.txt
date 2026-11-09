@@ -8,6 +8,7 @@ add_library(b3ed_ui STATIC
   editor_group.cpp
   editor_view.cpp
   editor_widget.cpp
+  find_panel.cpp
   font_measurer.cpp
   keymap.cpp
   menu.cpp

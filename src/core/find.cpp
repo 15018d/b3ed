@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#include "core/find.hpp"
+
+#include <algorithm>
+#include <utility>
+
+#include "core/utf8.hpp"
+
+namespace b3ed {
+namespace {
+
+constexpr std::size_t kMaxLineText = 300;  // столько байт строки показываем в результатах
+
+SearchOptions plain_options(const FindQuery& q) {
+    return SearchOptions{.case_sensitive = q.case_sensitive, .whole_word = q.whole_word};
+}
+
+// Граница кодовой точки не дальше pos (влево).
+std::size_t floor_boundary(std::string_view s, std::size_t pos) {
+    pos = std::min(pos, s.size());
+    while (pos > 0 && pos < s.size() && (static_cast<unsigned char>(s[pos]) & 0xC0U) == 0x80U) --pos;
+    return pos;
+}
+
+}  // namespace
+
+Result<Finder> Finder::create(const FindQuery& query) {
+    Finder f;
+    f.query_ = query;
+    if (query.regex && !query.pattern.empty()) {
+        auto rx = Regex::compile(query.pattern, RegexOptions{.case_sensitive = query.case_sensitive,
+                                                             .whole_word = query.whole_word,
+                                                             .dot_all = false});
+        if (!rx) return Error{rx.error()};
+        f.regex_.emplace(std::move(*rx));
+    }
+    return f;
+}
+
+Result<std::vector<TextRange>> Finder::find_all(const TextSnapshot& text, TextRange range, std::size_t limit,
+                                                bool* truncated) const {
+    std::vector<TextRange> out;
+    if (truncated) *truncated = false;
+    if (query_.pattern.empty() || limit == 0) return out;
+    const auto take = [&](TextRange r) {
+        if (r.empty()) return true;  // пустые совпадения (^, \b) не показываем
+        if (out.size() >= limit) {
+            if (truncated) *truncated = true;
+            return false;
+        }
+        out.push_back(r);
+        return true;
+    };
+    if (regex_) {
+        if (auto st = for_each_regex_match(text, *regex_, range, [&](const RegexMatch& m) { return take(m.range()); }); !st)
+            return Error{st.error()};
+        return out;
+    }
+    for_each_match(text, query_.pattern, range, plain_options(query_), false, take);
+    return out;
+}
+
+Result<std::optional<TextRange>> Finder::find_next(const TextSnapshot& text, std::size_t from, bool wrap) const {
+    if (query_.pattern.empty()) return std::optional<TextRange>{};
+    const auto first_in = [&](TextRange range) -> Result<std::optional<TextRange>> {
+        auto all = find_all(text, range, 1);
+        if (!all) return Error{all.error()};
+        if (all->empty()) return std::optional<TextRange>{};
+        return std::optional<TextRange>(all->front());
+    };
+    auto r = first_in({std::min(from, text.size()), text.size()});
+    if (!r || r->has_value() || !wrap) return r;
+    return first_in({0, text.size()});  // с начала документа
+}
+
+Result<std::optional<TextRange>> Finder::find_prev(const TextSnapshot& text, std::size_t before, bool wrap) const {
+    if (query_.pattern.empty()) return std::optional<TextRange>{};
+    // Последнее совпадение, заканчивающееся не позже before (иначе — последнее в документе).
+    auto all = find_all(text, {0, text.size()}, kNoLimit);
+    if (!all) return Error{all.error()};
+    std::optional<TextRange> best;
+    for (const TextRange& m : *all)
+        if (m.end <= before && m.start < before) best = m;
+    if (!best && wrap && !all->empty()) best = all->back();
+    return best;
+}
+
+Result<std::vector<TextReplacement>> Finder::plan_replace(const TextSnapshot& text, std::string_view replacement,
+                                                          TextRange range, std::size_t limit) const {
+    if (query_.pattern.empty()) return std::vector<TextReplacement>{};
+    if (regex_) return plan_regex_replace(text, *regex_, replacement, range, limit);
+    return b3ed::plan_replace(text, query_.pattern, replacement, plain_options(query_), range, limit);
+}
+
+std::vector<LineHit> line_hits(const TextSnapshot& text, const std::vector<TextRange>& matches) {
+    std::vector<LineHit> out;
+    out.reserve(matches.size());
+    auto cached_line = static_cast<std::size_t>(-1);
+    std::string line_text;
+    std::size_t line_start = 0;
+    for (const TextRange& m : matches) {
+        const std::size_t line = text.line_of_offset(m.start);
+        if (line != cached_line) {
+            cached_line = line;
+            line_start = text.line_start(line);
+            const std::size_t next = line + 1 < text.line_count() ? text.line_start(line + 1) : text.size();
+            line_text = text.substr(line_start, next - line_start);
+            while (!line_text.empty() && (line_text.back() == '\n' || line_text.back() == '\r')) line_text.pop_back();
+        }
+        LineHit h;
+        h.line = line;
+        h.column = m.start - line_start;
+        h.length = std::min(m.length(), line_text.size() - std::min(h.column, line_text.size()));
+        // Длинная строка (минифицированный JS) — окно вокруг совпадения, по границам символов.
+        if (line_text.size() <= kMaxLineText) {
+            h.line_text = line_text;
+            h.text_offset = h.column;
+        } else {
+            const std::size_t from = floor_boundary(line_text, h.column > kMaxLineText / 3 ? h.column - (kMaxLineText / 3) : 0);
+            const std::size_t to = floor_boundary(line_text, from + kMaxLineText);
+            h.line_text = line_text.substr(from, to - from);
+            h.text_offset = h.column - from;
+            h.length = std::min(h.length, h.line_text.size() - std::min(h.text_offset, h.line_text.size()));
+        }
+        out.push_back(std::move(h));
+    }
+    return out;
+}
+
+}  // namespace b3ed

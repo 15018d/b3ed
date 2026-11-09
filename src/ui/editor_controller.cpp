@@ -56,6 +56,7 @@ EditorController::EditorController(std::shared_ptr<Document> doc, TextMeasurer& 
     doc_changed_ = doc_->on_change().connect([this](const DocumentChange& c) {
         // Карту переноса обновляем при ЛЮБОЙ правке (и своей тоже)...
         wrap_.on_change(c.before, c.after, c.changes);
+        if (!highlights_.empty()) map_highlights(c.changes);
         touch();
         // ...а курсоры переносим только для чужих правок (другой вид, плагин, перезагрузка):
         // свои операции ставят курсоры сами.
@@ -63,6 +64,25 @@ EditorController::EditorController(std::shared_ptr<Document> doc, TextMeasurer& 
         sels_.map_through(c.changes);
         sels_.clamp(doc_->text().size());
     });
+}
+
+void EditorController::set_highlights(std::vector<TextRange> ranges) {
+    highlights_ = std::move(ranges);
+    touch();
+}
+
+void EditorController::map_highlights(std::span<const TextChange> changes) {
+    // Изменения — последовательно, каждое в координатах после предыдущих.
+    for (const TextChange& ch : changes) {
+        const std::size_t old_end = ch.offset + ch.old_length;
+        std::erase_if(highlights_, [&](const TextRange& r) { return r.end > ch.offset && r.start < old_end; });
+        for (TextRange& r : highlights_) {
+            if (r.start >= old_end) {
+                r.start = r.start - ch.old_length + ch.new_length;
+                r.end = r.end - ch.old_length + ch.new_length;
+            }
+        }
+    }
 }
 
 void EditorController::set_selections(SelectionSet sels) {

@@ -170,12 +170,20 @@ struct AppState {
     std::string overlay;  // "" — оверлей закрыт
     bool sidebar_focus = false;
     StateContext context;
+    std::string find_field;  // "" — фокус не в панели поиска
     AppState() {
         context.add("overlay_visible", [this] { return json::Value(!overlay.empty()); });
         context.add("overlay_name", [this] { return json::Value(overlay); });
-        context.add("sidebar_visible", [] { return json::Value(true); });
         context.add("sidebar_has_focus", [this] { return json::Value(sidebar_focus); });
-        context.add("folder_open", [] { return json::Value(true); });
+        context.add("find_panel_visible", [this] { return json::Value(!find_field.empty()); });
+        context.add("find_panel_has_focus", [this] { return json::Value(!find_field.empty()); });
+        context.add("find_panel_field", [this] { return json::Value(find_field); });
+        context.add("find_panel_mode", [] { return json::Value("find"); });
+        // Остальные ключи приложения — «выключены» (тот же список, что в EditorApp).
+        for (const std::string_view key : kAppStateKeys) {
+            const auto known = context.keys();
+            if (std::ranges::find(known, key) == known.end()) context.add(std::string(key), [] { return json::Value(false); });
+        }
     }
 };
 
@@ -212,6 +220,14 @@ TEST_CASE("keymap: default bindings use only known context keys; overlay and sid
     CHECK(command_for("tab") == "overlay.complete");
     CHECK(command_for("escape") == "overlay.cancel");
     CHECK(command_for("left") == "editor.cursor_left");  // в поле ввода палитры — обычное движение
+    state.overlay = "";
+    state.find_field = "find";
+    CHECK(command_for("enter") == "find.next");
+    CHECK(command_for("tab") == "find.next_field");
+    CHECK(command_for("escape") == "find.close");
+    state.find_field = "replace";
+    CHECK(command_for("enter") == "find.replace_next");
+    state.find_field = "";
     state.overlay = "menu";
     CHECK(command_for("left") == "menu.previous");
     CHECK(command_for("right") == "menu.next");

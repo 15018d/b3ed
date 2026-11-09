@@ -124,6 +124,11 @@ public:
     bool has_bom() const noexcept { return bom_; }
     void set_encoding(Encoding e, bool bom) noexcept;
 
+    // ---- только чтение (результаты поиска, справочные вкладки): правки и undo/redo
+    // отклоняются; владелец меняет текст, временно снимая флаг (ScopedWritable).
+    bool read_only() const noexcept { return read_only_; }
+    void set_read_only(bool ro) noexcept { read_only_ = ro; }
+
     // ---- состояние сохранения
     // Текст или формат отличаются от последнего сохранённого (или загруженного) состояния.
     bool is_modified() const noexcept;
@@ -149,6 +154,7 @@ private:
     std::uint64_t version_ = 0;
 
     LineEnding line_ending_;
+    bool read_only_ = false;
     Encoding encoding_ = Encoding::Utf8;
     bool bom_ = false;
 

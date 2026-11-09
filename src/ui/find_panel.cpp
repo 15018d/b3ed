@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#include "ui/find_panel.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+#include "ui/status_bar.hpp"
+
+namespace b3ed::ui {
+namespace {
+
+constexpr std::array<std::string_view, 3> kToggleLabels{".*", "Aa", "ab"};
+constexpr std::array<std::string_view, 3> kFieldLabels{"Find:", "Replace:", "Where:"};
+constexpr float kToggleCells = 3.2F;   // ширина переключателя
+constexpr float kLabelCells = 10.0F;   // колонка подписей
+constexpr float kStatusCells = 22.0F;  // справа — «3 of 17»
+
+}  // namespace
+
+FindPanel::FindPanel(FontMeasurer& measurer, render::GlyphCache& glyphs, Clipboard& clipboard) : measurer_(&measurer) {
+    const EditorOptions options{.auto_indent = false, .scroll_margin_lines = 0, .scroll_beyond_last_line = false};
+    for (std::size_t i = 0; i < 3; ++i) {
+        docs_[i] = std::make_shared<Document>();
+        fields_[i] = add_child(std::make_unique<EditorWidget>(
+            docs_[i], measurer, clipboard, glyphs, options,
+            EditorWidgetOptions{.view = {.gutter = false, .highlight_current_line = false}}));
+    }
+    find_changed_ = docs_[0]->on_change().connect([this](const DocumentChange&) {
+        if (!suppress_) changed();
+    });
+    set_visible(false);
+}
+
+void FindPanel::changed() {
+    ++revision_;
+    if (on_query_changed) on_query_changed();
+}
+
+float FindPanel::row_height() const { return std::round(measurer_->line_height() * 1.6F); }
+
+std::size_t FindPanel::rows() const { return mode_ == FindMode::kFind ? 1 : 2; }
+
+float FindPanel::preferred_height() const {
+    return (static_cast<float>(rows()) * row_height()) + std::round(measurer_->cell_width() * 1.5F);
+}
+
+bool FindPanel::field_visible(Field f) const noexcept {
+    switch (f) {
+        case Field::kFind: return true;
+        case Field::kReplace: return mode_ == FindMode::kReplace;
+        case Field::kWhere: return mode_ == FindMode::kFindInFiles;
+    }
+    return false;
+}
+
+std::optional<FindPanel::Field> FindPanel::field_of(const Widget* w) const noexcept {
+    for (std::size_t i = 0; i < 3; ++i)
+        if (fields_[i] == w) return static_cast<Field>(i);
+    return std::nullopt;
+}
+
+FindPanel::Field FindPanel::neighbour_field(Field from, int direction) const noexcept {
+    // Видимых полей не больше двух: «соседнее» — другое видимое (или то же).
+    for (std::size_t k = 1; k <= 3; ++k) {
+        const auto i = static_cast<std::size_t>((static_cast<int>(from) + (direction * static_cast<int>(k)) + 6) % 3);
+        if (field_visible(static_cast<Field>(i))) return static_cast<Field>(i);
+    }
+    return from;
+}
+
+void FindPanel::show(FindMode mode) {
+    mode_ = mode;
+    for (std::size_t i = 0; i < 3; ++i) fields_[i]->set_visible(field_visible(static_cast<Field>(i)));
+    set_visible(true);
+    ++revision_;
+    layout();
+}
+
+std::string FindPanel::text(Field f) const {
+    std::string s = docs_[static_cast<std::size_t>(f)]->text().text();
+    return s;
+}
+
+void FindPanel::set_text(Field f, std::string_view text) {
+    Document& d = *docs_[static_cast<std::size_t>(f)];
+    suppress_ = true;
+    if (!d.text().empty()) (void)d.erase(0, d.text().size());
+    if (!text.empty()) (void)d.insert(0, text);
+    suppress_ = false;
+    field(f).controller().set_selections(SelectionSet(Selection{0, d.text().size()}));
+    if (f == Field::kFind) changed();
+}
+
+FindQuery FindPanel::query() const {
+    return FindQuery{.pattern = text(Field::kFind), .regex = regex_, .case_sensitive = case_sensitive_, .whole_word = whole_word_};
+}
+
+void FindPanel::toggle_regex() {
+    regex_ = !regex_;
+    changed();
+}
+void FindPanel::toggle_case() {
+    case_sensitive_ = !case_sensitive_;
+    changed();
+}
+void FindPanel::toggle_whole_word() {
+    whole_word_ = !whole_word_;
+    changed();
+}
+
+void FindPanel::set_status(std::string text, bool error) {
+    if (text == status_ && error == status_error_) return;
+    status_ = std::move(text);
+    status_error_ = error;
+    ++revision_;
+}
+
+render::Rect FindPanel::toggle_rect(std::size_t i) const {
+    const float cell = measurer_->cell_width();
+    const float pad = std::round(cell * 0.5F);
+    const float rh = row_height();
+    const float w = std::round(cell * kToggleCells);
+    const float h = std::round(measurer_->line_height() * 1.2F);
+    return {bounds().x + pad + (static_cast<float>(i) * (w + pad)), bounds().y + pad + std::round((rh - h) / 2), w, h};
+}
+
+void FindPanel::layout() {
+    const render::Rect& b = bounds();
+    const float cell = measurer_->cell_width();
+    const float pad = std::round(cell * 0.5F);
+    const float rh = row_height();
+    const float lh = measurer_->line_height();
+    const float input_x = toggle_rect(2).right() + pad + std::round(cell * kLabelCells);
+    const float input_w = std::max(cell * 10, b.right() - input_x - std::round(cell * kStatusCells));
+    std::size_t row = 0;
+    for (std::size_t i = 0; i < 3; ++i) {
+        if (!field_visible(static_cast<Field>(i))) continue;
+        const float top = b.y + pad + (static_cast<float>(row) * rh);
+        fields_[i]->set_bounds({input_x, top + std::round((rh - lh) / 2), input_w, lh});
+        ++row;
+    }
+}
+
+bool FindPanel::on_mouse_down(const platform::MouseButtonEvent& e) {
+    if (e.button != platform::MouseButton::Left) return false;
+    for (std::size_t i = 0; i < 3; ++i) {
+        const render::Rect r = toggle_rect(i);
+        if (e.x >= r.x && e.x < r.right() && e.y >= r.y && e.y < r.bottom()) {
+            if (i == 0) toggle_regex();
+            if (i == 1) toggle_case();
+            if (i == 2) toggle_whole_word();
+            return true;
+        }
+    }
+    return false;
+}
+
+void FindPanel::paint(PaintContext& ctx) {
+    const render::Rect& b = bounds();
+    const EditorTheme& th = ctx.theme;
+    const render::Font& font = measurer_->font();
+    const render::FontMetrics& m = font.metrics();
+    const float pad = std::round(m.cell_width * 0.5F);
+    const float rh = row_height();
+    const float border = std::max(1.0F, std::round(m.cell_width * 0.1F));
+    ctx.renderer.fill_rect(b, th.panel_background);
+    ctx.renderer.fill_rect({b.x, b.y, b.w, border}, th.panel_border);
+
+    // Переключатели: включённый — подсвечен.
+    const std::array<bool, 3> on{regex_, case_sensitive_, whole_word_};
+    for (std::size_t i = 0; i < 3; ++i) {
+        const render::Rect r = toggle_rect(i);
+        ctx.renderer.fill_rect(r, on[i] ? th.list_selected : th.panel_input_background);
+        const std::string label(kToggleLabels[i]);
+        const float w = measurer_->layout(label).width;
+        ctx.glyphs.draw_text(font, label, r.x + std::round((r.w - w) / 2), r.y + std::round(((r.h - (m.ascent + m.descent)) / 2) + m.ascent),
+                             on[i] ? th.tab_active_text : th.dim_text);
+    }
+
+    // Подписи и фон полей.
+    for (std::size_t i = 0; i < 3; ++i) {
+        if (!field_visible(static_cast<Field>(i))) continue;
+        const render::Rect& in = fields_[i]->bounds();
+        const float baseline = in.y + m.ascent;
+        ctx.glyphs.draw_text(font, std::string(kFieldLabels[i]), toggle_rect(2).right() + pad + m.cell_width, baseline, th.status_text);
+        ctx.renderer.fill_rect({in.x - pad, in.y - std::round((rh - in.h) / 2) + border, in.w + (pad * 2), rh - (border * 2)},
+                               th.panel_input_background);
+        EditorTheme input_theme = th;
+        input_theme.background = th.panel_input_background;
+        fields_[i]->view().set_theme(input_theme);
+    }
+    paint_children(ctx);
+
+    if (!status_.empty()) {
+        const render::Rect& in = fields_[0]->bounds();
+        const float x = in.right() + (pad * 3);
+        ctx.glyphs.draw_text(font, fit_text(*measurer_, status_, b.right() - x - pad), x, in.y + m.ascent,
+                             status_error_ ? th.status_error : th.status_text);
+    }
+}
+
+}  // namespace b3ed::ui

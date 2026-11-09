@@ -344,3 +344,16 @@ TEST_CASE("document: serialize streams large text and propagates sink errors") {
     CHECK(st.error().message == "disk full");
     CHECK(calls == 3);  // остановились на первой ошибке
 }
+
+TEST_CASE("document: read-only rejects edits, undo and redo") {
+    Document doc("abc", LineEnding::LF);
+    REQUIRE(doc.insert(3, "d"));
+    doc.set_read_only(true);
+    CHECK_FALSE(doc.insert(0, "x"));
+    CHECK_FALSE(doc.erase(0, 1));
+    CHECK_FALSE(doc.undo());
+    CHECK(doc.text().text() == "abcd");
+    doc.set_read_only(false);
+    CHECK(doc.undo());
+    CHECK(doc.text().text() == "abc");
+}

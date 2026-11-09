@@ -8,13 +8,14 @@
 
 namespace b3ed::app {
 
-MainLayout::MainLayout(ui::FontMeasurer& measurer)
+MainLayout::MainLayout(ui::FontMeasurer& measurer, render::GlyphCache& glyphs, ui::Clipboard& clipboard)
     : measurer_(&measurer),
       menu_bar_(add_child(std::make_unique<ui::MenuBar>(measurer))),
       sidebar_(add_child(std::make_unique<ui::TreeView>(measurer))),
       splitter_(add_child(std::make_unique<ui::Splitter>())),
       split_(add_child(std::make_unique<ui::SplitLayout>(measurer))),
-      status_(add_child(std::make_unique<ui::StatusBar>())) {
+      status_(add_child(std::make_unique<ui::StatusBar>())),
+      find_(add_child(std::make_unique<ui::FindPanel>(measurer, glyphs, clipboard))) {
     splitter_->on_drag = [this](float x, float /*y*/) { set_sidebar_width(x - bounds().x); };
     sidebar_->set_visible(false);
     splitter_->set_visible(false);
@@ -33,6 +34,11 @@ void MainLayout::set_sidebar_visible(bool visible) {
     layout();
 }
 
+void MainLayout::set_find_panel_visible(bool visible) {
+    find_->set_visible(visible);
+    layout();
+}
+
 void MainLayout::set_sidebar_width(float px) {
     sidebar_width_ = px;
     layout();
@@ -48,8 +54,10 @@ void MainLayout::layout() {
         top += mh;
     }
     const float sh = std::round(measurer_->line_height() * 1.25F);
-    const float middle_h = std::max(0.0F, b.bottom() - sh - top);
+    const float fh = find_->visible() ? find_->preferred_height() : 0;
+    const float middle_h = std::max(0.0F, b.bottom() - sh - fh - top);
     status_->set_bounds({b.x, b.bottom() - sh, b.w, sh});
+    if (find_->visible()) find_->set_bounds({b.x, b.bottom() - sh - fh, b.w, fh});
     float left = b.x;
     if (sidebar_->visible()) {
         // Ширина: не уже 10 ячеек и не шире, чем оставляет редактору 20 ячеек.

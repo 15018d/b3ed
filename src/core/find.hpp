@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#pragma once
+// Поиск «как в панели поиска»: один запрос (текст или регулярное выражение, регистр,
+// целое слово) поверх search/regex/replace. Чистые функции над снапшотом — их зовут и
+// панель поиска в файле (UI-поток), и поиск по проекту (фоновый поток).
+
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "core/regex.hpp"
+#include "core/replace.hpp"
+#include "core/result.hpp"
+
+namespace b3ed {
+
+struct FindQuery {
+    std::string pattern;
+    bool regex = false;
+    bool case_sensitive = false;
+    bool whole_word = false;
+    friend bool operator==(const FindQuery&, const FindQuery&) = default;
+};
+
+// Скомпилированный запрос (регулярка компилируется один раз). Ошибка — неверный шаблон.
+class Finder {
+public:
+    static Result<Finder> create(const FindQuery& query);
+
+    const FindQuery& query() const noexcept { return query_; }
+    // Все совпадения в range по возрастанию, не больше limit (truncated — упёрлись).
+    Result<std::vector<TextRange>> find_all(const TextSnapshot& text, TextRange range, std::size_t limit,
+                                            bool* truncated = nullptr) const;
+    // Следующее совпадение с позиции from (по кругу, если wrap); пустые совпадения пропускаются.
+    Result<std::optional<TextRange>> find_next(const TextSnapshot& text, std::size_t from, bool wrap) const;
+    Result<std::optional<TextRange>> find_prev(const TextSnapshot& text, std::size_t before, bool wrap) const;
+    // План замены совпадений в range (regex: $1, \U…\E; иначе — буквально).
+    Result<std::vector<TextReplacement>> plan_replace(const TextSnapshot& text, std::string_view replacement,
+                                                      TextRange range, std::size_t limit = kNoLimit) const;
+
+private:
+    FindQuery query_;
+    std::optional<Regex> regex_;
+};
+
+// Совпадение для списка результатов: строка (с 0), позиция в ней и текст строки.
+struct LineHit {
+    std::size_t line = 0;
+    std::size_t column = 0;  // байт от начала строки
+    std::size_t length = 0;
+    std::string line_text;   // без перевода строки; длинные — обрезаны вокруг совпадения
+    std::size_t text_offset = 0;  // где совпадение в line_text
+    friend bool operator==(const LineHit&, const LineHit&) = default;
+};
+std::vector<LineHit> line_hits(const TextSnapshot& text, const std::vector<TextRange>& matches);
+
+}  // namespace b3ed

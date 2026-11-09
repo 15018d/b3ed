@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -81,6 +82,10 @@ public:
     const Document& document() const noexcept { return *doc_; }
     const std::shared_ptr<Document>& document_ptr() const noexcept { return doc_; }
     const SelectionSet& selections() const noexcept { return sels_; }
+    // Подсветка диапазонов (совпадения поиска и т. п.): по возрастанию, не перекрываются.
+    // Правки переносят их (задетые правкой — исчезают), как курсоры других видов.
+    void set_highlights(std::vector<TextRange> ranges);
+    const std::vector<TextRange>& highlights() const noexcept { return highlights_; }
     void set_selections(SelectionSet sels);
     const EditorOptions& options() const noexcept { return options_; }
     void set_options(const EditorOptions& options);
@@ -143,6 +148,7 @@ public:
     std::size_t offset_at(float x, float y);
 
 private:
+    void map_highlights(std::span<const TextChange> changes);
     enum class DragMode { Char, Word, Line, Column };
     struct Drag {
         DragMode mode;
@@ -189,6 +195,7 @@ private:
     EditorOptions options_;
     WrapMap wrap_;
     SelectionSet sels_;
+    std::vector<TextRange> highlights_;
 
     float view_w_ = 0;
     float view_h_ = 0;

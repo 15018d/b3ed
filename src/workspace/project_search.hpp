@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#pragma once
+// Поиск по файлам (Find in Files) в фоновом потоке. Результаты приходят порциями по
+// мере нахождения (UI показывает их сразу), поиск отменяется новым запуском.
+//
+// Открытые файлы ищутся по тексту в памяти (с несохранёнными правками) — снапшоты
+// неизменяемы и безопасны для чтения из потока. Бинарные и огромные файлы пропускаются.
+
+#include <atomic>
+#include <cstddef>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "core/find.hpp"
+#include "workspace/file_filter.hpp"
+
+namespace b3ed {
+
+// Где искать (поле Where): через запятую — каталоги, шаблоны имён ("*.cpp") и
+// исключения ("-*.min.js", "-build/"). Пусто — вся папка проекта.
+struct SearchScope {
+    std::vector<std::filesystem::path> roots;  // абсолютные
+    std::vector<std::string> include;          // шаблоны имени файла (пусто — все)
+    std::vector<std::string> exclude;          // шаблоны имени файла или каталога
+    FileFilter filter;                         // исключения из настроек
+};
+// Разобрать поле Where относительно папки проекта.
+SearchScope parse_where(std::string_view where, const std::filesystem::path& project_root, FileFilter filter);
+
+struct FileHits {
+    std::filesystem::path path;
+    std::vector<LineHit> hits;
+};
+
+class ProjectSearch {
+public:
+    static constexpr std::size_t kMaxFileSize = std::size_t{32} << 20;
+    static constexpr std::size_t kMaxHits = 100000;
+
+    explicit ProjectSearch(std::function<void()> notify) : notify_(std::move(notify)) {}
+    ProjectSearch(const ProjectSearch&) = delete;
+    ProjectSearch& operator=(const ProjectSearch&) = delete;
+    ProjectSearch(ProjectSearch&&) = delete;
+    ProjectSearch& operator=(ProjectSearch&&) = delete;
+    ~ProjectSearch() { cancel(); }
+
+    struct Stats {
+        std::size_t files_searched = 0;
+        std::size_t files_matched = 0;
+        std::size_t hits = 0;
+        bool truncated = false;  // упёрлись в kMaxHits
+        bool done = false;
+    };
+
+    // open — тексты открытых файлов (путь → снапшот): ищем в них, а не на диске.
+    void start(Finder finder, SearchScope scope, std::map<std::filesystem::path, TextSnapshot> open);
+    void cancel();
+    bool running() const noexcept { return running_; }
+    // Новые результаты с прошлого вызова (UI-поток) и текущая статистика.
+    std::vector<FileHits> take(Stats* stats = nullptr);
+
+    // Поиск в одном тексте (для потока и тестов).
+    static std::vector<LineHit> search_text(const Finder& finder, const TextSnapshot& text, std::size_t limit,
+                                            bool* truncated);
+
+private:
+    void run(const Finder& finder, const SearchScope& scope, const std::map<std::filesystem::path, TextSnapshot>& open,
+             const std::atomic<bool>& cancelled, std::uint64_t generation);
+    void publish(std::uint64_t generation, FileHits hits, const Stats& stats, bool flush);
+
+    std::function<void()> notify_;
+    std::jthread worker_;
+    std::shared_ptr<std::atomic<bool>> cancelled_;
+    std::uint64_t generation_ = 0;
+    bool running_ = false;
+
+    std::mutex mutex_;
+    std::uint64_t ready_generation_ = 0;
+    std::vector<FileHits> ready_;
+    Stats stats_;
+};
+
+}  // namespace b3ed

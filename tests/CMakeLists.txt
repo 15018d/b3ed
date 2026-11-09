@@ -7,6 +7,7 @@ add_executable(b3ed_tests
   core/editing_test.cpp
   core/encoding_test.cpp
   core/line_endings_test.cpp
+  core/find_test.cpp
   core/fuzzy_test.cpp
   core/json_test.cpp
   core/log_test.cpp
@@ -23,6 +24,7 @@ add_executable(b3ed_tests
   platform/fs_test.cpp
   workspace/auto_save_test.cpp
   workspace/buffer_test.cpp
+  workspace/project_search_test.cpp
   workspace/project_tree_test.cpp
   workspace/document_file_test.cpp
 )
