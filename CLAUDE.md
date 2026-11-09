@@ -88,7 +88,7 @@ tools/e2e/run.sh build/tsan/src/app/b3ed    # e2e на TSan-сборке (дол
 
 | Что добавить | Где |
 |---|---|
-| Команда приложения | X-макрос в `src/ui/app_commands.hpp` + обработчик в `EditorApp::register_*_commands` (`src/app/gui_app.cpp`); при старте проверяется, что у каждого имени есть обработчик |
+| Команда приложения | X-макрос в `src/ui/app_commands.hpp` + обработчик в `EditorApp::register_*_commands` (`src/app/app_commands.cpp` и файлы подсистем); при старте проверяется, что у каждого имени есть обработчик |
 | Команда редактора | X-макрос в `src/ui/editor_commands.hpp` + `EditorController::execute` |
 | Настройка | схема в `src/config/builtin_settings.cpp` (ключ, умолчание, описание, ограничения; `per_language` — если относится к виду файла) + применение в `EditorApp::apply_settings` (настройки вида — через `editor_options_from_settings(..., language)`) |
 | Клавиша | `src/ui/default_keybindings.json` (позже — главнее; `"context"` — условия) |
@@ -117,6 +117,8 @@ tools/e2e/run.sh build/tsan/src/app/b3ed    # e2e на TSan-сборке (дол
   ~2 с); причина не найдена, запас времени увеличен — если повторится, расследовать.
 - Сессия (`hot_exit`): выход **не спрашивает** о несохранённом. В e2e, проверяющих вопрос при
   выходе, — `{ "hot_exit": false }`; каталог состояния e2e изолирован (`XDG_STATE_HOME`).
-- `src/app/gui_app.cpp` большой (~3,2 тыс. строк, `EditorApp`) и самый долгий шаг сборки
-  (~25 с, 73% — генерация кода): правка в нём — это 25 с ожидания. Новые подсистемы — в
-  отдельные файлы `src/app/` (см. долги в ROADMAP).
+- `EditorApp` — объявление в `src/app/editor_app.hpp`, методы — по файлам подсистем
+  (`editor_app.cpp` — цикл и события, `app_views`, `app_project`, `app_find`, `app_files`,
+  `app_commands`, `app_settings`, `app_session`). Новая подсистема (git, LSP, терминал) — свой
+  файл `src/app/app_<имя>.cpp` (+ логика без UI — в своей библиотеке): каждый файл
+  компилируется 5–8 с, правка в нём — это 7–9 с ожидания, а не полсотни.

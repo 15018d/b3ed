@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#include "app/editor_app.hpp"
+
+namespace b3ed::app {
+
+// Язык буфера для подсветки: выбранный вручную, иначе (если подсветка включена) — по
+// имени файла, первой строке и настройкам.
+std::optional<std::string_view> EditorApp::language_for(const Buffer& b) const {
+    if (!syntax_override_.contains(b.id()) && !settings_->get_bool("syntax_highlighting"))
+        return std::nullopt;
+    return detect_language(b);
+}
+
+// Id языка буфера для языковых настроек и контекста ("plain" — без языка); не зависит
+// от того, включена ли подсветка.
+std::string EditorApp::language_id(const Buffer& b) const {
+    return std::string(detect_language(b).value_or("plain"));
+}
+
+// Язык (spec) буфера: выбранный вручную или определённый по файлу.
+const syntax::LanguageSpec* EditorApp::language_spec(const Buffer& b) const {
+    const auto id = detect_language(b);
+    if (!id) return nullptr;
+    const auto& specs = syntax::Languages::builtin().specs();
+    const auto spec = std::ranges::find(specs, *id, &syntax::LanguageSpec::id);
+    return spec != specs.end() ? &*spec : nullptr;
+}
+
+std::optional<std::string_view> EditorApp::detect_language(const Buffer& b) const {
+    if (const auto it = syntax_override_.find(b.id()); it != syntax_override_.end()) {
+        if (it->second == "plain") return std::nullopt;
+        const auto& specs = syntax::Languages::builtin().specs();
+        const auto spec = std::ranges::find(specs, it->second, &syntax::LanguageSpec::id);
+        return spec != specs.end() ? std::optional(spec->id) : std::nullopt;
+    }
+    if (b.scratch()) return std::nullopt;
+    std::vector<std::pair<std::string, std::string>> associations;
+    if (const json::Object* o = settings_->get("file_associations").as_object())
+        for (const auto& [pattern, value] : *o)
+            if (const std::string* id = value.as_string()) associations.emplace_back(pattern, *id);
+    const TextSnapshot& text = b.document().text();
+    const std::string first_line = text.substr(0, std::min<std::size_t>(text.line_end(0), 256));
+    const std::filesystem::path name = b.path() ? *b.path() : std::filesystem::path(b.name());
+    return syntax::Languages::builtin().detect(name, first_line, associations);
+}
+
+// Создать/заменить/убрать подсветку буфера и раздать её всем его видам.
+void EditorApp::attach_syntax(Buffer& b) {
+    std::optional<std::string_view> id = language_for(b);
+    if (b.document().text().size() > kMaxHighlightSize) id.reset();
+    const auto it = highlighters_.find(b.id());
+    const bool same = it != highlighters_.end() && id && it->second->language().spec().id == *id;
+    if (!same) {
+        if (it != highlighters_.end()) {
+            for (ui::EditorWidget* v : views_of(b)) v->view().set_styler(nullptr);
+            highlighters_.erase(it);
+        }
+        if (id) {
+            if (const syntax::Language* lang = syntax::Languages::builtin().get(*id);
+                lang && lang->query()) {
+                auto h = std::make_unique<syntax::Highlighter>(*syntax_, *lang, b.document_ptr());
+                // Обычный файл — сразу в цвете, огромный не ждём; при восстановлении сессии
+                // ждём только видимые вкладки (restore_session).
+                if (syntax_wait_) (void)h->wait_ready(std::chrono::milliseconds(30));
+                highlighters_[b.id()] = std::move(h);
+            }
+        }
+    }
+    const auto h = highlighters_.find(b.id());
+    for (ui::EditorWidget* v : views_of(b))
+        v->view().set_styler(h != highlighters_.end() ? h->second.get() : nullptr);
+    // Сменился язык (Set Syntax, «Сохранить как» с расширением) — языковые настройки видов.
+    std::string language = language_id(b);
+    const auto [known, inserted] = languages_.try_emplace(b.id(), language);
+    if (!inserted && known->second != language) {
+        known->second = std::move(language);
+        for (ui::EditorWidget* v : views_of(b))
+            v->controller().set_options(
+                editor_options_from_settings(b.document().text(), *settings_, known->second));
+    }
+}
+
+void EditorApp::open_set_syntax() {
+    const Buffer* b = active_buffer();
+    if (!b) return;
+    ui::QuickPanelSpec spec;
+    spec.name = "set_syntax";
+    spec.placeholder = "Syntax for this file";
+    spec.items = [this, id = b->id()](std::string_view query) {
+        std::vector<ui::QuickItem> items;
+        const auto current = highlighters_.find(id);
+        const std::string_view active =
+            current != highlighters_.end() ? current->second->language().spec().id : "plain";
+        items.push_back(
+            {.id = "plain", .label = "Plain Text", .hint = active == "plain" ? "current" : ""});
+        for (const syntax::LanguageSpec& s : syntax::Languages::builtin().specs())
+            items.push_back({.id = std::string(s.id),
+                             .label = std::string(s.name),
+                             .hint = active == s.id ? "current" : ""});
+        ui::fuzzy_filter(items, query);
+        return items;
+    };
+    spec.on_accept = [this, id = b->id()](const ui::QuickItem* item, std::string_view) {
+        if (item) {
+            syntax_override_[id] = item->id;
+            if (Buffer* target = workspace_.find(id)) attach_syntax(*target);
+        }
+        return ui::QuickAccept::kClose;
+    };
+    show_quick_panel(std::move(spec));
+}
+
+float EditorApp::font_px() const {
+    const auto base = static_cast<float>(settings_->get_number("font_size"));
+    return std::max(4.0F, base + zoom_) * window_->display_scale();
+}
+
+// Применить изменившиеся настройки на лету.
+void EditorApp::apply_settings(const std::vector<std::string>& keys) {
+    const auto changed = [&](std::string_view k) {
+        return std::ranges::find(keys, k) != keys.end();
+    };
+    if (changed("font_face") || changed("font_size")) {
+        reload_font();
+        layout();
+    }
+    if (changed("text_contrast"))
+        renderer_->set_text_contrast(static_cast<float>(settings_->get_number("text_contrast")));
+    if (changed("auto_save") || changed("auto_save_delay")) configure_auto_save();
+    if (changed("syntax_highlighting") || changed("file_associations"))
+        for (const auto& b : workspace_.buffers()) attach_syntax(*b);
+    if (changed("menu_bar")) layout_->set_menu_bar_visible(settings_->get_bool("menu_bar"));
+    if (changed("sidebar_width"))
+        layout_->set_sidebar_width(static_cast<float>(settings_->get_int("sidebar_width")) *
+                                   window_->display_scale());
+    if (project_ && (changed("folder_exclude_patterns") || changed("file_exclude_patterns"))) {
+        project_->set_filter(file_filter_from_settings(*settings_));
+        index_dirty_ = true;
+    }
+    for (ui::EditorWidget* e : all_views()) {
+        if (changed("caret_blink")) e->set_caret_blink(settings_->get_bool("caret_blink"));
+        ui::EditorController& c = e->controller();
+        const Buffer* b = buffer_of(e);
+        c.set_options(editor_options_from_settings(c.document().text(), *settings_,
+                                                   b ? language_id(*b) : "plain"));
+    }
+    force_redraw_ = true;
+}
+
+std::optional<std::filesystem::path> EditorApp::config_file(std::string_view name) const {
+    if (!options_.settings_file) return std::nullopt;
+    return options_.settings_file->parent_path() / name;
+}
+
+std::optional<std::filesystem::path> EditorApp::keybindings_file() const {
+    return config_file("keybindings.json");
+}
+
+std::optional<std::filesystem::path> EditorApp::menu_file() const {
+    return config_file("menu.json");
+}
+
+// Открыть пользовательский конфиг во вкладке (нет файла — создать с подсказкой).
+void EditorApp::open_config_file(const std::optional<std::filesystem::path>& file,
+                                 std::string_view template_text) {
+    if (!file) {
+        set_status("No configuration directory (HOME / APPDATA is not set)", true);
+        return;
+    }
+    std::error_code ec;
+    if (!std::filesystem::exists(*file, ec)) {
+        std::filesystem::create_directories(file->parent_path(), ec);
+        if (auto st = fs::write_file_atomic(*file, template_text); !st) {
+            set_status(st.error().message, true);
+            return;
+        }
+    }
+    open_file(*file);
+}
+
+// Справочный текст (настройки и клавиши по умолчанию) — безымянной вкладкой.
+void EditorApp::open_text_view(std::string name, std::string_view text) {
+    for (const auto& b : workspace_.buffers()) {
+        if (!b->path() && b->name() == name) {  // уже открыт — переключиться
+            activate_existing_view(*b);
+            return;
+        }
+    }
+    Buffer& b = workspace_.new_untitled(text);
+    b.set_display_name(std::move(name));
+    open_view(b);
+}
+
+// Встроенный кеймап + пользовательский keybindings.json поверх.
+void EditorApp::load_keymap() {
+    std::vector<std::string> diags;
+    ui::Keymap k = ui::default_keymap(&registry_, &diags, &contexts_);
+    for (const auto& d : diags) B3ED_ERROR("{}", d);  // ошибка во встроенном файле — баг сборки
+    diags.clear();
+    if (const auto file = keybindings_file()) {
+        keymap_mtime_ = fs::modification_time(*file);
+        std::error_code ec;
+        if (std::filesystem::exists(*file, ec)) {
+            auto text = fs::read_file(*file);
+            const Status st =
+                text ? k.load_json(*text, fs::to_utf8(*file), &registry_, diags, &contexts_)
+                     : Status(text.error());
+            if (!st) {
+                // Синтаксическая ошибка: оставляем прежний кеймап целиком.
+                report_problem(st.error().message);
+                return;
+            }
+        }
+    }
+    keymap_ = std::move(k);
+    for (const auto& d : diags) B3ED_WARN("{}", d);
+    if (!diags.empty())
+        report_problem(diags.front() +
+                       (diags.size() > 1 ? std::format(" (+{} more)", diags.size() - 1) : ""));
+    // Подсказка пустого окна — с актуальными сочетаниями.
+    std::vector<std::string> hint;
+    for (const std::string_view cmd :
+         {"app.new_file", "app.open_file", "app.open_folder", "app.command_palette"}) {
+        const commands::CommandInfo* info = registry_.find(cmd);
+        if (const auto keys = keymap_.shortcut_for(cmd); info && keys)
+            hint.push_back(std::format("{}   {}", info->title, ui::display_keys(*keys)));
+    }
+    empty_hint_ = std::move(hint);
+    for (ui::EditorGroup* g : split_->groups()) g->set_empty_hint(empty_hint_);
+    sidebar_key_ = {};  // подсказка дерева тоже показывает сочетание
+}
+
+// Перечитать settings.json, keybindings.json и menu.json (force — без проверки времени изменения).
+void EditorApp::reload_config(bool force) {
+    if (options_.settings_file) {
+        const auto mtime = fs::modification_time(*options_.settings_file);
+        if (force || mtime != settings_mtime_) {
+            settings_mtime_ = mtime;
+            report_settings_load(settings_->load_user_file(*options_.settings_file));
+        }
+    }
+    if (const auto file = keybindings_file()) {
+        if (force || fs::modification_time(*file) != keymap_mtime_) load_keymap();
+    }
+    if (const auto file = menu_file()) {
+        const auto mtime = fs::modification_time(*file);
+        if (force || mtime != menu_mtime_) {
+            menu_mtime_ = mtime;
+            load_menu();
+        }
+    }
+    if (const auto file = project_settings_file()) {
+        const auto mtime = fs::modification_time(*file);
+        if (force || mtime != project_settings_mtime_) {
+            project_settings_mtime_ = mtime;
+            report_settings_load(settings_->load_file(config::Layer::kProject, *file));
+        }
+    }
+}
+
+void EditorApp::report_problem(const std::string& message) {
+    B3ED_WARN("{}", message);
+    set_status(message, true);
+}
+
+void EditorApp::report_settings_load(const Status& st) {
+    if (!st) {
+        report_problem(st.error().message);
+        return;
+    }
+    const auto diags = settings_->diagnostics();
+    for (const auto& d : diags) B3ED_WARN("{}", d);
+    if (!diags.empty())
+        set_status(
+            diags.front() + (diags.size() > 1 ? std::format(" (+{} more)", diags.size() - 1) : ""),
+            true);
+}
+
+}  // namespace b3ed::app

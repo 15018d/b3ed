@@ -37,7 +37,7 @@
 ```
 src/core/       b3ed_core          src/syntax/     b3ed_syntax
 src/platform/   b3ed_platform      src/ui/         b3ed_ui (+ default_keybindings.json, default_menu.json)
-  window/       b3ed_window        src/app/        исполняемый b3ed (gui_app.cpp, main_layout.cpp, main.cpp)
+  window/       b3ed_window        src/app/        исполняемый b3ed (EditorApp: editor_app.hpp + app_*.cpp)
 src/render/     b3ed_render        src/support/    подавления LSan для чужих библиотек
 src/config/     b3ed_config        tests/          doctest, по каталогу на модуль
 src/commands/   b3ed_commands      tools/e2e/      e2e: настоящий ввод через XTEST (xkeys.py, run.sh)

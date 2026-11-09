@@ -1,0 +1,451 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#include "app/editor_app.hpp"
+
+namespace b3ed::app {
+
+void EditorApp::build_widgets() {
+    auto root = std::make_unique<MainLayout>(measurer_, glyphs_, clipboard_);
+    layout_ = root.get();
+    split_ = &root->split();
+    host_ = std::make_unique<ui::WidgetHost>(std::move(root));
+    split_->on_group_created = [this](ui::EditorGroup& g) { configure_group(g); };
+    group_ = split_->groups().front();
+    configure_group(*group_);
+
+    quick_ = std::make_unique<ui::QuickPanel>(measurer_, glyphs_, clipboard_);
+    quick_->on_mouse_accept = [this] { pending_overlay_accept_ = true; };
+    popup_ = std::make_unique<ui::MenuPopup>(measurer_);
+    popup_->on_activate = [this](std::size_t) { pending_overlay_accept_ = true; };
+
+    ui::MenuBar& bar = layout_->menu_bar();
+    bar.on_click = [this](std::size_t i) {
+        menu_open_ && *menu_open_ == i ? close_overlay() : open_menu(i, false);
+    };
+    bar.on_caption_hover = [this](std::size_t i) {
+        if (menu_open_ && *menu_open_ != i) open_menu(i, false);  // открытое меню следует за мышью
+    };
+
+    ui::TreeView& tree = layout_->sidebar();
+    tree.on_toggle = [this](std::size_t i) { sidebar_toggle(i); };
+    tree.on_activate = [this](std::size_t i) { sidebar_open(i); };
+    tree.on_context_menu = [this](std::size_t, float x, float y) {
+        pending_context_menu_ = std::pair{x, y};
+    };
+    tree.on_drag = [this](std::size_t, float x, float y) {
+        layout_->sidebar().set_drop_target(tree_drop_row(x, y));
+    };
+    tree.on_drop = [this](std::size_t row, float x, float y) {
+        layout_->sidebar().set_drop_target(std::nullopt);
+        const auto target = tree_drop_row(x, y);
+        if (target) pending_tree_drop_ = std::pair{row, *target};
+    };
+}
+
+// Новая группа (сплит): заголовки вкладок, закрытие по ×, подсказка пустой группы.
+void EditorApp::configure_group(ui::EditorGroup& g) {
+    g.set_tab_provider([this](const ui::EditorWidget& e) { return tab_info(e); });
+    g.on_close_requested = [this](ui::EditorWidget& e) { close_view(e); };
+    g.on_new_requested = [this, &g] {
+        group_ = &g;
+        new_file();
+    };
+    g.on_clicked = [this, &g] { group_ = &g; };
+    g.on_tab_drag = [this](ui::EditorWidget&, float x, float y) {
+        split_->set_drop_highlight(split_->drop_target(x, y));
+    };
+    g.on_tab_drop = [this](ui::EditorWidget& view, float x, float y) {
+        split_->set_drop_highlight(std::nullopt);
+        // Перенос удаляет вид (а может, и группу) под мышью — после обработки события.
+        if (auto target = split_->drop_target(x, y))
+            pending_tab_drop_ = PendingTabDrop{&view, *target};
+    };
+    g.set_empty_hint(empty_hint_);
+}
+
+// Вкладку бросили: на полосу — на это место, в середину группы — в неё, к краю — в новый сплит.
+void EditorApp::drop_tab(ui::EditorWidget& view, const ui::TabDropTarget& target) {
+    ui::EditorGroup* source = group_of(&view);
+    const auto groups = split_->groups();
+    if (!source || !buffer_of(&view) || std::ranges::find(groups, target.group) == groups.end())
+        return;
+    if (target.split) {
+        if (target.group == source && source->editors().size() < 2)
+            return;  // единственную — некуда
+        move_view_to(view, split_->split(*target.group, *target.split));
+        return;
+    }
+    if (target.group == source) {
+        source->move(view, target.index.value_or(source->editors().size()));
+        source->activate(view);
+        group_ = source;
+        return;
+    }
+    move_view_to(view, *target.group, target.index);
+}
+
+// ---- сплиты
+std::optional<ui::SplitDirection> EditorApp::parse_direction(const json::Object& args) {
+    const json::Value* v = args.find("direction");
+    const std::string* s = v ? v->as_string() : nullptr;
+    if (!s) return std::nullopt;
+    if (*s == "left") return ui::SplitDirection::kLeft;
+    if (*s == "right") return ui::SplitDirection::kRight;
+    if (*s == "up") return ui::SplitDirection::kUp;
+    if (*s == "down") return ui::SplitDirection::kDown;
+    return std::nullopt;
+}
+
+// Новый вид показывает то же место, что исходный (курсоры, прокрутка).
+void EditorApp::copy_view_state(const ui::EditorWidget& from, ui::EditorWidget& to) {
+    to.controller().set_selections(from.controller().selections());
+    to.controller().scroll_to(from.controller().scroll_x(), from.controller().scroll_y());
+}
+
+// Разделить активную группу: в новой — второй вид того же файла (как в VS Code).
+void EditorApp::split_active(ui::SplitDirection direction) {
+    const ui::EditorWidget* source = group_->active();
+    ui::EditorGroup& created = split_->split(*group_, direction);
+    group_ = &created;
+    if (Buffer* b = buffer_of(source)) {
+        ui::EditorWidget& view = open_view(*b);
+        copy_view_state(*source, view);
+    }
+    host_->set_focus(created.active());
+}
+
+void EditorApp::focus_group(ui::EditorGroup* g) {
+    if (!g) return;
+    group_ = g;
+    host_->set_focus(g->active());  // пустая группа — фокуса нет, но новые файлы откроются в ней
+}
+
+// Перенести активную вкладку в соседнюю группу (нет соседа — создать сплит).
+void EditorApp::move_view(ui::SplitDirection direction) {
+    ui::EditorWidget* view = group_->active();
+    if (!buffer_of(view)) return;
+    ui::EditorGroup* target = split_->neighbor(*group_, direction);
+    if (!target) {
+        if (group_->editors().size() < 2) return;  // единственную вкладку переносить некуда
+        target = &split_->split(*group_, direction);
+    }
+    move_view_to(*view, *target);
+}
+
+// index — место вкладки в целевой группе (nullopt — справа от активной).
+void EditorApp::move_view_to(ui::EditorWidget& view, ui::EditorGroup& target,
+                             std::optional<std::size_t> index) {
+    Buffer* b = buffer_of(&view);
+    if (!b || group_of(&view) == &target) return;
+    group_ = &target;
+    ui::EditorWidget* moved = nullptr;
+    for (ui::EditorWidget* v : views_of(*b))
+        if (group_of(v) == &target) moved = v;  // в группе уже есть вид этого файла
+    if (moved) {
+        if (index) target.move(*moved, *index);
+        target.activate(*moved);
+    } else {
+        moved = &open_view(*b, index);
+        copy_view_state(view, *moved);
+    }
+    remove_view(view);  // буфер остаётся открытым; пустая группа закроется
+    host_->set_focus(moved);
+}
+
+// Все вкладки — в первую группу, сплиты закрываются.
+void EditorApp::join_groups() {
+    const auto groups = split_->groups();
+    ui::EditorGroup* first = groups.front();
+    for (std::size_t i = 1; i < groups.size(); ++i)
+        for (ui::EditorWidget* v : std::vector<ui::EditorWidget*>(groups[i]->editors())) {
+            bool duplicate = false;
+            for (const ui::EditorWidget* other : views_of(*buffer_of(v)))
+                duplicate |= group_of(other) == first;
+            if (duplicate) {
+                remove_view(*v);
+            } else {
+                move_view_to(*v, *first);
+            }
+        }
+    focus_group(first);
+}
+
+// Группа, в которой лежит вид (редактор — прямой ребёнок группы).
+ui::EditorGroup* EditorApp::group_of(const ui::EditorWidget* view) {
+    return view ? dynamic_cast<ui::EditorGroup*>(view->parent()) : nullptr;
+}
+
+// Все виды (вкладки) во всех группах.
+std::vector<ui::EditorWidget*> EditorApp::all_views() const {
+    std::vector<ui::EditorWidget*> out;
+    for (const ui::EditorGroup* g : split_->groups())
+        out.insert(out.end(), g->editors().begin(), g->editors().end());
+    return out;
+}
+
+void EditorApp::register_contexts() {
+    state_context_.add("overlay_visible", [this] { return json::Value(!overlay_name().empty()); });
+    state_context_.add("overlay_name", [this] { return json::Value(overlay_name()); });
+    state_context_.add("sidebar_visible",
+                       [this] { return json::Value(layout_->sidebar_visible()); });
+    state_context_.add("sidebar_has_focus",
+                       [this] { return json::Value(host_->focus() == &layout_->sidebar()); });
+    state_context_.add("folder_open", [this] { return json::Value(project_ != nullptr); });
+    state_context_.add("find_panel_visible",
+                       [this] { return json::Value(layout_->find_panel().visible()); });
+    state_context_.add("find_panel_has_focus",
+                       [this] { return json::Value(find_field().has_value()); });
+    state_context_.add("find_panel_field", [this] {
+        static constexpr std::array<std::string_view, 3> kNames{"find", "replace", "where"};
+        const auto f = find_field();
+        return json::Value(f ? std::string(kNames[static_cast<std::size_t>(*f)]) : std::string());
+    });
+    state_context_.add("find_panel_mode", [this] {
+        switch (layout_->find_panel().mode()) {
+            case ui::FindMode::kFind:
+                return json::Value("find");
+            case ui::FindMode::kReplace:
+                return json::Value("replace");
+            case ui::FindMode::kFindInFiles:
+                break;
+        }
+        return json::Value("in_files");
+    });
+    state_context_.add("find_regex",
+                       [this] { return json::Value(layout_->find_panel().query().regex); });
+    state_context_.add("find_case_sensitive", [this] {
+        return json::Value(layout_->find_panel().query().case_sensitive);
+    });
+    state_context_.add("find_whole_word",
+                       [this] { return json::Value(layout_->find_panel().query().whole_word); });
+    state_context_.add("view_is_find_results", [this] {
+        const auto* w = dynamic_cast<const ui::EditorWidget*>(host_->focus());
+        const Buffer* b = buffer_of(w);
+        return json::Value(b && b->id() == results_buffer_id_);
+    });
+    const std::vector<std::string> registered = state_context_.keys();
+    for (const std::string_view key : ui::kAppStateKeys)
+        B3ED_VERIFY_MSG(std::ranges::find(registered, key) != registered.end(),
+                        "state context key without a value");
+    B3ED_VERIFY_MSG(registered.size() == ui::kAppStateKeys.size(),
+                    "state key missing in kAppStateKeys");
+    // Порядок цепочки не важен: ключи у провайдеров не пересекаются.
+    contexts_.add(state_context_);
+    contexts_.add(editor_context_);
+    contexts_.add(language_context_);
+    contexts_.add(settings_context_);
+}
+
+std::string EditorApp::overlay_name() const {
+    if (menu_open_) return "menu";
+    if (context_menu_) return "context_menu";
+    if (quick_->is_open()) return quick_->name();
+    return {};
+}
+
+void EditorApp::layout() {
+    const render::Rect window{0, 0, static_cast<float>(window_->pixel_width()),
+                              static_cast<float>(window_->pixel_height())};
+    host_->set_bounds(window);
+    if (quick_->is_open()) quick_->place(window);
+    if (menu_open_) place_menu_popup();
+}
+
+Buffer* EditorApp::buffer_of(const ui::EditorWidget* view) const {
+    const auto it = buffer_of_.find(view);
+    return it == buffer_of_.end() ? nullptr : it->second;
+}
+
+// Редактор, к которому применяются команды editor.*: в фокусе (вкладка или поле ввода
+// быстрой панели), иначе активная вкладка; nullptr — вкладок нет.
+ui::EditorController* EditorApp::active_editor() {
+    if (auto* w = dynamic_cast<ui::EditorWidget*>(host_->focus())) return &w->controller();
+    ui::EditorWidget* active = group_->active();
+    return active ? &active->controller() : nullptr;
+}
+
+Buffer* EditorApp::active_buffer() const {
+    return buffer_of(group_->active());
+}
+
+std::vector<ui::EditorWidget*> EditorApp::views_of(const Buffer& b) const {
+    std::vector<ui::EditorWidget*> out;
+    std::ranges::copy_if(all_views(), std::back_inserter(out),
+                         [&](const ui::EditorWidget* e) { return buffer_of(e) == &b; });
+    return out;
+}
+
+// Новый вид буфера — вкладкой в активной группе (index — место; по умолчанию справа от активной).
+ui::EditorWidget& EditorApp::open_view(Buffer& b, std::optional<std::size_t> index) {
+    if (!saved_connections_.contains(b.id()))
+        saved_connections_[b.id()] =
+            b.on_saved().connect([this](const std::filesystem::path& path) { on_saved(path); });
+    auto editor = std::make_unique<ui::EditorWidget>(
+        b.document_ptr(), measurer_, clipboard_, glyphs_,
+        editor_options_from_settings(b.document().text(), *settings_, language_id(b)));
+    editor->set_caret_blink(settings_->get_bool("caret_blink"));
+    ui::EditorWidget* view = editor.get();
+    if (b.id() == results_buffer_id_) {
+        view->on_double_click = [this] { pending_goto_result_ = true; };
+        view->controller().set_highlights(results_highlights_);
+    }
+    buffer_of_[view] = &b;  // до add: группа сразу спросит заголовок вкладки
+    group_->add(std::move(editor), index);
+    attach_syntax(b);
+    return *view;
+}
+
+// Сохранён файл: settings.json и т. п. применяются сразу, дерево видит новые файлы.
+void EditorApp::on_saved(const std::filesystem::path& path) {
+    for (const auto& b : workspace_.buffers())
+        if (b->path() && *b->path() == path)
+            attach_syntax(*b);  // «Сохранить как» дало имя — язык мог появиться
+    std::error_code ec;
+    if (options_.settings_file && std::filesystem::equivalent(path, *options_.settings_file, ec))
+        reload_config(true);
+    if (const auto file = keybindings_file(); file && std::filesystem::equivalent(path, *file, ec))
+        reload_config(true);
+    if (const auto file = menu_file(); file && std::filesystem::equivalent(path, *file, ec))
+        load_menu();
+    if (const auto file = project_settings_file();
+        file && std::filesystem::equivalent(path, *file, ec))
+        reload_config(true);
+    if (project_ && !project_->reveal(path)) project_->refresh();
+}
+
+// Открыть файл (уже открытый — переключиться на его вкладку).
+void EditorApp::open_file(const std::filesystem::path& path) {
+    auto opened = workspace_.open(path);
+    if (!opened) {
+        report_problem(opened.error().message);
+        return;
+    }
+    Buffer& b = *opened->buffer;
+    if (!opened->opened && activate_existing_view(b)) return;
+    open_view(b);
+    if (!b.load_warning().empty()) report_problem(b.load_warning());
+}
+
+// Уже открыт: вид в активной группе — переключиться на него; иначе — перейти в группу,
+// где он открыт. false — видов нет.
+bool EditorApp::activate_existing_view(const Buffer& b) {
+    const auto views = views_of(b);
+    if (views.empty()) return false;
+    ui::EditorWidget* target = views.front();
+    for (ui::EditorWidget* v : views)
+        if (group_of(v) == group_) target = v;
+    activate_view(*target);
+    return true;
+}
+
+void EditorApp::activate_view(ui::EditorWidget& view) {
+    if (ui::EditorGroup* g = group_of(&view)) {
+        group_ = g;
+        g->activate(view);
+    }
+}
+
+void EditorApp::new_file() {
+    open_view(workspace_.new_untitled());
+}
+
+// Закрыть вкладку; force — без вопросов о несохранённом.
+void EditorApp::close_view(ui::EditorWidget& view, bool force) {
+    Buffer* b = buffer_of(&view);
+    if (!b) return;
+    const bool last_view = views_of(*b).size() == 1;
+    if (last_view && !force &&
+        !may_discard({b}, std::format("close:{}", b->id()), "app.close_file"))
+        return;
+    remove_view(view);
+    if (last_view) {
+        saved_connections_.erase(b->id());
+        highlighters_.erase(b->id());
+        syntax_override_.erase(b->id());
+        languages_.erase(b->id());
+        workspace_.close(*b);
+    }
+    if (!host_->focus() && !overlay_open()) host_->set_focus(group_->active());
+}
+
+void EditorApp::remove_view(ui::EditorWidget& view) {
+    if (last_focused_view_ == &view) last_focused_view_ = nullptr;
+    if (focus_before_blur_ == &view) focus_before_blur_ = nullptr;
+    if (focus_before_menu_ == &view) focus_before_menu_ = nullptr;
+    if (focus_after_quick_ == &view) focus_after_quick_ = nullptr;
+    if (last_primary_owner_ == &view.controller()) last_primary_owner_ = nullptr;
+    // Поиск помнит редактор с подсветкой совпадений: иначе update_find пишет в удалённый вид.
+    if (highlighted_editor_ == &view.controller()) highlighted_editor_ = nullptr;
+    if (find_cache_.editor == &view.controller()) find_cache_ = {};
+    if (pending_tab_drop_ && pending_tab_drop_->view == &view) pending_tab_drop_.reset();
+    ui::EditorGroup* g = group_of(&view);
+    if (!g) return;
+    (void)g->remove(view);  // активной становится последняя использованная
+    buffer_of_.erase(&view);
+    // Опустевший сплит закрывается (последняя группа остаётся всегда).
+    if (g->empty() && split_->groups().size() > 1) {
+        ui::EditorGroup* next = split_->neighbor(*g, ui::SplitDirection::kLeft);
+        if (!next) next = split_->neighbor(*g, ui::SplitDirection::kUp);
+        split_->remove(*g);
+        if (!next) next = split_->groups().front();
+        if (group_ == g) group_ = next;
+        if (!host_->focus() && !overlay_open()) host_->set_focus(next->active());
+    }
+}
+
+void EditorApp::close_all() {
+    std::vector<Buffer*> all;
+    for (const auto& b : workspace_.buffers()) all.push_back(b.get());
+    if (!may_discard(all, "close_all", "app.close_all")) return;
+    for (ui::EditorWidget* e : all_views()) close_view(*e, true);
+}
+
+// Можно ли закрыть буферы без потери правок? С автосохранением — сначала сохраняем.
+// Иначе — подтверждение повторным вызовом той же команды в течение kConfirmWindow.
+bool EditorApp::may_discard(const std::vector<Buffer*>& buffers, const std::string& what,
+                            std::string_view command) {
+    const auto now = Clock::now();
+    std::vector<const Buffer*> unsaved;
+    for (Buffer* b : buffers) {
+        if (b->is_modified() && b->auto_save().enabled() && b->path() && !b->auto_save().conflict())
+            report_auto_save(b->auto_save_now(now, composing(*b)));
+        if (b->is_modified()) unsaved.push_back(b);
+    }
+    if (unsaved.empty()) return true;
+    if (confirm_ && confirm_->what == what && now - confirm_->at <= kConfirmWindow) {
+        confirm_.reset();
+        return true;
+    }
+    confirm_ = Confirm{what, now};
+    const std::string subject = unsaved.size() == 1
+                                    ? std::format("Unsaved changes in {}", unsaved.front()->name())
+                                    : std::format("{} files have unsaved changes", unsaved.size());
+    set_status(
+        std::format("{}. Press {} again to discard them, {} to save", subject, key_hint(command),
+                    key_hint(unsaved.size() == 1 ? "app.save" : "app.save_all")),
+        true);
+    return false;
+}
+
+// Набор IME в одном из видов буфера — не сохраняем посреди композиции.
+bool EditorApp::composing(const Buffer& b) const {
+    return std::ranges::any_of(
+        views_of(b), [](const ui::EditorWidget* e) { return !e->controller().preedit().empty(); });
+}
+
+ui::TabInfo EditorApp::tab_info(const ui::EditorWidget& view) const {
+    const Buffer* b = buffer_of(&view);
+    if (!b) return {.title = "?", .detail = {}, .modified = false};
+    ui::TabInfo info{.title = b->name(), .detail = {}, .modified = b->is_modified()};
+    // Одноимённые файлы различаем по каталогу.
+    if (b->path()) {
+        const bool ambiguous = std::ranges::any_of(workspace_.buffers(), [&](const auto& other) {
+            return other.get() != b && other->name() == info.title;
+        });
+        if (ambiguous) info.detail = fs::to_utf8(b->path()->parent_path().filename());
+    }
+    return info;
+}
+
+}  // namespace b3ed::app

@@ -1,0 +1,599 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#pragma once
+// EditorApp — приложение: окно с меню, деревом проекта, вкладками, строкой состояния и
+// оверлеями. Сшивает платформу, буферы, папку проекта, дерево виджетов, кеймап, меню,
+// команды, настройки, сессию. Внутренний заголовок src/app: методы — по файлам подсистем
+// (editor_app.cpp — цикл и события, app_views — вкладки и сплиты, app_project — папка и
+// файлы, app_find — поиск и Ctrl+P, app_files — внешние изменения, диалоги, автосохранение,
+// app_commands — команды, оверлеи, меню, app_settings — настройки и подсветка,
+// app_session — сессия).
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <format>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <utility>
+
+#include "app/gui_app.hpp"
+#include "app/main_layout.hpp"
+#include "config/settings.hpp"
+#include "config/settings_file.hpp"
+#include "core/document.hpp"
+#include "core/find.hpp"
+#include "core/indent.hpp"
+#include "core/log.hpp"
+#include "core/utf8.hpp"
+#include "platform/file_watcher.hpp"
+#include "platform/fs.hpp"
+#include "platform/window/window.hpp"
+#include "render/gl.hpp"
+#include "render/png.hpp"
+#include "render/renderer.hpp"
+#include "render/text/font.hpp"
+#include "render/text/font_set.hpp"
+#include "render/text/glyph_cache.hpp"
+#include "syntax/highlighter.hpp"
+#include "ui/app_commands.hpp"
+#include "ui/contexts.hpp"
+#include "ui/editor_commands.hpp"
+#include "ui/editor_group.hpp"
+#include "ui/editor_widget.hpp"
+#include "ui/font_measurer.hpp"
+#include "ui/keymap.hpp"
+#include "ui/menu.hpp"
+#include "ui/path_picker.hpp"
+#include "ui/quick_panel.hpp"
+#include "ui/widget.hpp"
+#include "workspace/file_index.hpp"
+#include "workspace/file_ops.hpp"
+#include "workspace/project_search.hpp"
+#include "workspace/project_tree.hpp"
+#include "workspace/session.hpp"
+#include "workspace/workspace.hpp"
+
+namespace b3ed::app {
+
+using Clock = std::chrono::steady_clock;
+using namespace std::chrono_literals;
+
+constexpr auto kConfirmWindow = 3s;  // повторное нажатие подтверждает потерю правок
+constexpr std::size_t kMaxPrimarySelection = std::size_t{1} << 20;
+constexpr std::size_t kMaxRecentCommands = 20;
+// Сессия пишется в фоне не чаще, чем раз в столько после действий пользователя (и при выходе).
+constexpr auto kSessionSaveDelay = 2s;
+
+constexpr std::string_view kWelcome =
+    "b3ed — be free editor\n"
+    "\n"
+    "Usage: b3ed [file or folder...] [--font <name|path>] [--font-size <px>]\n"
+    "\n"
+    "Ctrl+Shift+P command palette · Ctrl+O open file · Ctrl+K Ctrl+O open folder · Ctrl+B side "
+    "bar\n"
+    "Ctrl+N new file · Ctrl+S save · Ctrl+Shift+S save as · Ctrl+W close · Ctrl+Tab next tab\n"
+    "Ctrl+Z / Ctrl+Shift+Z undo / redo · Ctrl+D next occurrence · Ctrl+Q quit\n";
+
+// Опции редактора из настроек для языка файла (+ определение отступов по содержимому).
+inline ui::EditorOptions editor_options_from_settings(const TextSnapshot& text,
+                                                      const config::Settings& s,
+                                                      std::string_view language) {
+    const IndentStyle configured{.use_tabs = !s.get_bool("translate_tabs_to_spaces", language),
+                                 .width = static_cast<int>(s.get_int("tab_size", language))};
+    return ui::EditorOptions{
+        .indent = s.get_bool("detect_indentation", language) ? detect_indentation(text, configured)
+                                                             : configured,
+        .auto_indent = s.get_bool("auto_indent", language),
+        .scroll_margin_lines = static_cast<float>(s.get_int("scroll_margin", language)),
+        .scroll_beyond_last_line = s.get_bool("scroll_past_end", language),
+        .word_wrap = s.get_bool("word_wrap", language),
+    };
+}
+
+inline FileFilter file_filter_from_settings(const config::Settings& s) {
+    return FileFilter{.folder_exclude = s.get_strings("folder_exclude_patterns"),
+                      .file_exclude = s.get_strings("file_exclude_patterns")};
+}
+
+// Раскладка сплитов: виджет ↔ сессия (одна и та же форма дерева).
+inline SessionLayout to_session_layout(const ui::SplitShape& shape) {
+    SessionLayout out;
+    out.row = shape.row;
+    out.weights.assign(shape.weights.begin(), shape.weights.end());
+    for (const ui::SplitShape& c : shape.children) out.children.push_back(to_session_layout(c));
+    return out;
+}
+
+inline ui::SplitShape to_split_shape(const SessionLayout& layout) {
+    ui::SplitShape out;
+    out.row = layout.row;
+    for (const double w : layout.weights) out.weights.push_back(static_cast<float>(w));
+    for (const SessionLayout& c : layout.children) out.children.push_back(to_split_shape(c));
+    return out;
+}
+
+// Время изменения файла — числом для session.json (сравнивается только с самим собой).
+inline std::optional<std::int64_t> mtime_ticks(
+    const std::optional<std::filesystem::file_time_type>& t) {
+    if (!t) return std::nullopt;
+    return static_cast<std::int64_t>(t->time_since_epoch().count());
+}
+
+// Буфер обмена ОС для редакторов.
+class PlatformClipboard final : public ui::Clipboard {
+public:
+    explicit PlatformClipboard(platform::Platform& p) noexcept : platform_(&p) {}
+    std::string text() override { return platform_->clipboard_text(); }
+    void set_text(std::string_view text) override { platform_->set_clipboard_text(text); }
+    std::string primary_text() override { return platform_->primary_selection_text(); }
+    void set_primary_text(std::string_view text) override {
+        platform_->set_primary_selection_text(text);
+    }
+
+private:
+    platform::Platform* platform_;
+};
+
+// Трассировка этапов запуска (уровень debug): цель — первый кадр < 150 мс.
+class StartupTrace {
+public:
+    void mark(std::string_view stage) {
+        const auto now = Clock::now();
+        B3ED_DEBUG("startup: {:<14} +{:6.1f} ms (total {:6.1f} ms)", stage,
+                   std::chrono::duration<double, std::milli>(now - last_).count(),
+                   std::chrono::duration<double, std::milli>(now - start_).count());
+        last_ = now;
+    }
+
+private:
+    Clock::time_point start_ = Clock::now();
+    Clock::time_point last_ = start_;
+};
+
+class EditorApp {
+public:
+    EditorApp(platform::Platform& platform, platform::Window& window, render::Renderer& renderer,
+              render::FontSet fonts, config::Settings& settings, GuiOptions options,
+              StartupTrace trace);
+    void show_error(std::string text);
+    int run();
+
+private:
+    // ================================================================ виджеты
+    void build_widgets();
+    void configure_group(ui::EditorGroup& g);
+    void drop_tab(ui::EditorWidget& view, const ui::TabDropTarget& target);
+    static std::optional<ui::SplitDirection> parse_direction(const json::Object& args);
+    static void copy_view_state(const ui::EditorWidget& from, ui::EditorWidget& to);
+    void split_active(ui::SplitDirection direction);
+    void focus_group(ui::EditorGroup* g);
+    void move_view(ui::SplitDirection direction);
+    void move_view_to(ui::EditorWidget& view, ui::EditorGroup& target,
+                      std::optional<std::size_t> index = std::nullopt);
+    void join_groups();
+    static ui::EditorGroup* group_of(const ui::EditorWidget* view);
+    std::vector<ui::EditorWidget*> all_views() const;
+    void register_contexts();
+    std::string overlay_name() const;
+    void layout();
+
+    // ================================================================ буферы и виды
+    Buffer* buffer_of(const ui::EditorWidget* view) const;
+    ui::EditorController* active_editor();
+    Buffer* active_buffer() const;
+    std::vector<ui::EditorWidget*> views_of(const Buffer& b) const;
+    ui::EditorWidget& open_view(Buffer& b, std::optional<std::size_t> index = std::nullopt);
+    void on_saved(const std::filesystem::path& path);
+    void open_file(const std::filesystem::path& path);
+    bool activate_existing_view(const Buffer& b);
+    void activate_view(ui::EditorWidget& view);
+    void new_file();
+    void close_view(ui::EditorWidget& view, bool force = false);
+    void remove_view(ui::EditorWidget& view);
+    void close_all();
+    bool may_discard(const std::vector<Buffer*>& buffers, const std::string& what,
+                     std::string_view command);
+
+    // Сочетание команды для подсказок ("Ctrl+W") или, если его нет, её заголовок.
+    std::string key_hint(std::string_view command, const json::Object& args = {}) const {
+        if (auto keys = keymap_.shortcut_for(command, args)) return ui::display_keys(*keys);
+        const commands::CommandInfo* info = registry_.find(command);
+        return info ? std::format("\"{}\"", info->title) : std::string(command);
+    }
+    bool composing(const Buffer& b) const;
+    ui::TabInfo tab_info(const ui::EditorWidget& view) const;
+
+    // ================================================================ папка проекта
+    void open_folder(const std::filesystem::path& path);
+    void close_folder();
+    static bool same_folder(const std::optional<std::filesystem::path>& a,
+                            const std::filesystem::path& b);
+    std::optional<std::filesystem::path> project_settings_file() const;
+    void set_project(const std::filesystem::path& path);
+    void clear_project();
+    ProjectTree::Node* sidebar_node(std::size_t row) const;
+    void update_sidebar();
+    void sidebar_toggle(std::size_t row);
+    void sidebar_open(std::size_t row);
+    void focus_sidebar();
+    void reveal_in_sidebar();
+
+    // ================================================================ события
+    void handle(const platform::Event& ev);
+    void on_window_focus(bool gained);
+    void on_key(const platform::KeyEvent& k);
+
+    // Выполнить команду реестра; ошибка — в статус-бар.
+    void execute(std::string_view name, const json::Object& args = {}) {
+        if (auto st = registry_.execute(name, args); !st) set_status(st.error().message, true);
+    }
+    void run_exec(std::string_view spec);
+
+    // ================================================================ команды приложения
+    static std::string_view app_command_title(std::string_view name);
+    void add_command_with_args(std::string_view name, bool requires_args, commands::Handler fn);
+
+    template <class Fn>
+    void add_command(std::string_view name, Fn fn) {
+        add_command_with_args(name, false, [fn](const json::Object&) -> Status {
+            fn();
+            return {};
+        });
+    }
+    void register_app_commands();
+    void register_file_commands();
+    void register_view_commands();
+    void register_preference_commands();
+    void register_overlay_commands();
+
+    // ================================================================ файлы и каталоги
+    std::optional<std::filesystem::path> file_target() const;
+    std::optional<std::filesystem::path> target_dir() const;
+    bool is_project_root(const std::filesystem::path& p) const;
+    void prompt_path(std::string name, std::string placeholder, const std::filesystem::path& base,
+                     const std::string& initial, std::size_t select_len, std::string verb,
+                     std::function<Status(const std::filesystem::path&)> action,
+                     std::function<void(const std::filesystem::path&)> then);
+    void reveal_path(const std::filesystem::path& p);
+    void file_new(bool folder);
+    void file_rename();
+    void file_duplicate();
+    void file_delete();
+    void confirm_delete(const std::filesystem::path& target, bool permanent);
+    void delete_path(const std::filesystem::path& target, bool permanent);
+    void copy_target_path(bool relative);
+    void find_in_folder();
+    std::optional<std::size_t> tree_drop_row(float x, float y) const;
+    void drop_tree_row(std::size_t row, std::size_t dir_row);
+    void register_file_ops_commands();
+    void register_sidebar_commands();
+    void sidebar_expand(ui::TreeView& t);
+    void sidebar_collapse(ui::TreeView& t);
+
+    // ================================================================ оверлеи
+    bool overlay_open() const;
+    void close_overlay();
+    void defer(std::function<void()> action);
+    void run_deferred();
+    void overlay_move(int delta);
+    void overlay_page(int dir);
+    void overlay_accept();
+    void show_quick_panel(ui::QuickPanelSpec spec);
+    void open_command_palette();
+
+    // ================================================================ подсветка синтаксиса
+
+    static constexpr std::size_t kMaxHighlightSize = std::size_t{32}
+                                                     << 20;  // больше — без подсветки
+    std::optional<std::string_view> language_for(const Buffer& b) const;
+    std::string language_id(const Buffer& b) const;
+    const syntax::LanguageSpec* language_spec(const Buffer& b) const;
+    std::optional<std::string_view> detect_language(const Buffer& b) const;
+    void attach_syntax(Buffer& b);
+    void open_set_syntax();
+
+    // ================================================================ поиск в файле
+
+    // Куда ведёт строка вкладки результатов Find in Files.
+    struct ResultTarget {
+        std::filesystem::path path;
+        std::size_t line = 0;
+        std::size_t column = 0;
+        std::size_t length = 0;
+    };
+
+    static constexpr std::size_t kMaxFindMatches = 10000;
+    std::optional<ui::FindPanel::Field> find_field() const;
+    ui::EditorController* find_target() const;
+    void show_find(ui::FindMode mode);
+    void close_find();
+    const Finder* compile_find();
+    void update_find(bool move_selection);
+
+    void update_find_status(std::string_view suffix = {}) {
+        ui::FindPanel& panel = layout_->find_panel();
+        const ui::EditorController* target = find_target();
+        if (find_matches_.empty()) {
+            panel.set_status(panel.query().pattern.empty() ? "" : "No results",
+                             !panel.query().pattern.empty());
+            return;
+        }
+        const std::string total =
+            std::format("{}{}", find_matches_.size(), find_truncated_ ? "+" : "");
+        std::string text = std::format("{} matches", total);
+        if (target) {
+            const Selection& s = target->selections().primary();
+            const auto it = std::ranges::find(find_matches_, TextRange{s.start(), s.end()});
+            if (it != find_matches_.end())
+                text = std::format("{} of {}", (it - find_matches_.begin()) + 1, total);
+        }
+        panel.set_status(text + std::string(suffix), false);
+    }
+    void find_step(bool forward);
+    void find_all();
+    void replace_next();
+    void replace_all();
+    void register_find_commands();
+    void step_find_field(int direction);
+
+    // ================================================================ Find in Files
+    Buffer& results_buffer();
+    static void write_results(Document& doc, std::size_t offset, std::size_t erase,
+                              std::string_view text);
+    void set_results_highlights();
+    void run_find_in_files();
+    std::string display_path(const std::filesystem::path& p) const;
+    void drain_project_search();
+    void goto_result();
+    void step_result(int direction);
+    void open_result(const ResultTarget& t);
+
+    // ---- Ctrl+P: файлы папки и открытые файлы; "имя:строка", ":строка" — строка в текущем
+    static constexpr std::size_t kMaxGotoItems = 500;
+    static std::pair<std::string_view, std::optional<std::size_t>> split_line_suffix(
+        std::string_view q);
+    std::string display_dir(const std::filesystem::path& file) const;
+    void open_goto_file(std::string_view initial);
+    std::vector<ui::QuickItem> goto_items(std::string_view query) const;
+    void goto_line(std::size_t line);
+    void process_file_changes();
+    void check_external_change(Buffer& b);
+    void revert_file();
+    void update_watches();
+    std::filesystem::path dialog_start_dir() const;
+    static platform::FileDialogKind native_kind(ui::PathPickerMode mode);
+    static std::string suggested_name(ui::PathPickerMode mode, const Buffer* b);
+    void show_file_dialog(ui::PathPickerMode mode);
+    void show_builtin_dialog(ui::PathPickerMode mode, const std::filesystem::path& start,
+                             const std::string& suggested, std::uint64_t buffer_id);
+    void on_file_dialog(const platform::FileDialogEvent& r);
+    void dialog_result(ui::PathPickerMode mode, std::uint64_t buffer_id,
+                       const std::vector<std::filesystem::path>& paths);
+    void load_menu();
+    std::vector<ui::MenuRow> menu_rows(const ui::MenuItem& menu,
+                                       const ui::ContextProvider* contexts = nullptr) const;
+    void place_menu_popup();
+    void open_menu(std::size_t index, bool select_first);
+    void step_menu(int delta);
+    void activate_menu_item();
+    void open_context_menu(std::string_view id, float x, float y);
+
+    // ================================================================ цикл
+    void after_events();
+    std::optional<std::chrono::milliseconds> next_timeout() const;
+    void on_timers();
+    bool needs_redraw() const;
+
+    // ================================================================ автосохранение
+    void configure_auto_save();
+    void report_auto_save(const Buffer::AutoSaveOutcome& outcome);
+    bool write_setting(std::string_view key, const json::Value& value);
+    void toggle_auto_save();
+
+    // ================================================================ настройки
+    float font_px() const;
+    void apply_settings(const std::vector<std::string>& keys);
+    std::optional<std::filesystem::path> config_file(std::string_view name) const;
+    std::optional<std::filesystem::path> keybindings_file() const;
+    std::optional<std::filesystem::path> menu_file() const;
+    void open_config_file(const std::optional<std::filesystem::path>& file,
+                          std::string_view template_text);
+    void open_text_view(std::string name, std::string_view text);
+    void load_keymap();
+    void reload_config(bool force);
+    void report_problem(const std::string& message);
+    void report_settings_load(const Status& st);
+
+    // ================================================================ сохранение, выход, масштаб
+    void save();
+    void save_as();
+    void save_all();
+    void request_quit();
+    void remember_last_session();
+
+    // ================================================================ сессия
+    void start_session(const std::optional<std::filesystem::path>& folder_arg);
+    static Result<fs::FileLock> lock_session(const std::filesystem::path& state,
+                                             const std::optional<std::filesystem::path>& folder);
+    void attach_session(const std::filesystem::path& state,
+                        const std::optional<std::filesystem::path>& folder, fs::FileLock lock);
+    void switch_session(const std::optional<std::filesystem::path>& folder);
+    void save_before_leaving();
+    void touch_session();
+    Session capture_session() const;
+    void restore_session();
+    Buffer* restore_buffer(const SessionBuffer& sb, std::vector<std::string>& changed,
+                           std::vector<std::string>& warnings);
+    void zoom(int dir);
+    void reload_font();
+    void set_status(std::string text, bool error);
+    void update_title();
+
+    // ================================================================ отрисовка
+    void update_status_bar();
+    void draw();
+    std::string for_status_bar(std::string msg) const;
+    int save_screenshot(const std::filesystem::path& path) const;
+
+    struct Confirm {
+        std::string what;  // что подтверждается: "quit", "close_all", "close:<id буфера>"
+        Clock::time_point at;
+    };
+    struct PendingDialog {
+        std::uint64_t id;
+        ui::PathPickerMode mode;
+        std::uint64_t buffer_id;  // «Сохранить как»: какой буфер
+    };
+    // Когда перестраивать строки дерева.
+    struct SidebarKey {
+        std::uint64_t revision = 0;
+        const ProjectTree* tree = nullptr;
+        std::filesystem::path active;
+        friend bool operator==(const SidebarKey&, const SidebarKey&) = default;
+    };
+
+    platform::Platform* platform_;
+    platform::Window* window_;
+    render::Renderer* renderer_;
+    render::GlyphCache glyphs_;
+    render::FontSet fonts_;
+    config::Settings* settings_;
+    Connection settings_changed_;
+    std::optional<std::filesystem::file_time_type> settings_mtime_;
+    std::optional<std::filesystem::file_time_type> project_settings_mtime_;
+    ui::FontMeasurer measurer_;
+    PlatformClipboard clipboard_;
+    GuiOptions options_;
+    ui::EditorTheme theme_;
+    float zoom_ = 0;  // Ctrl+= / Ctrl+-: поправка к font_size в логических пикселях
+
+    // Порядок важен: буферы переживают виды (виджеты держат их документы, а соединения
+    // on_saved — указатель на приложение).
+    Workspace workspace_;
+    std::unordered_map<std::uint64_t, Connection> saved_connections_;  // id буфера → on_saved
+    std::unique_ptr<ProjectTree> project_;                             // открытая папка
+    std::unique_ptr<FileIndex> index_;       // файлы папки для Ctrl+P (фоновый обход)
+    std::unique_ptr<ProjectSearch> search_;  // Find in Files (фоновый поиск)
+    // Подсветка синтаксиса: один поток разбора, подсветка на буфер (общая для его видов).
+    std::unique_ptr<syntax::SyntaxService> syntax_;
+    std::unordered_map<std::uint64_t, std::unique_ptr<syntax::Highlighter>> highlighters_;
+    std::unordered_map<std::uint64_t, std::string>
+        syntax_override_;  // Set Syntax: id языка или "plain"
+    std::unordered_map<std::uint64_t, std::string>
+        languages_;  // id буфера → язык при последнем attach_syntax
+    // ---- поиск в файле
+    std::optional<Finder> finder_;  // скомпилированный запрос панели (nullopt — пусто/ошибка)
+    std::optional<FindQuery> finder_query_;
+    std::size_t find_anchor_ = 0;  // откуда искать по мере набора
+    struct FindCache {
+        const ui::EditorController* editor = nullptr;
+        std::uint64_t version = 0;
+        std::optional<FindQuery> query;
+        friend bool operator==(const FindCache&, const FindCache&) = default;
+    };
+    FindCache find_cache_;
+    std::vector<TextRange> find_matches_;
+    bool find_truncated_ = false;
+    ui::EditorController* highlighted_editor_ = nullptr;
+    // ---- результаты Find in Files
+    std::uint64_t results_buffer_id_ = 0;
+    std::map<std::size_t, ResultTarget> result_lines_;  // строка вкладки результатов → куда вести
+    std::vector<TextRange> results_highlights_;
+    std::optional<std::size_t> result_cursor_;  // строка текущего результата (F4)
+    bool search_done_reported_ = true;
+    bool pending_goto_result_ = false;
+    bool index_dirty_ = false;  // файлы появились/исчезли — перестроить при Ctrl+P
+    std::unique_ptr<platform::FileWatcher> watcher_;
+    // Что сейчас наблюдаем: набор пересчитывается, только когда дерево или файлы изменились.
+    struct WatchKey {
+        const ProjectTree* tree = nullptr;
+        std::uint64_t revision = 0;
+        std::vector<std::filesystem::path> buffer_dirs;
+        friend bool operator==(const WatchKey&, const WatchKey&) = default;
+    };
+    WatchKey watch_key_;
+    commands::CommandRegistry registry_;
+    ui::Keymap keymap_;
+    std::optional<std::filesystem::file_time_type> keymap_mtime_;
+    std::vector<ui::MenuItem> menus_;
+    std::optional<std::filesystem::file_time_type> menu_mtime_;
+    std::unique_ptr<ui::WidgetHost> host_;
+    MainLayout* layout_ = nullptr;
+    ui::SplitLayout* split_ = nullptr;
+    ui::EditorGroup* group_ = nullptr;  // активная группа: новые файлы открываются в ней
+    std::vector<std::string> empty_hint_;
+    std::unordered_map<const ui::EditorWidget*, Buffer*> buffer_of_;  // вид (вкладка) → буфер
+    std::unique_ptr<ui::QuickPanel> quick_;                           // оверлеи
+    std::unique_ptr<ui::MenuPopup> popup_;
+    std::optional<std::size_t> menu_open_;
+    std::vector<ui::MenuItem> context_menus_;  // меню "context.*" (правая кнопка)
+    std::optional<std::size_t> context_menu_;  // открытое контекстное меню
+    std::optional<std::pair<float, float>> pending_context_menu_;  // правый щелчок по дереву
+    std::optional<std::pair<std::size_t, std::size_t>>
+        pending_tree_drop_;  // строка → строка-каталог
+    bool pending_overlay_accept_ = false;
+    std::function<void()> after_close_;
+    std::vector<std::string> recent_commands_;
+    std::optional<PendingDialog> pending_dialog_;
+    std::uint64_t dialog_id_ = 0;
+    bool native_dialogs_failed_ = false;
+    SidebarKey sidebar_key_;
+    ui::Widget* focus_before_blur_ = nullptr;
+    ui::Widget* focus_before_menu_ = nullptr;
+    ui::Widget* focus_after_quick_ = nullptr;
+    ui::EditorWidget* last_focused_view_ = nullptr;
+    // Контекст привязок: активный редактор, состояние окна, настройки (позже — язык файла).
+    ui::EditorContext editor_context_{
+        [this]() -> const ui::EditorController* { return active_editor(); }};
+    ui::LanguageContext language_context_{[this]() -> std::optional<ui::LanguageContext::Info> {
+        // Язык вкладки, к которой применяются команды (поле ввода палитры — без языка).
+        const auto* w = dynamic_cast<const ui::EditorWidget*>(host_->focus());
+        if (!w) w = group_->active();
+        if (!w) return std::nullopt;
+        const Buffer* b = buffer_of(w);
+        const syntax::LanguageSpec* spec = b ? language_spec(*b) : nullptr;
+        if (!spec) return ui::LanguageContext::Info{};
+        return ui::LanguageContext::Info{.id = std::string(spec->id),
+                                         .scope = std::string(spec->scope)};
+    }};
+    ui::SettingsContext settings_context_{*settings_};
+    ui::StateContext state_context_;
+    ui::ContextChain contexts_;
+
+    // ---- сессия (nullptr — без неё: --no-session или её ведёт другое окно)
+    std::optional<fs::FileLock> session_lock_;  // переживает писателя
+    std::unique_ptr<SessionWriter> session_;
+    std::string session_instance_;                         // префикс ключей несохранённых текстов
+    std::optional<std::filesystem::path> session_folder_;  // чья сессия (nullopt — окна без папки)
+    std::optional<Clock::time_point> session_due_;         // когда записать в фоне
+    bool syntax_wait_ = true;                              // attach_syntax ждёт первый разбор
+    struct PendingTabDrop {
+        ui::EditorWidget* view;
+        ui::TabDropTarget target;
+    };
+    std::optional<PendingTabDrop> pending_tab_drop_;
+
+    std::optional<Confirm> confirm_;
+    bool quit_ = false;
+    std::string title_;
+    std::string status_;
+    bool status_error_ = false;
+    bool force_redraw_ = true;
+    std::uint64_t drawn_revision_ = 0;
+    Selection last_primary_;
+    const ui::EditorController* last_primary_owner_ = nullptr;
+    double frame_ms_ = 0;
+    StartupTrace trace_;
+    bool first_frame_done_ = false;
+};
+
+}  // namespace b3ed::app
