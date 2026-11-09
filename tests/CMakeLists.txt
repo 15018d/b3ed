@@ -23,12 +23,14 @@ add_executable(b3ed_tests
   core/utf8_test.cpp
   lsp/lsp_test.cpp
   lsp/locations_test.cpp
+  lsp/workspace_edit_test.cpp
   platform/file_watcher_test.cpp
   platform/fs_test.cpp
   platform/process_test.cpp
   syntax/highlighter_test.cpp
   workspace/auto_save_test.cpp
   workspace/buffer_test.cpp
+  workspace/edit_batch_test.cpp
   workspace/project_search_test.cpp
   workspace/project_tree_test.cpp
   workspace/session_test.cpp

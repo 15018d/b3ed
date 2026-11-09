@@ -62,6 +62,7 @@
 #include "ui/quick_panel.hpp"
 #include "ui/widget.hpp"
 #include "workspace/file_index.hpp"
+#include "workspace/file_loader.hpp"
 #include "workspace/file_ops.hpp"
 #include "workspace/git.hpp"
 #include "workspace/project_search.hpp"
@@ -503,6 +504,12 @@ private:
     std::optional<LspTarget> lsp_target();
     void lsp_find_locations(bool references);
     void lsp_open_location(const lsp::Location& location, lsp::Encoding encoding, bool select);
+    struct Rename;
+    void lsp_rename();
+    bool rename_current(const Rename& state) const;
+    void rename_error(Rename& state, std::string message);
+    void rename_request(const std::shared_ptr<Rename>& state, std::string name);
+    void rename_poll();
     void lsp_hover();
     void lsp_goto_diagnostic(int direction);
     void lsp_show_log();
@@ -707,6 +714,8 @@ private:
         lsp_docs_;  // после серверов: соединения уходят раньше
     std::unique_ptr<ui::InfoPopup> hover_;
     bool hover_open_ = false;
+    std::weak_ptr<Rename> rename_loading_;
+    std::unique_ptr<FileLoader> rename_loader_;
     // ---- автодополнение и подсказка параметров
     struct Completion {
         std::uint64_t buffer = 0;

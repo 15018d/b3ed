@@ -424,6 +424,7 @@ void EditorApp::lsp_show_log() {
 void EditorApp::register_lsp_commands() {
     add_command("lsp.goto_definition", [this] { lsp_find_locations(false); });
     add_command("lsp.find_references", [this] { lsp_find_locations(true); });
+    add_command("lsp.rename", [this] { lsp_rename(); });
     add_command("lsp.hover", [this] { lsp_hover(); });
     add_command("lsp.next_diagnostic", [this] { lsp_goto_diagnostic(1); });
     add_command("lsp.previous_diagnostic", [this] { lsp_goto_diagnostic(-1); });

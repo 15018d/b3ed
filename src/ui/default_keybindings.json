@@ -158,6 +158,7 @@
     // ---- language servers (as in VS Code)
     { "keys": ["f12"], "command": "lsp.goto_definition" },
     { "keys": ["shift+f12"], "command": "lsp.find_references" },
+    { "keys": ["f2"], "command": "lsp.rename" },
     { "keys": ["ctrl+k", "ctrl+i"], "command": "lsp.hover" },
     { "keys": ["f8"], "command": "lsp.next_diagnostic" },
     { "keys": ["shift+f8"], "command": "lsp.previous_diagnostic" },

@@ -130,11 +130,15 @@ Status Client::start() {
                                           "parameterInformation": { "labelOffsetSupport": true },
                                           "activeParameterSupport": true }
             },
+            "rename": { "dynamicRegistration": false, "prepareSupport": true,
+                        "prepareSupportDefaultBehavior": 1, "honorsChangeAnnotations": false },
             "references": { "dynamicRegistration": false },
             "definition": { "linkSupport": true },
             "declaration": { "linkSupport": true }
         },
-        "workspace": { "workspaceFolders": true, "configuration": true },
+        "workspace": { "workspaceFolders": true, "configuration": true,
+                       "workspaceEdit": { "documentChanges": true, "resourceOperations": [],
+                                          "failureHandling": "abort", "normalizesLineEndings": true } },
         "window": { "workDoneProgress": false }
     })");
     params.set("capabilities", parsed ? *parsed : json::Value(json::Object{}));

@@ -241,6 +241,7 @@ void EditorApp::after_events() {
     git_poll();
     git_update(Clock::now());
     lsp_poll();
+    rename_poll();
     lsp_flush();
     completion_after_events();
     for (auto& [id, h] : highlighters_)
