@@ -60,6 +60,10 @@ void EditorApp::terminal_hide() {
 }
 void EditorApp::terminal_close() {
     terminal_hide();
+    // Оверлей или потеря фокуса окна могли запомнить терминал. После закрытия
+    // они должны вернуть фокус редактору, а не скрытой завершённой сессии.
+    for (auto** saved : {&focus_before_blur_, &focus_before_menu_, &focus_after_quick_})
+        if (*saved == &layout_->terminal()) *saved = group_->active();
     layout_->terminal().attach(nullptr);
     if (terminal_session_) {
         terminal_session_->close();
@@ -67,6 +71,9 @@ void EditorApp::terminal_close() {
     }
 }
 void EditorApp::terminal_poll() {
+    if (terminal_session_ && terminal_session_->finished() &&
+        terminal_session_->snapshot()->state == terminal::State::Exited)
+        terminal_close();
     if (layout_->terminal().visible()) layout_->terminal().poll();
     std::erase_if(retired_terminals_, [](const auto& session) { return session->finished(); });
 }
