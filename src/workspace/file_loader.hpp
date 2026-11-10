@@ -2,7 +2,7 @@
 // Copyright (C) 2026 The b3ed Authors
 
 #pragma once
-// Фоновая загрузка набора файлов для групповых правок. До take() буферы принадлежат
+// Фоновая загрузка набора существующих файлов. До take() буферы принадлежат
 // только потоку; в Workspace их добавляет UI. Новый запрос/отмена не ждут старого I/O.
 
 #include <atomic>
@@ -27,7 +27,8 @@ public:
         std::uint64_t sequence;
         Result<Buffers> result;
     };
-    explicit FileLoader(std::function<void()> wake);
+    enum class WarningPolicy { kReject, kAllow };
+    explicit FileLoader(std::function<void()> wake, WarningPolicy warnings = WarningPolicy::kReject);
     FileLoader(const FileLoader&) = delete;
     FileLoader& operator=(const FileLoader&) = delete;
     FileLoader(FileLoader&&) = delete;
@@ -47,6 +48,7 @@ private:
     void run(const std::stop_token& stop);
 
     std::function<void()> wake_;
+    WarningPolicy warnings_;
     std::atomic<std::uint64_t> sequence_{0};
     std::mutex mutex_;
     std::condition_variable_any cv_;

@@ -13,6 +13,9 @@
     X(OpenFolder, "app.open_folder", "Open Folder...")                                             \
     X(GotoFile, "app.goto_file", "Go to File...")                                                  \
     X(GotoLine, "app.goto_line", "Go to Line...")                                                  \
+    X(NavigateBack, "app.navigate_back", "Navigate Back")                                          \
+    X(NavigateForward, "app.navigate_forward", "Navigate Forward")                                 \
+    X(CancelNavigation, "app.cancel_navigation", "Cancel Navigation")                              \
     X(RevertFile, "app.revert_file", "Revert File")                                                \
     X(SetSyntax, "app.set_syntax", "Set Syntax...")                                                \
     X(CloseFolder, "app.close_folder", "Close Folder")                                             \
@@ -95,12 +98,12 @@
     X(SidebarContextMenu, "sidebar.context_menu", "Side Bar: Context Menu")                        \
     /* языковые серверы */                                                                         \
     X(LspGotoDefinition, "lsp.goto_definition", "Go to Definition")                                \
-    X(LspFindReferences, "lsp.find_references", "Find References")                                  \
-    X(LspFormatDocument, "lsp.format_document", "Format Document")                                  \
-    X(LspFormatSelection, "lsp.format_selection", "Format Selection")                               \
-    X(LspCancelFormatting, "lsp.cancel_formatting", "Cancel Formatting")                            \
+    X(LspFindReferences, "lsp.find_references", "Find References")                                 \
+    X(LspFormatDocument, "lsp.format_document", "Format Document")                                 \
+    X(LspFormatSelection, "lsp.format_selection", "Format Selection")                              \
+    X(LspCancelFormatting, "lsp.cancel_formatting", "Cancel Formatting")                           \
     X(LspCodeActions, "lsp.code_actions", "Code Actions...")                                       \
-    X(LspOrganizeImports, "lsp.organize_imports", "Organize Imports...")                            \
+    X(LspOrganizeImports, "lsp.organize_imports", "Organize Imports...")                           \
     X(LspRename, "lsp.rename", "Rename Symbol...")                                                 \
     X(LspHover, "lsp.hover", "Show Hover")                                                         \
     X(LspNextDiagnostic, "lsp.next_diagnostic", "Next Problem")                                    \
@@ -142,12 +145,12 @@ namespace b3ed::ui {
 // Ключи состояния окна для "context" в кеймапе и "checkbox" в меню (StateContext
 // приложения). Единый список: приложение при старте проверяет, что все заданы, а тесты
 // проверяют встроенные кеймап и меню против него.
-inline constexpr std::array<std::string_view, 17> kAppStateKeys{
+inline constexpr std::array<std::string_view, 18> kAppStateKeys{
     "overlay_visible",      "overlay_name",       "sidebar_visible",      "sidebar_has_focus",
     "folder_open",          "find_panel_visible", "find_panel_has_focus", "find_panel_field",
     "find_panel_mode",      "find_regex",         "find_case_sensitive",  "find_whole_word",
     "view_is_find_results", "completion_visible", "completion_active",    "signature_help_visible",
-    "formatting_pending",
+    "navigation_pending",   "formatting_pending",
 };
 
 }  // namespace b3ed::ui

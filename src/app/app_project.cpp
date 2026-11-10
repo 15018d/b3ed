@@ -276,6 +276,7 @@ void EditorApp::file_rename() {
         "Rename to",
         [this, from = *target](const std::filesystem::path& to) -> Status {
             if (auto st = file_ops::move(from, to); !st) return st;
+            navigation_history_.relocate(from, to);
             for (Buffer* b : workspace_.relocate(from, to)) {
                 attach_syntax(*b);
                 git_track(*b, true);

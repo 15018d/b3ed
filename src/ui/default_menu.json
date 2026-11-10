@@ -106,6 +106,9 @@
         { "caption": "Move File Down", "command": "app.move_file_to_group", "args": { "direction": "down" } },
     ] },
     { "id": "code", "caption": "Code", "children": [
+        { "command": "app.navigate_back" },
+        { "command": "app.navigate_forward" },
+        { "caption": "-" },
         { "command": "lsp.goto_definition" },
         { "command": "lsp.find_references" },
         { "command": "lsp.rename" },

@@ -445,6 +445,7 @@ tabs tab_drag_reorder '' 'r.txt s.txt t.txt' drag:210,52,5,52 sleep:0.3 ctrl+Tab
 # Управляемый LSP-сервер: дополнение, сниппеты, диапазоны, отмена, подсказки параметров.
 bash "$HERE/completion.sh" "$B3ED" || failed=1
 bash "$HERE/navigation.sh" "$B3ED" || failed=1
+bash "$HERE/history.sh" "$B3ED" || failed=1
 bash "$HERE/rename.sh" "$B3ED" || failed=1
 bash "$HERE/formatting.sh" "$B3ED" || failed=1
 bash "$HERE/code_actions.sh" "$B3ED" || failed=1

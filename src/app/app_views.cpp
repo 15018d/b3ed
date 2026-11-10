@@ -185,6 +185,7 @@ std::vector<ui::EditorWidget*> EditorApp::all_views() const {
 }
 
 void EditorApp::register_contexts() {
+    state_context_.add("navigation_pending", [this] { return json::Value(navigation_request_.has_value()); });
     state_context_.add("overlay_visible", [this] { return json::Value(!overlay_name().empty()); });
     state_context_.add("formatting_pending", [this] { return json::Value(static_cast<bool>(formatting_)); });
     state_context_.add("completion_active",
@@ -296,6 +297,12 @@ ui::EditorWidget& EditorApp::open_view(Buffer& b, std::optional<std::size_t> ind
         view->on_double_click = [this] { pending_goto_result_ = true; };
         view->controller().set_highlights(results_highlights_);
     }
+    navigation_views_[view] = next_navigation_view_++;
+    if (!navigation_connections_.contains(b.id()))
+        navigation_connections_[b.id()] = b.document().on_change().connect(
+            [this, id = b.id()](const DocumentChange& change) {
+                navigation_history_.rebase(id, change.changes, change.after);
+            });
     buffer_of_[view] = &b;  // до add: группа сразу спросит заголовок вкладки
     group_->add(std::move(editor), index);
     attach_syntax(b);
@@ -324,7 +331,10 @@ void EditorApp::on_saved(const std::filesystem::path& path) {
     if (project_ && !project_->reveal(path)) project_->refresh();
     git_request_status();
     for (const auto& b : workspace_.buffers())
-        if (b->path() && *b->path() == path) lsp_saved(*b);
+        if (b->path() && *b->path() == path) {
+            navigation_history_.set_path(b->id(), b->path());
+            lsp_saved(*b);
+        }
 }
 
 // Открыть файл (уже открытый — переключиться на его вкладку).
@@ -373,6 +383,8 @@ void EditorApp::close_view(ui::EditorWidget& view, bool force) {
         return;
     remove_view(view);
     if (last_view) {
+        navigation_history_.set_path(b->id(), b->path());
+        navigation_connections_.erase(b->id());
         saved_connections_.erase(b->id());
         highlighters_.erase(b->id());
         syntax_override_.erase(b->id());
@@ -398,6 +410,7 @@ void EditorApp::remove_view(ui::EditorWidget& view) {
     if (!g) return;
     (void)g->remove(view);  // активной становится последняя использованная
     buffer_of_.erase(&view);
+    navigation_views_.erase(&view);
     // Опустевший сплит закрывается (последняя группа остаётся всегда).
     if (g->empty() && split_->groups().size() > 1) {
         ui::EditorGroup* next = split_->neighbor(*g, ui::SplitDirection::kLeft);

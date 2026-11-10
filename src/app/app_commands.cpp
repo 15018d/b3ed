@@ -46,6 +46,9 @@ void EditorApp::register_file_commands() {
     add_command("app.close_folder", [this] { close_folder(); });
     add_command("app.goto_file", [this] { open_goto_file(""); });
     add_command("app.goto_line", [this] { open_goto_file(":"); });
+    add_command("app.navigate_back", [this] { navigate_history(false); });
+    add_command("app.navigate_forward", [this] { navigate_history(true); });
+    add_command("app.cancel_navigation", [this] { cancel_navigation(); });
     add_command("app.revert_file", [this] { revert_file(); });
     add_command("app.set_syntax", [this] { open_set_syntax(); });
     add_command("app.save", [this] { save(); });

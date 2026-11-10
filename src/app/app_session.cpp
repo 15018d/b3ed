@@ -83,6 +83,8 @@ void EditorApp::switch_session(const std::optional<std::filesystem::path>& folde
         report_problem(std::format("Cannot save the session: {}", st.error().message));
         return;
     }
+    cancel_navigation();
+    navigation_history_.clear();
     // Всё текущее уже в сессии: закрываем без вопросов.
     if (quick_->is_open() || menu_open_) close_overlay();
     if (layout_->find_panel().visible()) close_find();

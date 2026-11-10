@@ -39,6 +39,7 @@ add_executable(b3ed_tests
   workspace/document_file_test.cpp
   workspace/file_ops_test.cpp
   workspace/git_test.cpp
+  workspace/navigation_history_test.cpp
 )
 target_link_libraries(b3ed_tests PRIVATE b3ed_core b3ed_platform b3ed_workspace b3ed_config b3ed_syntax b3ed_lsp doctest::doctest)
 b3ed_set_warnings(b3ed_tests)

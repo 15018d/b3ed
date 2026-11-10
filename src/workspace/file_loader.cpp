@@ -7,8 +7,8 @@
 
 namespace b3ed {
 
-FileLoader::FileLoader(std::function<void()> wake)
-    : wake_(std::move(wake)), worker_([this](const std::stop_token& stop) { run(stop); }) {}
+FileLoader::FileLoader(std::function<void()> wake, WarningPolicy warnings)
+    : wake_(std::move(wake)), warnings_(warnings), worker_([this](const std::stop_token& stop) { run(stop); }) {}
 
 FileLoader::~FileLoader() {
     worker_.request_stop();
@@ -53,7 +53,8 @@ Result<FileLoader::Buffers> FileLoader::load(const Job& job, const std::stop_tok
         }
         auto buffer = Buffer::open(path);
         if (!buffer) return buffer.error();
-        if (!(*buffer)->load_warning().empty()) return Error{0, (*buffer)->load_warning()};
+        if (warnings_ == WarningPolicy::kReject && !(*buffer)->load_warning().empty())
+            return Error{0, (*buffer)->load_warning()};
         if ((*buffer)->disk_mtime() != before || (*buffer)->changed_on_disk())
             return Error{0, "A file changed while loading"};
         buffers.push_back(std::move(*buffer));

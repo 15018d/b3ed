@@ -155,6 +155,10 @@
     { "keys": ["enter"], "command": "find.run_in_files", "context": [{ "key": "find_panel_mode", "operand": "in_files" }, { "key": "find_panel_has_focus" }] },
     { "keys": ["enter"], "command": "find.goto_result", "context": [{ "key": "view_is_find_results" }] },
 
+    { "keys": ["alt+left"], "command": "app.navigate_back" },
+    { "keys": ["alt+right"], "command": "app.navigate_forward" },
+    { "keys": ["escape"], "command": "app.cancel_navigation", "context": [{ "key": "navigation_pending" }] },
+
     // ---- language servers (as in VS Code)
     { "keys": ["f12"], "command": "lsp.goto_definition" },
     { "keys": ["shift+f12"], "command": "lsp.find_references" },

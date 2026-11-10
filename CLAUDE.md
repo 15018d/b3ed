@@ -62,11 +62,12 @@ run-clang-tidy -p build/debug -quiet "^$PWD/src/"   # должно быть 0 з
 
 bash tools/e2e/completion.sh                # LSP e2e с управляемым Python-сервером (без clangd)
 bash tools/e2e/navigation.sh                # ссылки, определения, отмена и UTF-16
+bash tools/e2e/history.sh                   # история переходов, закрытые файлы и правки
 bash tools/e2e/rename.sh                    # переименование, версии, конфликты, undo
 bash tools/e2e/formatting.sh                # документ/выделение, отступы, отмена и undo
 bash tools/e2e/code_actions.sh              # диагностики, resolve, команды сервера и applyEdit
 # Один сценарий: B3ED_E2E_FILTER=rename_foreign_unsaved bash tools/e2e/rename.sh
-tools/e2e/run.sh                            # e2e в изолированном Xvfb (~8 мин; можно в фоне)
+tools/e2e/run.sh                            # e2e в изолированном Xvfb (~15 мин; можно в фоне)
 tools/e2e/run.sh build/tsan/src/app/b3ed    # e2e на TSan-сборке (дольше)
 ```
 
@@ -121,6 +122,8 @@ tools/e2e/run.sh build/tsan/src/app/b3ed    # e2e на TSan-сборке (дол
 - Сравнивать итераторы одного контейнера: `keys()` возвращает вектор по значению.
 - TSan в GUI-сборке видит ложные «инверсии блокировок» внутри libX11/libGLX/libdbus —
   подавлены в `tools/sanitizers/tsan.supp` (только `deadlock:` и только для этих библиотек).
+- Параллельным GUI-прогонам нужны разные X-дисплеи: `xvfb-run -a` при одновременном
+  старте может выбрать один номер. Запускайте последовательно или задавайте разные `-n`.
 - e2e `autosave_toggle` однажды падал под сильной нагрузкой (цикл событий не просыпался
   ~2 с); причина не найдена, запас времени увеличен — если повторится, расследовать.
 - Сессия (`hot_exit`): выход **не спрашивает** о несохранённом. В e2e, проверяющих вопрос при

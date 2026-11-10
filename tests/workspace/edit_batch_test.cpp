@@ -117,3 +117,21 @@ TEST_CASE("file loader: cancellation, replacement, missing files and aliases") {
     REQUIRE(ready.result);
     CHECK(ready.result->size() == 1);
 }
+
+TEST_CASE("file loader: navigation can keep load warnings while edit loading still rejects them") {
+    test::TempDir dir;
+    const auto path = dir.path() / "binary.c";
+    std::ofstream(path, std::ios::binary).write("data\0\0\0\0", 8);
+    FileLoader strict([] {});
+    strict.submit({path});
+    CHECK_FALSE(wait(strict).result);
+    FileLoader navigation([] {}, FileLoader::WarningPolicy::kAllow);
+    navigation.submit({path});
+    auto ready = wait(navigation);
+    REQUIRE(ready.result);
+    REQUIRE(ready.result->size() == 1);
+    const Buffer& buffer = *ready.result->front();
+    CHECK_FALSE(buffer.load_warning().empty());
+    CHECK(buffer.document().text().text() == std::string("data\0\0\0\0", 8));
+    CHECK_FALSE(buffer.is_modified());
+}

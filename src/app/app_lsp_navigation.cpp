@@ -17,22 +17,20 @@ struct Locations {
     std::vector<lsp::Location> targets;
     std::uint64_t buffer = 0;
     std::uint64_t version = 0;
+    NavigationPoint origin;
 };
 
 }  // namespace
 
 void EditorApp::lsp_open_location(const lsp::Location& location, lsp::Encoding encoding,
-                                  bool select) {
-    open_file(location.path);
-    ui::EditorWidget* view = group_->active();
-    const Buffer* buffer = buffer_of(view);
-    if (!buffer || !buffer->path() || !same_file(*buffer->path(), location.path)) return;
-    const auto range = lsp::location_range(buffer->document().text(), location, encoding);
-    const Selection selection =
-        select ? Selection::range(range.start, range.end) : Selection::caret(range.start);
-    view->controller().set_selections(SelectionSet(selection));
-    view->controller().reveal_primary();
-    host_->set_focus(view);
+                                  bool select, NavigationPoint origin) {
+    NavigationRequest request;
+    request.target.path = location.path;
+    request.origin = std::move(origin);
+    request.location = location;
+    request.encoding = encoding;
+    request.select = select;
+    start_navigation(std::move(request));
 }
 
 void EditorApp::lsp_find_locations(bool references) {
@@ -50,6 +48,7 @@ void EditorApp::lsp_find_locations(bool references) {
                    false);
         return;
     }
+    cancel_navigation();
     close_popups();
     const lsp::Encoding encoding = client.encoding();
     json::Object document;
@@ -67,6 +66,9 @@ void EditorApp::lsp_find_locations(bool references) {
     const auto state = std::make_shared<Locations>();
     state->buffer = target->buffer->id();
     state->version = target->buffer->document().version();
+    const auto origin = navigation_point();
+    if (!origin) return;
+    state->origin = *origin;
     ui::QuickPanelSpec spec;
     spec.name = references ? "lsp_references" : "lsp_definitions";
     spec.placeholder = references ? "References (filter by file or position)"
@@ -100,9 +102,10 @@ void EditorApp::lsp_find_locations(bool references) {
         if (error != std::errc() || end != item->id.data() + item->id.size() ||
             index >= state->targets.size())
             return ui::QuickAccept::kKeepOpen;
-        defer([this, location = state->targets[index], encoding, references] {
-            lsp_open_location(location, encoding, references);
-        });
+        defer(
+            [this, location = state->targets[index], encoding, references, origin = state->origin] {
+                lsp_open_location(location, encoding, references, origin);
+            });
         return ui::QuickAccept::kClose;
     };
     show_quick_panel(std::move(spec));
@@ -126,7 +129,7 @@ void EditorApp::lsp_find_locations(bool references) {
             if (!references && current->targets.size() == 1) {
                 const lsp::Location location = current->targets.front();
                 close_overlay();
-                lsp_open_location(location, encoding, false);
+                lsp_open_location(location, encoding, false, current->origin);
                 return;
             }
             quick_->set_empty_text(references ? "No references found" : "No definitions found");

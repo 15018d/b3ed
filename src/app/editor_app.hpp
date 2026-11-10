@@ -62,6 +62,7 @@
 #include "ui/path_picker.hpp"
 #include "ui/quick_panel.hpp"
 #include "ui/widget.hpp"
+#include "workspace/navigation_history.hpp"
 #include "workspace/file_index.hpp"
 #include "workspace/file_loader.hpp"
 #include "workspace/file_ops.hpp"
@@ -505,7 +506,28 @@ private:
     struct LspTarget;
     std::optional<LspTarget> lsp_target();
     void lsp_find_locations(bool references);
-    void lsp_open_location(const lsp::Location& location, lsp::Encoding encoding, bool select);
+    void lsp_open_location(const lsp::Location& location, lsp::Encoding encoding, bool select,
+                           NavigationPoint origin);
+    std::optional<NavigationPoint> navigation_point() const;
+    void navigate_history(bool forward);
+    void cancel_navigation();
+    void navigation_poll();
+    struct NavigationRequest {
+        NavigationPoint target;
+        std::optional<NavigationPoint> origin;
+        std::optional<NavigationPoint> guard;
+        std::optional<lsp::Location> location;
+        lsp::Encoding encoding = lsp::Encoding::kUtf16;
+        std::optional<std::size_t> history_index;
+        bool forward = false;
+        bool select = false;
+        std::uint64_t sequence = 0;
+        std::uint64_t source_version = 0;
+    };
+    void start_navigation(NavigationRequest request);
+    bool navigation_current(const NavigationRequest& request) const;
+    void finish_navigation(NavigationRequest request, Buffer& buffer);
+    void navigation_failed(const NavigationRequest& request, const std::string& message);
     struct EditRevision {
         std::uint64_t text = 0;
         std::optional<std::int64_t> lsp;
@@ -606,6 +628,12 @@ private:
     // Порядок важен: буферы переживают виды (виджеты держат их документы, а соединения
     // on_saved — указатель на приложение).
     Workspace workspace_;
+    NavigationHistory navigation_history_;
+    std::unordered_map<std::uint64_t, Connection> navigation_connections_;
+    std::unordered_map<ui::EditorWidget*, std::uint64_t> navigation_views_;
+    std::uint64_t next_navigation_view_ = 1;
+    std::optional<NavigationRequest> navigation_request_;
+    std::unique_ptr<FileLoader> navigation_loader_;
     std::unordered_map<std::uint64_t, Connection> saved_connections_;  // id буфера → on_saved
     std::unique_ptr<ProjectTree> project_;                             // открытая папка
     std::unique_ptr<FileIndex> index_;       // файлы папки для Ctrl+P (фоновый обход)
