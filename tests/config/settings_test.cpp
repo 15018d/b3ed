@@ -262,3 +262,11 @@ TEST_CASE("settings: terminal programs are user-only and scrollback is bounded")
     CHECK(settings.get_int("terminal_scrollback") == 200);
     CHECK_FALSE(settings.set(Layer::kUser, "terminal_scrollback", 10001));
 }
+
+TEST_CASE("settings: color themes are user preferences and ignore project overrides") {
+    Settings settings(builtin_schema());
+    REQUIRE(settings.set_layer_text(Layer::kUser, R"({"color_theme":"light"})", "user"));
+    REQUIRE(settings.set_layer_text(Layer::kProject, R"({"color_theme":"project.json"})", "project"));
+    CHECK(settings.get_string("color_theme") == "light");
+    CHECK(has_diag(settings, R"("color_theme" can only be set in your user settings.json)"));
+}

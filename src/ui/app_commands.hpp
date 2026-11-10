@@ -80,6 +80,8 @@
     X(ZoomOut, "app.zoom_out", "Zoom Out")                                                         \
     X(ZoomReset, "app.zoom_reset", "Reset Zoom")                                                   \
     /* настройки */                                                                                \
+    X(SelectColorTheme, "app.select_color_theme", "Preferences: Color Theme")                       \
+    X(OpenColorTheme, "app.open_color_theme", "Preferences: Color Theme File")                       \
     X(OpenSettings, "app.open_settings", "Preferences: Settings")                                  \
     X(OpenDefaultSettings, "app.open_default_settings", "Preferences: Default Settings")           \
     X(OpenProjectSettings, "app.open_project_settings", "Preferences: Project Settings")           \

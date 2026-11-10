@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#pragma once
+// Один фоновый загрузчик тем на окно. Поздний запрос заменяет ожидающий;
+// устаревший результат не публикуется. Никакого файлового I/O в paint и выборе темы.
+#include <atomic>
+#include <condition_variable>
+#include <filesystem>
+#include <functional>
+#include <mutex>
+#include <optional>
+#include <thread>
+#include <vector>
+
+#include "ui/color_theme.hpp"
+
+namespace b3ed::app {
+struct ThemeChoice {
+    std::string id;
+    std::string label;
+};
+std::optional<std::filesystem::path> color_theme_path(std::string_view id,
+                                                    const std::filesystem::path& config_dir);
+class ThemeService {
+public:
+    struct Ready {
+        std::uint64_t sequence;
+        Result<ui::ColorTheme> theme;
+        std::vector<ThemeChoice> choices;
+    };
+    explicit ThemeService(std::function<void()> wake);
+    ~ThemeService();
+    ThemeService(const ThemeService&) = delete;
+    ThemeService& operator=(const ThemeService&) = delete;
+    ThemeService(ThemeService&&) = delete;
+    ThemeService& operator=(ThemeService&&) = delete;
+    std::uint64_t submit(std::string id, std::filesystem::path config_dir);
+    std::optional<Ready> take();
+private:
+    struct Job {
+        std::uint64_t sequence;
+        std::string id;
+        std::filesystem::path config_dir;
+    };
+    void run(const std::stop_token& stop);
+    std::function<void()> wake_;
+    std::atomic<std::uint64_t> sequence_{0};
+    std::mutex mutex_;
+    std::condition_variable_any condition_;
+    std::optional<Job> pending_;
+    std::optional<Ready> ready_;
+    std::jthread worker_;
+};
+}  // namespace b3ed::app

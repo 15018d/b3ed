@@ -2,6 +2,7 @@
 # UI: логика и отрисовка виджетов. Логика (контроллер, раскладка, кеймап) не зависит
 # от GPU — тестируется без окна; FontMeasurer и отрисовка используют b3ed_render.
 add_library(b3ed_ui STATIC
+  color_theme.cpp
   completion_popup.cpp
   contexts.cpp
   editor_commands.cpp
@@ -30,3 +31,6 @@ target_link_libraries(b3ed_ui PUBLIC b3ed_terminal b3ed_core b3ed_render b3ed_co
 b3ed_embed_text(b3ed_ui default_keybindings.json default_keybindings)
 b3ed_embed_text(b3ed_ui default_menu.json default_menu)
 b3ed_set_warnings(b3ed_ui)
+
+b3ed_embed_text(b3ed_ui themes/dark.json dark_color_theme)
+b3ed_embed_text(b3ed_ui themes/light.json light_color_theme)

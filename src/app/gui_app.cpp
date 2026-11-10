@@ -24,6 +24,11 @@ int run_gui(const GuiOptions& options) {
     if (!opts.settings_file) {
         if (const auto dir = fs::config_dir()) opts.settings_file = *dir / "settings.json";
     }
+    if (opts.settings_file) {
+        std::error_code error;
+        const auto absolute = std::filesystem::absolute(*opts.settings_file, error);
+        if (!error) opts.settings_file = absolute.lexically_normal();
+    }
     std::string settings_problem;
     if (opts.settings_file) {
         if (auto st = settings.load_user_file(*opts.settings_file); !st)
@@ -60,6 +65,10 @@ int run_gui(const GuiOptions& options) {
         return 1;
     }
     trace.mark("platform");
+    // JSON темы и каталог читаются параллельно с созданием окна и шрифтов.
+    ThemeService themes([p = &*platform] { p->wake(); });
+    themes.submit(settings.get_string("color_theme"),
+                  opts.settings_file ? opts.settings_file->parent_path() : std::filesystem::path{});
     auto window = platform->create_window({.title = "b3ed", .visible = true});
     if (!window) {
         B3ED_ERROR("{}", window.error().message);
@@ -91,7 +100,7 @@ int run_gui(const GuiOptions& options) {
     }
     trace.mark("font");
     // Файлы и папка открываются в конструкторе (ошибка одного — сообщение, остальные открываются).
-    EditorApp app(*platform, *window, *renderer, std::move(*fonts), settings, opts, trace);
+    EditorApp app(*platform, *window, *renderer, std::move(*fonts), settings, opts, trace, themes);
     trace.mark("documents");
     if (!settings_problem.empty()) app.show_error(settings_problem);
     for (const auto& d : settings.diagnostics()) B3ED_WARN("{}", d);

@@ -11,6 +11,10 @@ namespace b3ed::config {
 const SettingsSchema& builtin_schema() {
     static const SettingsSchema schema = [] {
         SettingsSchema s;
+        s.add({.key = "color_theme", .default_value = "dark",
+               .description = "Color theme: dark, light, or a JSON path relative to your settings directory.\n"
+                              "Custom themes in themes/*.json appear in Preferences > Color Theme. User settings only.",
+               .user_only = true});
         // ---- шрифт и отображение
         s.add({.key = "font_face",
                .default_value = "monospace",

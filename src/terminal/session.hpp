@@ -31,6 +31,7 @@ public:
     bool key(const Input& key);
     void resize(int rows, int columns);
     void clear_history();
+    void set_palette(const Palette& palette);
     void close();
     bool finished() const;
     std::shared_ptr<const Snapshot> snapshot();

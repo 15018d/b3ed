@@ -15,11 +15,12 @@ struct Session::Impl {
     Impl& operator=(const Impl&) = delete;
     Impl(Impl&&) = delete;
     Impl& operator=(Impl&&) = delete;
-    enum class Kind { Text, Paste, Key, Resize, Clear, Raw, Exit };
+    enum class Kind { Text, Paste, Key, Resize, Clear, Colors, Raw, Exit };
     struct Request {
         Kind kind = Kind::Clear;
         std::string bytes = {};  // NOLINT(readability-redundant-member-init): designated init GCC
         Input input = {};        // NOLINT(readability-redundant-member-init): designated init GCC
+        Palette palette = {};  // NOLINT(readability-redundant-member-init)
         int rows = 0;
         int columns = 0;
         int exit_code = 0;
@@ -179,6 +180,9 @@ struct Session::Impl {
                         case Kind::Resize:
                             model.resize(request.rows, request.columns);
                             break;
+                        case Kind::Colors:
+                            model.set_palette(request.palette);
+                            break;
                         case Kind::Clear:
                             model.clear_history();
                             break;
@@ -238,5 +242,8 @@ std::shared_ptr<const Snapshot> Session::snapshot() {
     const std::scoped_lock lock(impl_->snapshot_mutex);
     impl_->wake_pending = false;
     return impl_->published;
+}
+void Session::set_palette(const Palette& palette) {
+    impl_->enqueue({.kind = Impl::Kind::Colors, .palette = palette});
 }
 }  // namespace b3ed::terminal

@@ -2,11 +2,12 @@
 // Copyright (C) 2026 The b3ed Authors
 
 #pragma once
-// Цвета интерфейса. TODO(фаза 4): загрузка тем из JSON, светлая тема.
+// Цвета интерфейса. Встроенные и пользовательские JSON-темы — ui/color_theme.
 
 #include <array>
 
 #include "core/text_style.hpp"
+#include "terminal/model.hpp"
 #include "render/renderer.hpp"
 
 namespace b3ed::ui {
@@ -85,6 +86,7 @@ struct EditorTheme {
     render::Color sidebar_background = render::Color::rgb(0x2B2D30);
     render::Color sidebar_text = render::Color::rgb(0xBCBEC4);
     render::Color sidebar_selected_inactive = render::Color::rgb(0x393B40);  // выделение без фокуса
+    terminal::Palette terminal;
 };
 
 }  // namespace b3ed::ui

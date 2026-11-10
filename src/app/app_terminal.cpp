@@ -49,6 +49,7 @@ void EditorApp::terminal_open() {
             std::move(options), layout_->terminal().rows(), layout_->terminal().columns(),
             static_cast<std::size_t>(settings_->get_int("terminal_scrollback")),
             [p = platform_] { p->wake(); });
+        terminal_session_->set_palette(theme_.terminal);
         layout_->terminal().attach(terminal_session_.get());
     }
     host_->set_focus(&layout_->terminal());

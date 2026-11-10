@@ -18,6 +18,26 @@ std::uint32_t rgb(VTermScreen const* screen, VTermColor color) {
     return (std::uint32_t{color.rgb.red} << 16U) | (std::uint32_t{color.rgb.green} << 8U) |
            color.rgb.blue;
 }
+std::uint8_t default_color(const VTermColor& color) {
+    if (VTERM_COLOR_IS_DEFAULT_FG(&color)) return 1;
+    if (VTERM_COLOR_IS_DEFAULT_BG(&color)) return 2;
+    return 0;
+}
+VTermColor restore_color(std::uint32_t rgb, std::uint16_t index, std::uint8_t fallback) {
+    VTermColor color{};
+    if (index < 256) vterm_color_indexed(&color, static_cast<std::uint8_t>(index));
+    else vterm_color_rgb(&color, static_cast<std::uint8_t>(rgb >> 16U),
+                         static_cast<std::uint8_t>(rgb >> 8U), static_cast<std::uint8_t>(rgb));
+    if (fallback == 1) color.type |= VTERM_COLOR_DEFAULT_FG;
+    if (fallback == 2) color.type |= VTERM_COLOR_DEFAULT_BG;
+    return color;
+}
+std::uint32_t resolve_color(std::uint32_t rgb, std::uint16_t index, std::uint8_t fallback,
+                            const Palette& palette) {
+    if (fallback == 1) return palette.foreground;
+    if (fallback == 2) return palette.background;
+    return index < 16 ? palette.ansi[index] : rgb;
+}
 VTermKey vterm_key(Key key) {
     switch (key) {
         case Key::Enter:
@@ -56,6 +76,12 @@ VTermKey vterm_key(Key key) {
     }
 }
 }  // namespace
+std::uint32_t cell_foreground(const Cell& cell, const Palette& palette) {
+    return resolve_color(cell.foreground, cell.foreground_index, cell.foreground_default, palette);
+}
+std::uint32_t cell_background(const Cell& cell, const Palette& palette) {
+    return resolve_color(cell.background, cell.background_index, cell.background_default, palette);
+}
 std::string cell_text(const Cell& cell) {
     std::string text;
     for (const char32_t cp : cell.chars) {
@@ -119,6 +145,10 @@ struct Model::Impl {
                          : static_cast<std::uint8_t>(std::max(0, static_cast<int>(input.width)));
         cell.foreground = rgb(screen, input.fg);
         cell.background = rgb(screen, input.bg);
+        cell.foreground_default = default_color(input.fg);
+        cell.background_default = default_color(input.bg);
+        if (VTERM_COLOR_IS_INDEXED(&input.fg)) cell.foreground_index = input.fg.indexed.idx;
+        if (VTERM_COLOR_IS_INDEXED(&input.bg)) cell.background_index = input.bg.indexed.idx;
         cell.attributes = static_cast<std::uint8_t>(
             (input.attrs.bold ? 1U : 0U) | (input.attrs.underline ? 2U : 0U) |
             (input.attrs.italic ? 4U : 0U) | (input.attrs.reverse ? 8U : 0U) |
@@ -196,12 +226,8 @@ struct Model::Impl {
             destination.attrs.italic = (cell.attributes & 4U) != 0;
             destination.attrs.reverse = (cell.attributes & 8U) != 0;
             destination.attrs.strike = (cell.attributes & 16U) != 0;
-            vterm_color_rgb(&destination.fg, static_cast<std::uint8_t>(cell.foreground >> 16U),
-                            static_cast<std::uint8_t>(cell.foreground >> 8U),
-                            static_cast<std::uint8_t>(cell.foreground));
-            vterm_color_rgb(&destination.bg, static_cast<std::uint8_t>(cell.background >> 16U),
-                            static_cast<std::uint8_t>(cell.background >> 8U),
-                            static_cast<std::uint8_t>(cell.background));
+            destination.fg = restore_color(cell.foreground, cell.foreground_index, cell.foreground_default);
+            destination.bg = restore_color(cell.background, cell.background_index, cell.background_default);
         }
         self.dirty = true;
         return 1;
@@ -221,11 +247,7 @@ Model::Model(int rows, int columns, std::size_t scrollback) : impl_(std::make_un
     if (!impl_->terminal) throw std::bad_alloc();
     vterm_set_utf8(impl_->terminal, 1);
     impl_->screen = vterm_obtain_screen(impl_->terminal);
-    VTermColor foreground{};
-    VTermColor background{};
-    vterm_color_rgb(&foreground, 0xBC, 0xBE, 0xC4);
-    vterm_color_rgb(&background, 0x1E, 0x1F, 0x22);
-    vterm_screen_set_default_colors(impl_->screen, &foreground, &background);
+    set_palette(Palette{});
     vterm_screen_enable_altscreen(impl_->screen, 1);
     // Никаких OSC 52 / selection callbacks: терминал не меняет системный clipboard.
     static const VTermScreenCallbacks callbacks{
@@ -251,6 +273,18 @@ Model::Model(int rows, int columns, std::size_t scrollback) : impl_(std::make_un
     vterm_screen_reset(impl_->screen, 1);
 }
 Model::~Model() = default;
+void Model::set_palette(const Palette& palette) {
+    auto* state = vterm_obtain_state(impl_->terminal);
+    const auto foreground = restore_color(palette.foreground, 256, 0);
+    const auto background = restore_color(palette.background, 256, 0);
+    vterm_state_set_default_colors(state, &foreground, &background);
+    for (std::size_t i = 0; i < palette.ansi.size(); ++i) {
+        const auto color = restore_color(palette.ansi[i], 256, 0);
+        vterm_state_set_palette_color(state, static_cast<int>(i), &color);
+    }
+    for (auto& row : impl_->visible) row.reset();
+    impl_->dirty = true;
+}
 void Model::feed(std::string_view bytes) {
     while (!bytes.empty()) {
         const std::size_t count = vterm_input_write(impl_->terminal, bytes.data(), bytes.size());

@@ -71,6 +71,8 @@
     { "keys": ["ctrl+-"], "command": "app.zoom_out" },
     { "keys": ["ctrl+0"], "command": "app.zoom_reset" },
 
+    { "keys": ["ctrl+k", "ctrl+t"], "command": "app.select_color_theme", "context": [{ "key": "terminal_has_focus", "operand": false }] },
+
     // ---- application
     { "keys": ["ctrl+s"], "command": "app.save", "context": [{ "key": "terminal_has_focus", "operand": false }] },
     { "keys": ["ctrl+n"], "command": "app.new_file", "context": [{ "key": "terminal_has_focus", "operand": false }] },

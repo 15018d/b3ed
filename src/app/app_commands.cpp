@@ -146,6 +146,8 @@ void EditorApp::register_view_commands() {
 }
 
 void EditorApp::register_preference_commands() {
+    add_command("app.select_color_theme", [this] { select_color_theme(); });
+    add_command("app.open_color_theme", [this] { open_color_theme(); });
     add_command("app.open_settings", [this] {
         open_config_file(options_.settings_file,
                          "// b3ed settings: see Preferences > Settings — Default.\n{\n}\n");

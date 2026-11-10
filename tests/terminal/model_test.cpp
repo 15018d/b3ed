@@ -166,3 +166,41 @@ TEST_CASE("terminal model: growing restores scrollback without losing text") {
     model.resize(4, 20);
     CHECK(text(model.frame()).starts_with(before));
 }
+
+TEST_CASE("terminal model: theme changes recolor defaults and ANSI while preserving explicit RGB") {
+    Model model(2, 20);
+    model.feed("A\x1b[31mB\x1b[38;2;188;190;196mC\x1b[0m\r\nsecond\r\nthird");
+    const auto old = model.frame();
+    REQUIRE(old->lines.size() == 3);
+    const auto& row = *old->lines[0];
+    REQUIRE(row[0].foreground_default == 1);
+    REQUIRE(row[1].foreground_index == 1);
+    REQUIRE(row[2].foreground_default == 0);
+    Palette palette;
+    palette.foreground = 0x123456;
+    palette.background = 0xFFFFFF;
+    palette.ansi[1] = 0xAABBCC;
+    model.set_palette(palette);
+    CHECK(cell_foreground(row[0], palette) == 0x123456);
+    CHECK(cell_background(row[0], palette) == 0xFFFFFF);
+    CHECK(cell_foreground(row[1], palette) == 0xAABBCC);
+    CHECK(cell_foreground(row[2], palette) == 0xBCBEC4);
+    model.resize(3, 20);  // История возвращается на экран с исходными типами цветов.
+    const auto fresh = model.frame();
+    CHECK(cell_foreground((*fresh->lines[0])[0], palette) == 0x123456);
+    CHECK(cell_foreground((*fresh->lines[0])[1], palette) == 0xAABBCC);
+    CHECK(cell_foreground((*fresh->lines[0])[2], palette) == 0xBCBEC4);
+    CHECK(row[0].foreground == 0xBCBEC4);
+}
+TEST_CASE("terminal model: new output resolves the updated default and ANSI colors") {
+    Model model;
+    Palette palette;
+    palette.foreground = 0x123456;
+    palette.ansi[1] = 0xFEDCBA;
+    model.set_palette(palette);
+    model.feed("\x1b[0mA\x1b[31mB\x1b[39mC");
+    const auto frame = model.frame();
+    CHECK((*frame->lines[0])[0].foreground == 0x123456);
+    CHECK((*frame->lines[0])[1].foreground == 0xFEDCBA);
+    CHECK((*frame->lines[0])[2].foreground == 0x123456);
+}

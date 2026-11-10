@@ -267,8 +267,8 @@ render::Rect TerminalView::caret_rect() const {
 }
 void TerminalView::paint_cell(PaintContext& context, const terminal::Cell& cell,
                               render::Rect rectangle, bool selected) {
-    auto foreground = render::Color::rgb(cell.foreground);
-    auto background = render::Color::rgb(cell.background);
+    auto foreground = render::Color::rgb(terminal::cell_foreground(cell, context.theme.terminal));
+    auto background = render::Color::rgb(terminal::cell_background(cell, context.theme.terminal));
     if (cell.attributes & 8U) std::swap(foreground, background);
     context.renderer.fill_rect(rectangle, selected ? context.theme.selection : background);
     if (cell.width == 0) return;
@@ -336,14 +336,14 @@ void TerminalView::paint_cells(PaintContext& context) {
     if (!preedit_.empty() && focused() && scrollback_ == 0) {
         const auto caret = caret_rect();
         context.glyphs.draw_text(measurer_->font(), preedit_, caret.x, caret.y + (height * 0.8F),
-                                 context.theme.text);
+                                 render::Color::rgb(context.theme.terminal.foreground));
     }
 }
 void TerminalView::paint(PaintContext& context) {
     const auto& bounds = this->bounds();
     const auto area = text_area();
     context.renderer.push_clip(bounds);
-    context.renderer.fill_rect(bounds, context.theme.background);
+    context.renderer.fill_rect(bounds, render::Color::rgb(context.theme.terminal.background));
     context.renderer.fill_rect({bounds.x, bounds.y, bounds.w, area.y - bounds.y},
                                context.theme.panel_background);
     std::string title = "TERMINAL";

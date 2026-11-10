@@ -7,7 +7,7 @@ namespace b3ed::app {
 
 EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
                      render::Renderer& renderer, render::FontSet fonts, config::Settings& settings,
-                     GuiOptions options, StartupTrace trace)
+                     GuiOptions options, StartupTrace trace, ThemeService& themes)
     : platform_(&platform),
       window_(&window),
       renderer_(&renderer),
@@ -17,7 +17,9 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
       measurer_(fonts_, static_cast<int>(settings.get_int("tab_size"))),
       clipboard_(platform),
       options_(std::move(options)),
+      themes_(&themes),
       trace_(trace) {
+    theme_ = ui::builtin_color_theme(settings_->get_string("color_theme")).colors;
     build_widgets();
     // Фоновые потоки будят цикл событий через Platform::wake (потокобезопасно).
     watcher_ = std::make_unique<platform::FileWatcher>([p = platform_] { p->wake(); });
@@ -243,6 +245,7 @@ void EditorApp::after_events() {
     if (session_) {
         if (auto error = session_->take_error()) set_status("Session not saved: " + *error, true);
     }
+    poll_color_theme();
     terminal_poll();
     drain_project_search();
     git_poll();

@@ -148,6 +148,9 @@
         { "command": "terminal.close" },
     ] },
     { "id": "preferences", "caption": "Preferences", "children": [
+        { "caption": "Color Theme...", "command": "app.select_color_theme" },
+        { "caption": "Color Theme File", "command": "app.open_color_theme" },
+        { "caption": "-" },
         { "caption": "Settings", "command": "app.open_settings" },
         { "caption": "Settings — Default", "command": "app.open_default_settings" },
         { "caption": "Settings — Project", "command": "app.open_project_settings" },

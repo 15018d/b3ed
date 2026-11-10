@@ -62,6 +62,7 @@
 #include "ui/path_picker.hpp"
 #include "ui/quick_panel.hpp"
 #include "ui/widget.hpp"
+#include "app/theme_service.hpp"
 #include "workspace/navigation_history.hpp"
 #include "workspace/file_index.hpp"
 #include "workspace/file_loader.hpp"
@@ -176,7 +177,7 @@ class EditorApp {
 public:
     EditorApp(platform::Platform& platform, platform::Window& window, render::Renderer& renderer,
               render::FontSet fonts, config::Settings& settings, GuiOptions options,
-              StartupTrace trace);
+              StartupTrace trace, ThemeService& themes);
     void show_error(std::string text);
     int run();
 
@@ -272,6 +273,10 @@ private:
     void register_file_commands();
     void register_view_commands();
     void register_preference_commands();
+    void reload_color_theme();
+    void poll_color_theme();
+    void select_color_theme();
+    void open_color_theme();
     void register_overlay_commands();
 
     // ================================================================ файлы и каталоги
@@ -629,6 +634,8 @@ private:
     PlatformClipboard clipboard_;
     GuiOptions options_;
     ui::EditorTheme theme_;
+    ThemeService* themes_;
+    std::vector<ThemeChoice> theme_choices_{{"dark", "b3ed Dark"}, {"light", "b3ed Light"}};
     float zoom_ = 0;  // Ctrl+= / Ctrl+-: поправка к font_size в логических пикселях
 
     // Порядок важен: буферы переживают виды (виджеты держат их документы, а соединения
