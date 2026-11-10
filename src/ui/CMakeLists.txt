@@ -2,6 +2,8 @@
 # UI: логика и отрисовка виджетов. Логика (контроллер, раскладка, кеймап) не зависит
 # от GPU — тестируется без окна; FontMeasurer и отрисовка используют b3ed_render.
 add_library(b3ed_ui STATIC
+  file_icons.cpp
+  file_icon_painter.cpp
   color_theme.cpp
   completion_popup.cpp
   contexts.cpp
@@ -34,3 +36,8 @@ b3ed_set_warnings(b3ed_ui)
 
 b3ed_embed_text(b3ed_ui themes/dark.json dark_color_theme)
 b3ed_embed_text(b3ed_ui themes/light.json light_color_theme)
+
+b3ed_embed_text(b3ed_ui themes/file_icons.json file_icon_theme)
+b3ed_embed_text(b3ed_ui "${PROJECT_SOURCE_DIR}/resources/fonts/FONT-AWESOME-LICENSE.txt" icon_font_license)
+b3ed_embed_binary(b3ed_ui resources/fonts/fontawesome-free-6.7.2-solid.ttf icon_font
+  af19d135d3a935b3ebfbd80320716ffe1202052c5f68dc2c5f1abc57005ac605)

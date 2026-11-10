@@ -5,26 +5,34 @@
 #include "app/editor_app.hpp"
 
 namespace b3ed::app {
-void EditorApp::reload_color_theme() {
+void EditorApp::reload_themes() {
     themes_->submit(settings_->get_string("color_theme"),
-                    options_.settings_file ? options_.settings_file->parent_path() : std::filesystem::path{});
+                    options_.settings_file ? options_.settings_file->parent_path() : std::filesystem::path{},
+                    settings_->get_string("icon_theme"));
 }
-void EditorApp::poll_color_theme() {
+void EditorApp::poll_themes() {
     auto ready = themes_->take();
     if (!ready) return;
     theme_choices_ = std::move(ready->choices);
-    if (overlay_name() == "color_theme") quick_->refresh();
+    icon_theme_choices_ = std::move(ready->icon_choices);
+    if (overlay_name() == "color_theme" || overlay_name() == "icon_theme") quick_->refresh();
     if (!ready->theme) {
         report_problem(ready->theme.error().message);
-        return;
+    } else {
+        theme_ = ready->theme->colors;
+        for (auto* view : all_views()) view->view().set_theme(theme_);
+        if (terminal_session_) terminal_session_->set_palette(theme_.terminal);
     }
-    theme_ = ready->theme->colors;
-    for (auto* view : all_views()) view->view().set_theme(theme_);
-    if (terminal_session_) terminal_session_->set_palette(theme_.terminal);
+    if (!ready->icons) {
+        report_problem(ready->icons.error().message);
+    } else {
+        icon_theme_ = std::move(*ready->icons);
+        sidebar_key_ = {};
+    }
     force_redraw_ = true;
 }
 void EditorApp::select_color_theme() {
-    reload_color_theme();
+    reload_themes();
     ui::QuickPanelSpec spec;
     spec.name = "color_theme";
     spec.placeholder = "Color theme";
@@ -52,5 +60,35 @@ void EditorApp::open_color_theme() {
     open_config_file(color_theme_path(id,
         options_.settings_file ? options_.settings_file->parent_path() : std::filesystem::path{}),
         ui::builtin_color_theme_text("dark"));
+}
+void EditorApp::select_icon_theme() {
+    reload_themes();
+    ui::QuickPanelSpec spec;
+    spec.name = "icon_theme";
+    spec.placeholder = "File icon theme";
+    spec.items = [this](std::string_view query) {
+        std::vector<ui::QuickItem> items;
+        items.reserve(icon_theme_choices_.size());
+        for (const auto& choice : icon_theme_choices_)
+            items.push_back({.id = choice.id, .label = choice.label,
+                             .hint = settings_->get_string("icon_theme") == choice.id ? "current" : "",});
+        ui::fuzzy_filter(items, query);
+        return items;
+    };
+    spec.on_accept = [this](const ui::QuickItem* item, std::string_view) {
+        if (item) write_setting("icon_theme", item->id);
+        return ui::QuickAccept::kClose;
+    };
+    show_quick_panel(std::move(spec));
+}
+void EditorApp::open_icon_theme() {
+    const auto id = settings_->get_string("icon_theme");
+    if (id == "builtin" || id == "none") {
+        open_text_view("File Icon Theme — Builtin", ui::builtin_icon_theme_text());
+        return;
+    }
+    open_config_file(icon_theme_path(id,
+        options_.settings_file ? options_.settings_file->parent_path() : std::filesystem::path{}),
+        ui::builtin_icon_theme_text());
 }
 }  // namespace b3ed::app

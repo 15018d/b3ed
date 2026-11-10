@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -52,6 +53,9 @@ public:
     static constexpr int kSubpixelBins = 4;
 
     static Result<Font> load(const std::filesystem::path& path, int face_index, float size_px);
+    // Байты уже прочитаны (например, встроенный ресурс). Принимает владение;
+    // не выполняет файловый I/O и не требует установленного системного шрифта.
+    static Result<Font> from_bytes(std::string bytes, int face_index, float size_px);
 
     Font(Font&&) noexcept;
     Font& operator=(Font&&) noexcept;

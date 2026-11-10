@@ -15,6 +15,10 @@ const SettingsSchema& builtin_schema() {
                .description = "Color theme: dark, light, or a JSON path relative to your settings directory.\n"
                               "Custom themes in themes/*.json appear in Preferences > Color Theme. User settings only.",
                .user_only = true});
+        s.add({.key = "icon_theme", .default_value = "builtin",
+               .description = "Project tree file icons: builtin, none, or a JSON path relative to your settings directory.\n"
+                              "Custom themes in icon_themes/*.json appear in Preferences > File Icon Theme. User settings only.",
+               .user_only = true});
         // ---- шрифт и отображение
         s.add({.key = "font_face",
                .default_value = "monospace",

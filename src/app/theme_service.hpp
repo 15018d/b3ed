@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "ui/color_theme.hpp"
+#include "ui/file_icons.hpp"
 
 namespace b3ed::app {
 struct ThemeChoice {
@@ -22,12 +23,16 @@ struct ThemeChoice {
 };
 std::optional<std::filesystem::path> color_theme_path(std::string_view id,
                                                     const std::filesystem::path& config_dir);
+std::optional<std::filesystem::path> icon_theme_path(std::string_view id,
+                                                   const std::filesystem::path& config_dir);
 class ThemeService {
 public:
     struct Ready {
         std::uint64_t sequence;
         Result<ui::ColorTheme> theme;
         std::vector<ThemeChoice> choices;
+        Result<ui::IconTheme> icons;
+        std::vector<ThemeChoice> icon_choices;
     };
     explicit ThemeService(std::function<void()> wake);
     ~ThemeService();
@@ -35,13 +40,14 @@ public:
     ThemeService& operator=(const ThemeService&) = delete;
     ThemeService(ThemeService&&) = delete;
     ThemeService& operator=(ThemeService&&) = delete;
-    std::uint64_t submit(std::string id, std::filesystem::path config_dir);
+    std::uint64_t submit(std::string id, std::filesystem::path config_dir, std::string icons_id = "builtin");
     std::optional<Ready> take();
 private:
     struct Job {
         std::uint64_t sequence;
         std::string id;
         std::filesystem::path config_dir;
+        std::string icons_id;
     };
     void run(const std::stop_token& stop);
     std::function<void()> wake_;

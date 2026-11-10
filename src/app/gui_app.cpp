@@ -68,7 +68,8 @@ int run_gui(const GuiOptions& options) {
     // JSON темы и каталог читаются параллельно с созданием окна и шрифтов.
     ThemeService themes([p = &*platform] { p->wake(); });
     themes.submit(settings.get_string("color_theme"),
-                  opts.settings_file ? opts.settings_file->parent_path() : std::filesystem::path{});
+                  opts.settings_file ? opts.settings_file->parent_path() : std::filesystem::path{},
+                  settings.get_string("icon_theme"));
     auto window = platform->create_window({.title = "b3ed", .visible = true});
     if (!window) {
         B3ED_ERROR("{}", window.error().message);

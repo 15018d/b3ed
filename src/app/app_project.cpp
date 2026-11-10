@@ -98,7 +98,8 @@ void EditorApp::update_sidebar() {
                         .expandable = n->is_dir,
                         .expanded = n->expanded,
                         .current = !n->is_dir && !active_path.empty() && n->path == active_path,
-                        .decoration = git_decoration(n->path)});
+                        .decoration = git_decoration(n->path),
+                        .icon = icon_theme_.icon_for(n->name, n->is_dir, n->expanded),});
     }
     tree.set_rows(std::move(rows));
 }

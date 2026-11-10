@@ -44,7 +44,15 @@
         "git_conflict": "#E06C75",
         "sidebar_background": "#2B2D30",
         "sidebar_text": "#BCBEC4",
-        "sidebar_selected_inactive": "#393B40"
+        "sidebar_selected_inactive": "#393B40",
+        "icon_file": "#8C8F94",
+        "icon_folder": "#D5B778",
+        "icon_source": "#56A8F5",
+        "icon_config": "#B3AE60",
+        "icon_document": "#A1A3AB",
+        "icon_image": "#6AAB73",
+        "icon_archive": "#C77DBB",
+        "icon_binary": "#7A7E85"
     },
     "syntax": {
         "default": "#BCBEC4",

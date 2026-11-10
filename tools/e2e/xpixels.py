@@ -4,6 +4,7 @@
 """Проверка настоящих пикселей окна с фокусом через X11, без Pillow/ImageMagick.
 
 pixel x y RRGGBB — точный цвет; count x y w h RRGGBB минимум — число пикселей.
+absent x y w h RRGGBB — цвет отсутствует.
 Координаты относительно клиентской области окна, как в xkeys.py.
 """
 import ctypes as c
@@ -39,8 +40,11 @@ try:
     else:
         count = sum((x.XGetPixel(image, col, row) & 0xFFFFFF) == expected
                     for row in range(height) for col in range(width))
-        minimum = int(sys.argv[7])
-        assert count >= minimum, f"Color #{expected:06X}: {count} pixels, expected at least {minimum}"
+        if mode == "absent":
+            assert count == 0, f"Color #{expected:06X}: unexpected {count} pixels"
+        else:
+            minimum = int(sys.argv[7])
+            assert count >= minimum, f"Color #{expected:06X}: {count} pixels, expected at least {minimum}"
 finally:
     x.XDestroyImage(image)
     x.XCloseDisplay(display)

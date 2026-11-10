@@ -65,10 +65,16 @@ float Font::size() const noexcept { return impl_->size; }
 const FontMetrics& Font::metrics() const noexcept { return impl_->metrics; }
 
 Result<Font> Font::load(const std::filesystem::path& path, int face_index, float size_px) {
-    auto impl = std::make_unique<Impl>();
     auto bytes = fs::read_file(path);
     if (!bytes) return bytes.error();
-    impl->data = std::move(*bytes);
+    auto result = from_bytes(std::move(*bytes), face_index, size_px);
+    if (!result) return Error{result.error().code,
+        std::format("cannot load font '{}': {}", fs::to_utf8(path), result.error().message),};
+    return result;
+}
+Result<Font> Font::from_bytes(std::string bytes, int face_index, float size_px) {
+    auto impl = std::make_unique<Impl>();
+    impl->data = std::move(bytes);
     impl->size = size_px;
 
     // Своя FT_Library на шрифт: шрифты независимы и могут жить в разных потоках позже.
@@ -77,7 +83,7 @@ Result<Font> Font::load(const std::filesystem::path& path, int face_index, float
     if (const FT_Error err = FT_New_Memory_Face(
             impl->library, reinterpret_cast<const FT_Byte*>(impl->data.data()),
             static_cast<FT_Long>(impl->data.size()), face_index, &impl->face))
-        return Error{err, std::format("cannot load font '{}': {}", fs::to_utf8(path), ft_error(err))};
+        return Error{err, "cannot load font data: " + ft_error(err)};
     if (const FT_Error err = FT_Set_Char_Size(impl->face, 0, std::lround(size_px * 64.0F), 72, 72))
         return Error{err, "cannot set font size: " + ft_error(err)};
 
@@ -132,7 +138,7 @@ void Font::shape(std::string_view utf8, std::vector<ShapedGlyph>& out, bool* rtl
     out.reserve(n);
     for (unsigned i = 0; i < n; ++i) {
         out.push_back({info[i].codepoint, info[i].cluster, from26_6(pos[i].x_advance),
-                       from26_6(pos[i].x_offset), from26_6(pos[i].y_offset)});
+                       from26_6(pos[i].x_offset), from26_6(pos[i].y_offset),});
     }
 }
 

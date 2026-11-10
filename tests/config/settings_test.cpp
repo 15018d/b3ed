@@ -270,3 +270,12 @@ TEST_CASE("settings: color themes are user preferences and ignore project overri
     CHECK(settings.get_string("color_theme") == "light");
     CHECK(has_diag(settings, R"("color_theme" can only be set in your user settings.json)"));
 }
+
+TEST_CASE("settings: file icon theme is a user preference") {
+    Settings settings(builtin_schema());
+    CHECK(settings.get_string("icon_theme") == "builtin");
+    REQUIRE(settings.set_layer_text(Layer::kUser, R"({"icon_theme":"none"})", "user"));
+    REQUIRE(settings.set_layer_text(Layer::kProject, R"({"icon_theme":"project.json"})", "project"));
+    CHECK(settings.get_string("icon_theme") == "none");
+    CHECK(has_diag(settings, R"("icon_theme" can only be set in your user settings.json)"));
+}

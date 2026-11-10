@@ -20,6 +20,15 @@ namespace b3ed::ui {
 namespace {
 struct Member { std::string_view name; render::Color EditorTheme::*value; };
 constexpr Member kMembers[] = {
+    {"icon_file", &EditorTheme::icon_file},
+    {"icon_folder", &EditorTheme::icon_folder},
+    {"icon_source", &EditorTheme::icon_source},
+    {"icon_config", &EditorTheme::icon_config},
+    {"icon_document", &EditorTheme::icon_document},
+    {"icon_image", &EditorTheme::icon_image},
+    {"icon_archive", &EditorTheme::icon_archive},
+    {"icon_binary", &EditorTheme::icon_binary},
+
     {"background", &EditorTheme::background},
     {"gutter_background", &EditorTheme::gutter_background},
     {"line_number", &EditorTheme::line_number},

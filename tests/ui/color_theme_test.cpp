@@ -128,3 +128,52 @@ TEST_CASE("theme loader: newest request wins and oversized files are rejected") 
     REQUIRE(ready->theme);
     CHECK(ready->theme->colors.terminal.background == 0xFFFFFF);
 }
+
+TEST_CASE("theme loader: icon catalog and color errors are independent") {
+    const test::TempDir dir;
+    std::filesystem::create_directories(dir.path() / "icon_themes");
+    const auto filename = fs::from_utf8("иконки.json");
+    std::ofstream(dir.path() / "icon_themes" / filename)
+        << R"({"file_names":{"special":"image"}})";
+    Loader loader;
+    loader.service.submit("missing-color.json", dir.path(), "icon_themes/иконки.json");
+    const auto ready = loader.wait();
+    REQUIRE(ready);
+    CHECK_FALSE(ready->theme);
+    REQUIRE(ready->icons);
+    CHECK(ready->icons->icon_for("special", false, false)->symbol == BuiltinIcon::Image);
+    REQUIRE(ready->icon_choices.size() == 3);
+    CHECK(ready->icon_choices[2].id == "icon_themes/иконки.json");
+    CHECK_FALSE(icon_theme_path("builtin", dir.path()));
+    CHECK_FALSE(icon_theme_path("none", dir.path()));
+    CHECK(icon_theme_path("icon_themes/иконки.json", dir.path()) == dir.path() / "icon_themes" / filename);
+}
+TEST_CASE("theme loader: malformed icons preserve a valid color result and disabling succeeds") {
+    const test::TempDir dir;
+    std::ofstream(dir.path() / "bad-icons.json") << R"({"file":"missing"})";
+    Loader loader;
+    loader.service.submit("light", dir.path(), "bad-icons.json");
+    auto ready = loader.wait();
+    REQUIRE(ready);
+    REQUIRE(ready->theme);
+    CHECK_FALSE(ready->icons);
+    loader.service.submit("light", dir.path(), "none");
+    ready = loader.wait();
+    REQUIRE(ready);
+    REQUIRE(ready->icons);
+    CHECK_FALSE(ready->icons->enabled);
+    CHECK_FALSE(ready->icons->icon_for("a.cpp", false, false));
+}
+TEST_CASE("theme loader: latest combined color and icon request wins") {
+    const test::TempDir dir;
+    Loader loader;
+    for (int i = 0; i < 30; ++i) loader.service.submit("dark", dir.path(), "builtin");
+    const auto sequence = loader.service.submit("light", dir.path(), "none");
+    const auto ready = loader.wait();
+    REQUIRE(ready);
+    CHECK(ready->sequence == sequence);
+    REQUIRE(ready->theme);
+    REQUIRE(ready->icons);
+    CHECK(ready->theme->colors.background.r == 1);
+    CHECK_FALSE(ready->icons->enabled);
+}

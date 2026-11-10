@@ -86,6 +86,15 @@ struct EditorTheme {
     render::Color sidebar_background = render::Color::rgb(0x2B2D30);
     render::Color sidebar_text = render::Color::rgb(0xBCBEC4);
     render::Color sidebar_selected_inactive = render::Color::rgb(0x393B40);  // выделение без фокуса
+    // Цветовые роли значков дерева: независимы от статуса git у подписи.
+    render::Color icon_file = render::Color::rgb(0x8C8F94);
+    render::Color icon_folder = render::Color::rgb(0xD5B778);
+    render::Color icon_source = render::Color::rgb(0x56A8F5);
+    render::Color icon_config = render::Color::rgb(0xB3AE60);
+    render::Color icon_document = render::Color::rgb(0xA1A3AB);
+    render::Color icon_image = render::Color::rgb(0x6AAB73);
+    render::Color icon_archive = render::Color::rgb(0xC77DBB);
+    render::Color icon_binary = render::Color::rgb(0x7A7E85);
     terminal::Palette terminal;
 };
 

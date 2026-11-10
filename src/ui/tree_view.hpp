@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "ui/widget.hpp"
+#include "ui/file_icon_painter.hpp"
 
 namespace b3ed::ui {
 
@@ -30,6 +31,7 @@ struct TreeRow {
     bool expanded = false;
     bool current = false;  // открыт в активной вкладке — подсвечивается
     TreeDecoration decoration = TreeDecoration::kNone;
+    std::optional<FileIcon> icon = std::nullopt;
     friend bool operator==(const TreeRow&, const TreeRow&) = default;
 };
 
@@ -84,6 +86,8 @@ private:
 
     FontMeasurer* measurer_;
     std::vector<TreeRow> rows_;
+    bool has_icons_ = false;
+    FileIconPainter icon_painter_;
     std::vector<std::string> empty_hint_;
     std::optional<std::size_t> selected_;
     std::optional<std::size_t> hover_;

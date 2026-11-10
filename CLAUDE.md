@@ -68,6 +68,7 @@ bash tools/e2e/formatting.sh                # документ/выделени�
 bash tools/e2e/code_actions.sh              # диагностики, resolve, команды сервера и applyEdit
 bash tools/e2e/terminal.sh                  # настоящий PTY: shell, clipboard, resize, job control, idle
 bash tools/e2e/themes.sh                    # пиксели окна: темы, live reload, терминальная палитра
+bash tools/e2e/file_icons.sh                # значки дерева: правила, цвета, отключение, reload, zoom
 # Один сценарий: B3ED_E2E_FILTER=rename_foreign_unsaved bash tools/e2e/rename.sh
 tools/e2e/run.sh                            # e2e в изолированном Xvfb (~15 мин; можно в фоне)
 tools/e2e/run.sh build/tsan/src/app/b3ed    # e2e на TSan-сборке (дольше)

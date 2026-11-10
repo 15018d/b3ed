@@ -54,6 +54,7 @@ if(B3ED_BUILD_GUI)
     render/png_test.cpp
     ../src/app/theme_service.cpp
     ui/color_theme_test.cpp
+    ui/file_icons_test.cpp
     ui/completion_popup_test.cpp
     ui/contexts_test.cpp
     ui/editor_controller_test.cpp

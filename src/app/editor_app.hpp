@@ -273,10 +273,12 @@ private:
     void register_file_commands();
     void register_view_commands();
     void register_preference_commands();
-    void reload_color_theme();
-    void poll_color_theme();
+    void reload_themes();
+    void poll_themes();
     void select_color_theme();
     void open_color_theme();
+    void select_icon_theme();
+    void open_icon_theme();
     void register_overlay_commands();
 
     // ================================================================ файлы и каталоги
@@ -634,7 +636,9 @@ private:
     PlatformClipboard clipboard_;
     GuiOptions options_;
     ui::EditorTheme theme_;
+    ui::IconTheme icon_theme_;
     ThemeService* themes_;
+    std::vector<ThemeChoice> icon_theme_choices_{{"builtin", "b3ed File Icons"}, {"none", "None"}};
     std::vector<ThemeChoice> theme_choices_{{"dark", "b3ed Dark"}, {"light", "b3ed Light"}};
     float zoom_ = 0;  // Ctrl+= / Ctrl+-: поправка к font_size в логических пикселях
 

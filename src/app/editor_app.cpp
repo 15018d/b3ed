@@ -20,6 +20,8 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
       themes_(&themes),
       trace_(trace) {
     theme_ = ui::builtin_color_theme(settings_->get_string("color_theme")).colors;
+    icon_theme_ = ui::builtin_icon_theme();
+    icon_theme_.enabled = settings_->get_string("icon_theme") != "none";
     build_widgets();
     // Фоновые потоки будят цикл событий через Platform::wake (потокобезопасно).
     watcher_ = std::make_unique<platform::FileWatcher>([p = platform_] { p->wake(); });
@@ -245,7 +247,7 @@ void EditorApp::after_events() {
     if (session_) {
         if (auto error = session_->take_error()) set_status("Session not saved: " + *error, true);
     }
-    poll_color_theme();
+    poll_themes();
     terminal_poll();
     drain_project_search();
     git_poll();

@@ -146,6 +146,11 @@ void EditorApp::register_view_commands() {
 }
 
 void EditorApp::register_preference_commands() {
+    add_command("app.select_icon_theme", [this] { select_icon_theme(); });
+    add_command("app.open_icon_theme", [this] { open_icon_theme(); });
+    add_command("app.open_icon_font_license", [this] {
+        open_text_view("File Icon Font License", ui::builtin_icon_font_license());
+    });
     add_command("app.select_color_theme", [this] { select_color_theme(); });
     add_command("app.open_color_theme", [this] { open_color_theme(); });
     add_command("app.open_settings", [this] {

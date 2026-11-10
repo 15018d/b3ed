@@ -30,6 +30,7 @@ std::size_t TreeView::page_rows() const {
 void TreeView::set_rows(std::vector<TreeRow> rows) {
     if (rows == rows_) return;
     rows_ = std::move(rows);
+    has_icons_ = std::ranges::any_of(rows_, [](const TreeRow& row) { return row.icon.has_value(); });
     if (selected_ && *selected_ >= rows_.size()) selected_ = rows_.empty() ? std::nullopt : std::optional(rows_.size() - 1);
     if (hover_ && *hover_ >= rows_.size()) hover_.reset();
     if (drop_target_ && *drop_target_ >= rows_.size()) drop_target_.reset();
@@ -213,7 +214,12 @@ void TreeView::paint(PaintContext& ctx) {
         const float baseline = top + baseline_in_row;
         if (r.expandable)
             ctx.glyphs.draw_text(font, std::string(r.expanded ? kExpanded : kCollapsed), x, baseline, th.dim_text);
-        const float label_x = x + std::round(m.cell_width * 1.6F);
+        float label_x = x + std::round(m.cell_width * 1.6F);
+        if (has_icons_) {
+            const float icon_width = std::ceil(font.size() * 1.25F);
+            if (r.icon) icon_painter_.paint(ctx, *r.icon, {label_x, top, icon_width, rh});
+            label_x += icon_width + std::round(m.cell_width * 0.45F);
+        }
         render::Color color = r.current ? th.tab_active_text : th.sidebar_text;
         switch (r.decoration) {
             case TreeDecoration::kNone: break;

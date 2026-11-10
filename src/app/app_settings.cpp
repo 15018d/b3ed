@@ -124,7 +124,7 @@ void EditorApp::apply_settings(const std::vector<std::string>& keys) {
     const auto changed = [&](std::string_view k) {
         return std::ranges::find(keys, k) != keys.end();
     };
-    if (changed("color_theme")) reload_color_theme();
+    if (changed("color_theme") || changed("icon_theme")) reload_themes();
     if (changed("font_face") || changed("font_size")) {
         reload_font();
         layout();
@@ -241,7 +241,7 @@ void EditorApp::load_keymap() {
 
 // Перечитать settings.json, keybindings.json и menu.json (force — без проверки времени изменения).
 void EditorApp::reload_config(bool force) {
-    reload_color_theme();
+    reload_themes();
     if (options_.settings_file) {
         const auto mtime = fs::modification_time(*options_.settings_file);
         if (force || mtime != settings_mtime_) {

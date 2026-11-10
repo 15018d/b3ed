@@ -326,9 +326,12 @@ void EditorApp::on_saved(const std::filesystem::path& path) {
     for (const auto& b : workspace_.buffers())
         if (b->path() && *b->path() == path)
             attach_syntax(*b);  // «Сохранить как» дало имя — язык мог появиться
+    const auto icons_path = icon_theme_path(settings_->get_string("icon_theme"),
+        options_.settings_file ? options_.settings_file->parent_path() : std::filesystem::path{});
+    if (icons_path && path.lexically_normal() == icons_path->lexically_normal()) reload_themes();
     const auto theme_path = color_theme_path(settings_->get_string("color_theme"),
         options_.settings_file ? options_.settings_file->parent_path() : std::filesystem::path{});
-    if (theme_path && path.lexically_normal() == theme_path->lexically_normal()) reload_color_theme();
+    if (theme_path && path.lexically_normal() == theme_path->lexically_normal()) reload_themes();
     std::error_code ec;
     if (options_.settings_file && std::filesystem::equivalent(path, *options_.settings_file, ec))
         reload_config(true);

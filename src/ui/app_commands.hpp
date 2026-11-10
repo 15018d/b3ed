@@ -80,6 +80,9 @@
     X(ZoomOut, "app.zoom_out", "Zoom Out")                                                         \
     X(ZoomReset, "app.zoom_reset", "Reset Zoom")                                                   \
     /* настройки */                                                                                \
+    X(SelectIconTheme, "app.select_icon_theme", "Preferences: File Icon Theme")                       \
+    X(OpenIconTheme, "app.open_icon_theme", "Preferences: File Icon Theme File")                       \
+    X(OpenIconFontLicense, "app.open_icon_font_license", "Preferences: File Icon Font License")         \
     X(SelectColorTheme, "app.select_color_theme", "Preferences: Color Theme")                       \
     X(OpenColorTheme, "app.open_color_theme", "Preferences: Color Theme File")                       \
     X(OpenSettings, "app.open_settings", "Preferences: Settings")                                  \

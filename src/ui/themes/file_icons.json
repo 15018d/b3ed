@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+{
+    "name": "b3ed File Icons",
+    "base": "builtin",
+    "icons": {
+        "file": {
+            "builtin": "file"
+        },
+        "folder": {
+            "builtin": "folder"
+        },
+        "folder-open": {
+            "builtin": "folder-open"
+        },
+        "source": {
+            "builtin": "source"
+        },
+        "config": {
+            "builtin": "config"
+        },
+        "document": {
+            "builtin": "document"
+        },
+        "image": {
+            "builtin": "image"
+        },
+        "archive": {
+            "builtin": "archive"
+        },
+        "binary": {
+            "builtin": "binary"
+        }
+    },
+    "file_names": {
+        "CMakeLists.txt": "config",
+        "Makefile": "config",
+        "Dockerfile": "config",
+        ".gitignore": "config",
+        ".clang-format": "config",
+        ".editorconfig": "config",
+        "LICENSE": "document",
+        "README": "document"
+    },
+    "extensions": {
+        "c": "source",
+        "h": "source",
+        "cpp": "source",
+        "cc": "source",
+        "cxx": "source",
+        "hpp": "source",
+        "hxx": "source",
+        "rs": "source",
+        "py": "source",
+        "js": "source",
+        "jsx": "source",
+        "ts": "source",
+        "tsx": "source",
+        "go": "source",
+        "lua": "source",
+        "sh": "source",
+        "bash": "source",
+        "java": "source",
+        "cs": "source",
+        "kt": "source",
+        "swift": "source",
+        "rb": "source",
+        "php": "source",
+        "json": "config",
+        "jsonc": "config",
+        "yaml": "config",
+        "yml": "config",
+        "toml": "config",
+        "ini": "config",
+        "conf": "config",
+        "cfg": "config",
+        "cmake": "config",
+        "xml": "config",
+        "md": "document",
+        "markdown": "document",
+        "rst": "document",
+        "txt": "document",
+        "pdf": "document",
+        "adoc": "document",
+        "csv": "document",
+        "png": "image",
+        "jpg": "image",
+        "jpeg": "image",
+        "gif": "image",
+        "svg": "image",
+        "bmp": "image",
+        "webp": "image",
+        "ico": "image",
+        "avif": "image",
+        "zip": "archive",
+        "tar": "archive",
+        "tar.gz": "archive",
+        "gz": "archive",
+        "bz2": "archive",
+        "xz": "archive",
+        "7z": "archive",
+        "rar": "archive",
+        "tgz": "archive",
+        "o": "binary",
+        "obj": "binary",
+        "a": "binary",
+        "lib": "binary",
+        "so": "binary",
+        "dll": "binary",
+        "exe": "binary",
+        "bin": "binary",
+        "wasm": "binary",
+        "out": "binary",
+        "pyc": "binary",
+        "class": "binary"
+    },
+    "folder_names": {},
+    "file": "file",
+    "folder": "folder",
+    "folder_expanded": "folder-open"
+}
