@@ -84,6 +84,7 @@ Client::Client(Options options, std::unique_ptr<Transport> transport)
 }
 
 Client::~Client() {
+    reply_lifetime_.reset();
     if (state_ == State::kRunning) stop();
     // Писатель дописывает shutdown/exit; дальше транспорт (процесс) уничтожается — с ним и сервер.
     {
@@ -130,6 +131,10 @@ Status Client::start() {
                                           "parameterInformation": { "labelOffsetSupport": true },
                                           "activeParameterSupport": true }
             },
+            "codeAction": { "dynamicRegistration": false,
+                "codeActionLiteralSupport": { "codeActionKind": { "valueSet": ["", "quickfix", "refactor", "refactor.extract", "refactor.inline", "refactor.rewrite", "source", "source.organizeImports", "source.fixAll"] } },
+                "isPreferredSupport": true, "disabledSupport": true, "dataSupport": true,
+                "resolveSupport": { "properties": ["edit"] }, "honorsChangeAnnotations": false },
             "formatting": { "dynamicRegistration": false },
             "rangeFormatting": { "dynamicRegistration": false },
             "rename": { "dynamicRegistration": false, "prepareSupport": true,
@@ -138,7 +143,8 @@ Status Client::start() {
             "definition": { "linkSupport": true },
             "declaration": { "linkSupport": true }
         },
-        "workspace": { "workspaceFolders": true, "configuration": true,
+        "workspace": { "workspaceFolders": true, "configuration": true, "applyEdit": true,
+                       "executeCommand": { "dynamicRegistration": false },
                        "workspaceEdit": { "documentChanges": true, "resourceOperations": [],
                                           "failureHandling": "abort", "normalizesLineEndings": true } },
         "window": { "workDoneProgress": false }
@@ -281,6 +287,19 @@ void Client::handle(const json::Value& message) {
             folder.set("uri", uri_from_path(options_.root));
             folder.set("name", fs::to_utf8(options_.root.filename()));
             reply(*id, json::Array{json::Value(std::move(folder))});
+        } else if (m == "workspace/applyEdit") {
+            if (on_apply_edit) {
+                const auto done = std::make_shared<bool>(false);
+                on_apply_edit(p, [this, weak = std::weak_ptr(reply_lifetime_), key = *id, done](json::Value result) {
+                    if (weak.expired() || std::exchange(*done, true)) return;
+                    reply(key, std::move(result));
+                });
+            } else {
+                json::Object result;
+                result.set("applied", false);
+                result.set("failureReason", "Workspace edits are not handled");
+                reply(*id, std::move(result));
+            }
         } else {
             reply(*id, nullptr);  // registerCapability, workDoneProgress/create, showMessageRequest
         }

@@ -237,9 +237,9 @@ void QuickPanel::paint(PaintContext& ctx) {
         const float hint_w = it.hint.empty() ? 0 : measurer_->layout(it.hint).width;
         const float label_avail = b.w - (pad * 6) - hint_w;
         const std::string label = fit_text(*measurer_, it.label, label_avail);
-        ctx.glyphs.draw_text(font, label, text_x, baseline, th.text);
+        ctx.glyphs.draw_text(font, label, text_x, baseline, it.disabled ? th.dim_text : th.text);
         // Совпавшие символы — поверх, цветом подсветки (в пределах показанной части).
-        if (!it.match.positions.empty()) {
+        if (!it.disabled && !it.match.positions.empty()) {
             const LineLayout& layout = measurer_->layout(it.label);
             for (const std::size_t pos : it.match.positions) {
                 if (pos >= label.size() || label.compare(0, pos + 1, it.label, 0, pos + 1) != 0) continue;

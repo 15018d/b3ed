@@ -8,6 +8,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <string>
 #include <thread>
 
@@ -125,7 +126,10 @@ namespace {
 // Поддельный сервер в памяти: отвечает синхронно, прямо из send().
 class FakeServer final : public Transport {
 public:
-    std::vector<json::Value> received;
+    std::vector<json::Value> messages() const {
+        const std::lock_guard lock(mutex_);
+        return received_;
+    }
     bool fail_initialize = false;
 
     Status open() override { return {}; }
@@ -135,7 +139,10 @@ public:
             auto m = reader_.next();
             if (!m || !*m) break;
             json::Value msg = std::move(**m);
-            received.push_back(msg);
+            {
+                const std::lock_guard lock(mutex_);
+                received_.push_back(msg);
+            }
             const json::Value* id = msg.find("id");
             const json::Value* method = msg.find("method");
             if (!method) continue;  // ответ клиента на наш запрос
@@ -187,6 +194,8 @@ private:
         push(o);
     }
     MessageReader reader_;
+    mutable std::mutex mutex_;
+    std::vector<json::Value> received_;
 };
 
 // Дождаться, пока писатель и сервер обменяются сообщениями.
@@ -233,17 +242,19 @@ TEST_CASE("lsp: client handshake, queued requests, replies to server requests, e
         const json::Value* x = m.find("method");
         return x ? *x->as_string() : std::string();
     };
-    REQUIRE(server.received.size() >= 3);
-    CHECK(method_of(server.received[0]) == "initialize");
-    CHECK(method_of(server.received[1]) == "initialized");
-    CHECK(method_of(server.received[2]) == "echo");
+    const auto received = server.messages();
+    REQUIRE(received.size() >= 3);
+    CHECK(method_of(received[0]) == "initialize");
+    CHECK(method_of(received[1]) == "initialized");
+    CHECK(method_of(received[2]) == "echo");
     pump(client, [&] {
         return std::ranges::any_of(
-            server.received, [](const json::Value& m) { return m.find("result") != nullptr; });
+            server.messages(), [](const json::Value& m) { return m.find("result") != nullptr; });
     });
+    const auto replies = server.messages();
     const auto cfg = std::ranges::find_if(
-        server.received, [](const json::Value& m) { return m.find("result") != nullptr; });
-    REQUIRE(cfg != server.received.end());
+        replies, [](const json::Value& m) { return m.find("result") != nullptr; });
+    REQUIRE(cfg != replies.end());
     CHECK(cfg->find("result")->as_array()->size() == 2);
 
     std::string failed;
@@ -418,4 +429,81 @@ TEST_CASE("lsp: signature ranges reject invalid UTF-16 boundaries and span newli
     CHECK_FALSE(parameter("[0,99]"));
     CHECK_FALSE(parameter("[-1,2]"));
     CHECK(parameter("[6,7]") == std::pair<std::size_t, std::size_t>{8, 9});
+}
+
+TEST_CASE("lsp: deferred workspace edit replies are sent once and expire with the client") {
+    Client::EditReply deferred;
+    auto transport = std::make_unique<FakeServer>();
+    FakeServer& server = *transport;
+    {
+        Client client({.name = "fake", .root = "/tmp", .initialization_options = {}, .wake = [] {}},
+                      std::move(transport));
+        client.on_apply_edit = [&](const json::Value& params, Client::EditReply reply) {
+            REQUIRE(params.find("edit"));
+            deferred = std::move(reply);
+        };
+        REQUIRE(client.start());
+        pump(client, [&] {
+            return client.state() == Client::State::kRunning &&
+                   std::ranges::any_of(server.messages(), [](const json::Value& message) {
+                       return message.find("result") != nullptr;
+                   });
+        });
+        const auto request = json::parse(
+            R"({"jsonrpc":"2.0","id":"edit","method":"workspace/applyEdit","params":{"edit":{}}})");
+        REQUIRE(request);
+        server.push(*request);
+        pump(client, [&] { return static_cast<bool>(deferred); });
+        const auto count = [&] {
+            return std::ranges::count_if(server.messages(), [](const json::Value& message) {
+                const auto* id = message.find("id");
+                return id && id->as_string() && *id->as_string() == "edit";
+            });
+        };
+        CHECK(count() == 0);
+        json::Object result;
+        result.set("applied", true);
+        deferred(result);
+        deferred(result);
+        pump(client, [&] { return count() != 0; });
+        CHECK(count() == 1);
+        // Ещё один отложенный ответ переживает источник: вызов после деструктора безопасен.
+        deferred = {};
+        server.push(*request);
+        pump(client, [&] { return static_cast<bool>(deferred); });
+    }
+    REQUIRE(deferred);
+    deferred(json::Object{});
+}
+
+TEST_CASE("lsp: workspace edits without a handler are rejected explicitly") {
+    auto transport = std::make_unique<FakeServer>();
+    FakeServer& server = *transport;
+    Client client({.name = "fake", .root = "/tmp", .initialization_options = {}, .wake = [] {}},
+                  std::move(transport));
+    REQUIRE(client.start());
+    pump(client, [&] {
+        return client.state() == Client::State::kRunning &&
+               std::ranges::any_of(server.messages(), [](const json::Value& message) {
+                   return message.find("result") != nullptr;
+               });
+    });
+    const auto request = json::parse(
+        R"({"jsonrpc":"2.0","id":"blocked","method":"workspace/applyEdit","params":{"edit":{}}})");
+    REQUIRE(request);
+    server.push(*request);
+    const auto find_reply = [&]() -> std::optional<json::Value> {
+        for (const auto& message : server.messages()) {
+            const auto* id = message.find("id");
+            if (id && id->as_string() && *id->as_string() == "blocked") return message;
+        }
+        return std::nullopt;
+    };
+    pump(client, [&] { return find_reply().has_value(); });
+    const auto reply = find_reply();
+    REQUIRE(reply);
+    const auto* result = reply->find("result");
+    REQUIRE(result);
+    REQUIRE(result->find("applied"));
+    CHECK(result->find("applied")->as_bool() == false);
 }

@@ -72,6 +72,9 @@ void EditorApp::lsp_attach(Buffer& b) {
                                                  const json::Value& params) {
             lsp_on_notification(*raw, method, params);
         };
+        s->client->on_apply_edit = [this, raw](const json::Value& params, lsp::Client::EditReply reply) {
+            lsp_apply_edit(*raw, params, std::move(reply));
+        };
         s->client->on_error = [this](const std::string& message) { report_problem(message); };
         s->client->on_ready = [this] { lsp_flush(); };
         if (const Status st = s->client->start(); !st) {
@@ -220,7 +223,13 @@ void EditorApp::lsp_on_notification(LspServer& server, const std::string& method
             if (doc.uri != *uri->as_string() || doc.server != &server) continue;
             const Buffer* b = workspace_.find(id);
             if (!b) continue;
+            if (doc.dirty) continue;  // сервер ещё не видел локальные правки
+            const json::Value* published_version = params.find("version");
+            if (published_version && !published_version->is_null() &&
+                published_version->as_integer() != doc.version)
+                continue;
             const TextSnapshot& text = b->document().text();
+            doc.diagnostics_text_version = b->document().version();
             doc.diagnostics.clear();
             for (const json::Value& d : *list->as_array()) {
                 const json::Value* range = d.find("range");
@@ -228,6 +237,7 @@ void EditorApp::lsp_on_notification(LspServer& server, const std::string& method
                     range ? lsp::from_range(text, *range, server.client->encoding()) : std::nullopt;
                 if (!r) continue;
                 LspDiagnostic diag;
+                diag.raw = d;
                 diag.start = r->start;
                 diag.end = r->end;
                 const json::Value* sev = d.find("severity");
@@ -428,6 +438,8 @@ void EditorApp::register_lsp_commands() {
     add_command("lsp.format_document", [this] { lsp_format(false); });
     add_command("lsp.format_selection", [this] { lsp_format(true); });
     add_command("lsp.cancel_formatting", [this] { cancel_formatting(true); });
+    add_command("lsp.code_actions", [this] { lsp_code_actions(); });
+    add_command("lsp.organize_imports", [this] { lsp_code_actions("source.organizeImports"); });
     add_command("lsp.rename", [this] { lsp_rename(); });
     add_command("lsp.hover", [this] { lsp_hover(); });
     add_command("lsp.next_diagnostic", [this] { lsp_goto_diagnostic(1); });

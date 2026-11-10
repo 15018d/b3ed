@@ -109,6 +109,8 @@
         { "command": "lsp.goto_definition" },
         { "command": "lsp.find_references" },
         { "command": "lsp.rename" },
+        { "command": "lsp.code_actions" },
+        { "command": "lsp.organize_imports" },
         { "command": "lsp.format_document" },
         { "command": "lsp.format_selection" },
         { "command": "lsp.hover" },

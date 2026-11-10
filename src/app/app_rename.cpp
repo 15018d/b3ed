@@ -13,10 +13,6 @@ namespace b3ed::app {
 
 struct EditorApp::Rename {
     enum class Phase { Preparing, Input, Request, Loading, Failed };
-    struct Revision {
-        std::uint64_t text = 0;
-        std::optional<std::int64_t> lsp;
-    };
     Phase phase = Phase::Preparing;
     std::uint64_t buffer = 0;
     std::uint64_t version = 0;
@@ -26,9 +22,7 @@ struct EditorApp::Rename {
     lsp::Encoding encoding = lsp::Encoding::kUtf16;
     std::string original;
     std::string submitted;
-    std::map<std::uint64_t, Revision> revisions;
-    std::vector<lsp::DocumentEdit> edits;
-    std::uint64_t load_sequence = 0;
+    EditContext edit_context;
 };
 
 bool EditorApp::rename_current(const Rename& state) const {
@@ -148,15 +142,7 @@ void EditorApp::lsp_rename() {
 
 void EditorApp::rename_request(const std::shared_ptr<Rename>& state, std::string name) {
     lsp_flush();
-    state->revisions.clear();
-    for (const auto& buffer : workspace_.buffers()) {
-        Rename::Revision revision;
-        revision.text = buffer->document().version();
-        const auto doc = lsp_docs_.find(buffer->id());
-        if (doc != lsp_docs_.end() && doc->second.server == state->server)
-            revision.lsp = doc->second.version;
-        state->revisions.emplace(buffer->id(), revision);
-    }
+    state->edit_context = capture_edit_context(*state->server, state->buffer);
     state->submitted = std::move(name);
     state->phase = Rename::Phase::Request;
     quick_->set_empty_text("Renaming symbol...");
@@ -194,91 +180,30 @@ void EditorApp::rename_request(const std::shared_ptr<Rename>& state, std::string
                 set_status("Rename Symbol: no changes", false);
                 return;
             }
-            current->edits = std::move(*edits);
-            std::vector<std::filesystem::path> paths;
-            for (const auto& edit : current->edits)
-                if (!workspace_.find(edit.path)) paths.push_back(edit.path);
-            if (!rename_loader_)
-                rename_loader_ = std::make_unique<FileLoader>([p = platform_] { p->wake(); });
             current->phase = Rename::Phase::Loading;
             quick_->set_empty_text("Preparing changes...");
-            current->load_sequence = rename_loader_->submit(std::move(paths));
-            rename_loading_ = current;
             quick_->set_message("Preparing changes...", false);
+            start_workspace_edit(
+                std::move(*edits), current->edit_context,
+                [this, weak] {
+                    const auto owner = weak.lock();
+                    return owner && rename_current(*owner) && quick_->query() == owner->submitted;
+                },
+                [this, weak](const Status& status, std::size_t count) {
+                    const auto owner = weak.lock();
+                    if (!owner) return;
+                    if (!status) {
+                        rename_error(*owner, status.error().message);
+                        return;
+                    }
+                    close_overlay();
+                    host_->set_focus(group_->active());
+                    if (group_->active()) group_->active()->controller().reveal_primary();
+                    set_status(
+                        std::format("Renamed in {} files (undo separately in each file)", count),
+                        false);
+                });
         });
-}
-
-void EditorApp::rename_poll() {
-    if (!rename_loader_) return;
-    const auto state = rename_loading_.lock();
-    if (!state) {
-        rename_loader_->cancel();
-        return;
-    }
-    auto ready = rename_loader_->take();
-    if (!ready || ready->sequence != state->load_sequence) return;
-    rename_loading_.reset();
-    if (!ready->result) {
-        rename_error(*state, ready->result.error().message);
-        return;
-    }
-    if (!rename_current(*state) || quick_->query() != state->submitted) {
-        rename_error(*state, "Source file or name changed; run Rename Symbol again");
-        return;
-    }
-    std::vector<BufferEdit> batch;
-    for (const auto& edit : state->edits) {
-        Buffer* buffer = workspace_.find(edit.path);
-        if (buffer) {
-            const auto revision = state->revisions.find(buffer->id());
-            if (revision == state->revisions.end() ||
-                revision->second.text != buffer->document().version() ||
-                (!revision->second.lsp && buffer->is_modified()) ||
-                (edit.version && revision->second.lsp != edit.version)) {
-                rename_error(*state, "An edited document changed; run Rename Symbol again");
-                return;
-            }
-        } else {
-            if (edit.version) {
-                rename_error(*state, "The server returned a version for a closed document");
-                return;
-            }
-            for (const auto& loaded : *ready->result)
-                if (loaded->path() && *loaded->path() == edit.path) buffer = loaded.get();
-        }
-        if (!buffer) {
-            rename_error(*state, "An edited file is no longer available");
-            return;
-        }
-        auto plan = lsp::plan_text_edits(edit.edits, buffer->document().text(), state->encoding);
-        if (!plan) {
-            rename_error(*state, plan.error().message);
-            return;
-        }
-        const auto views = views_of(*buffer);
-        SelectionSet selections;
-        if (!views.empty()) selections = views.front()->controller().selections();
-        batch.push_back(
-            {buffer, buffer->document().version(), std::move(*plan), std::move(selections)});
-    }
-    if (const auto status = apply_edit_batch(batch); !status) {
-        rename_error(*state, status.error().message);
-        return;
-    }
-    // Все проверки завершены: открываем затронутые файлы как обычные несохранённые вкладки.
-    close_overlay();
-    for (auto& loaded : *ready->result) {
-        Buffer& buffer = workspace_.add(std::move(loaded));
-        if (buffer.is_modified()) buffer.auto_save().on_edit(Clock::now());
-        open_view(buffer);
-    }
-    for (const auto& edit : batch)
-        if (views_of(*edit.buffer).empty()) open_view(*edit.buffer);
-    if (const Buffer* source = workspace_.find(state->buffer)) activate_existing_view(*source);
-    host_->set_focus(group_->active());
-    if (group_->active()) group_->active()->controller().reveal_primary();
-    set_status(std::format("Renamed in {} files (undo separately in each file)", batch.size()),
-               false);
 }
 
 }  // namespace b3ed::app

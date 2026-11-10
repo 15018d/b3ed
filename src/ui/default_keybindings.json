@@ -159,6 +159,8 @@
     { "keys": ["f12"], "command": "lsp.goto_definition" },
     { "keys": ["shift+f12"], "command": "lsp.find_references" },
     { "keys": ["f2"], "command": "lsp.rename" },
+    { "keys": ["ctrl+."], "command": "lsp.code_actions" },
+    { "keys": ["shift+alt+o"], "command": "lsp.organize_imports" },
     { "keys": ["shift+alt+f"], "command": "lsp.format_document" },
     { "keys": ["ctrl+k", "ctrl+f"], "command": "lsp.format_selection" },
     { "keys": ["escape"], "command": "lsp.cancel_formatting", "context": [{ "key": "formatting_pending" }] },

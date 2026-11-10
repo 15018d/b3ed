@@ -88,6 +88,10 @@ public:
 
     std::function<void(const std::string& method, const json::Value& params)> on_notification;
     std::function<void(const std::string& message)> on_error;  // сервер упал, не стартовал
+    // workspace/applyEdit: ответ может прийти позже, но вызывается только на UI-потоке.
+    // Повторный ответ и ответ после уничтожения клиента игнорируются.
+    using EditReply = std::function<void(json::Value)>;
+    std::function<void(const json::Value&, EditReply)> on_apply_edit;
     std::function<void()> on_ready;                            // initialize завершён
 
 private:
@@ -115,6 +119,7 @@ private:
     std::string log_;
     bool closed_ = false;
     int closed_code_ = 0;
+    std::shared_ptr<bool> reply_lifetime_ = std::make_shared<bool>(true);
     std::jthread writer_;  // последним
 };
 

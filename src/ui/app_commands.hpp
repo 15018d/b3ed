@@ -99,6 +99,8 @@
     X(LspFormatDocument, "lsp.format_document", "Format Document")                                  \
     X(LspFormatSelection, "lsp.format_selection", "Format Selection")                               \
     X(LspCancelFormatting, "lsp.cancel_formatting", "Cancel Formatting")                            \
+    X(LspCodeActions, "lsp.code_actions", "Code Actions...")                                       \
+    X(LspOrganizeImports, "lsp.organize_imports", "Organize Imports...")                            \
     X(LspRename, "lsp.rename", "Rename Symbol...")                                                 \
     X(LspHover, "lsp.hover", "Show Hover")                                                         \
     X(LspNextDiagnostic, "lsp.next_diagnostic", "Next Problem")                                    \

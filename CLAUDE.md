@@ -64,6 +64,7 @@ bash tools/e2e/completion.sh                # LSP e2e с управляемым 
 bash tools/e2e/navigation.sh                # ссылки, определения, отмена и UTF-16
 bash tools/e2e/rename.sh                    # переименование, версии, конфликты, undo
 bash tools/e2e/formatting.sh                # документ/выделение, отступы, отмена и undo
+bash tools/e2e/code_actions.sh              # диагностики, resolve, команды сервера и applyEdit
 # Один сценарий: B3ED_E2E_FILTER=rename_foreign_unsaved bash tools/e2e/rename.sh
 tools/e2e/run.sh                            # e2e в изолированном Xvfb (~8 мин; можно в фоне)
 tools/e2e/run.sh build/tsan/src/app/b3ed    # e2e на TSan-сборке (дольше)

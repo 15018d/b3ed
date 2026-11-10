@@ -447,5 +447,6 @@ bash "$HERE/completion.sh" "$B3ED" || failed=1
 bash "$HERE/navigation.sh" "$B3ED" || failed=1
 bash "$HERE/rename.sh" "$B3ED" || failed=1
 bash "$HERE/formatting.sh" "$B3ED" || failed=1
+bash "$HERE/code_actions.sh" "$B3ED" || failed=1
 
 exit $failed

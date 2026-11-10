@@ -38,6 +38,7 @@
 #include "lsp/completion.hpp"
 #include "lsp/locations.hpp"
 #include "lsp/servers.hpp"
+#include "lsp/workspace_edit.hpp"
 #include "platform/file_watcher.hpp"
 #include "platform/fs.hpp"
 #include "platform/window/window.hpp"
@@ -485,6 +486,7 @@ private:
         std::size_t end = 0;
         std::uint8_t severity = 0;  // 0 — ошибка, 1 — предупреждение, 2 — сведения, 3 — подсказка
         std::string message;
+        json::Value raw;
     };
     void lsp_reload_specs();
     void lsp_attach(Buffer& b);
@@ -504,12 +506,44 @@ private:
     std::optional<LspTarget> lsp_target();
     void lsp_find_locations(bool references);
     void lsp_open_location(const lsp::Location& location, lsp::Encoding encoding, bool select);
+    struct EditRevision {
+        std::uint64_t text = 0;
+        std::optional<std::int64_t> lsp;
+    };
+    struct EditContext {
+        lsp::Encoding encoding = lsp::Encoding::kUtf16;
+        std::uint64_t source = 0;
+        std::weak_ptr<bool> lifetime;
+        std::map<std::uint64_t, EditRevision> revisions;
+    };
+    using EditCompletion = std::function<void(const Status&, std::size_t)>;
+    struct EditOperation {
+        std::vector<lsp::DocumentEdit> edits;
+        EditContext context;
+        std::function<bool()> valid;
+        EditCompletion complete;
+        std::uint64_t sequence = 0;
+    };
+    EditContext capture_edit_context(LspServer& server, std::uint64_t source) const;
+    void start_workspace_edit(std::vector<lsp::DocumentEdit> edits, EditContext context,
+                              std::function<bool()> valid, EditCompletion complete);
+    void workspace_edit_poll();
+    struct CodeActions;
+    void lsp_code_actions(std::string_view kind = {});
+    bool code_actions_current(const CodeActions& state) const;
+    void code_actions_fail(CodeActions& state, std::string message);
+    void show_code_actions_panel(const std::shared_ptr<CodeActions>& state);
+    void code_action_select(const std::shared_ptr<CodeActions>& state, std::size_t index);
+    void code_action_apply(const std::shared_ptr<CodeActions>& state);
+    void code_action_command(const std::shared_ptr<CodeActions>& state);
+    void code_action_refresh_context(CodeActions& state);
+    void code_actions_poll();
+    void lsp_apply_edit(LspServer& server, const json::Value& params, lsp::Client::EditReply reply);
     struct Rename;
     void lsp_rename();
     bool rename_current(const Rename& state) const;
     void rename_error(Rename& state, std::string message);
     void rename_request(const std::shared_ptr<Rename>& state, std::string name);
-    void rename_poll();
     void lsp_format(bool selection_only);
     void cancel_formatting(bool report);
     void formatting_poll();
@@ -693,6 +727,7 @@ private:
         std::string name;
         std::filesystem::path root;
         std::unique_ptr<lsp::Client> client;
+        std::shared_ptr<bool> lifetime = std::make_shared<bool>(true);
     };
     struct LspDoc {
         LspServer* server = nullptr;
@@ -702,6 +737,7 @@ private:
         bool pending_full = false;  // отправить весь текст
         bool dirty = false;
         std::vector<LspDiagnostic> diagnostics;
+        std::uint64_t diagnostics_text_version = 0;
         Connection changed;
     };
     struct LspTarget {
@@ -726,8 +762,10 @@ private:
         SelectionSet selections;
     };
     std::shared_ptr<FormatRequest> formatting_;
-    std::weak_ptr<Rename> rename_loading_;
-    std::unique_ptr<FileLoader> rename_loader_;
+    std::weak_ptr<CodeActions> code_actions_;
+    std::weak_ptr<CodeActions> executing_code_action_;
+    std::optional<EditOperation> workspace_edit_;
+    std::unique_ptr<FileLoader> workspace_edit_loader_;
     // ---- автодополнение и подсказка параметров
     struct Completion {
         std::uint64_t buffer = 0;
