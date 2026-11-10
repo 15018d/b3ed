@@ -18,38 +18,10 @@
 
 #include "platform/fs.hpp"
 #include "platform/process.hpp"
+#include "platform/process_win32_helpers.hpp"
 
 namespace b3ed::platform {
 namespace {
-
-std::wstring widen(std::string_view s) { return fs::from_utf8(s).wstring(); }
-
-// Аргумент командной строки по правилам CommandLineToArgvW / CRT.
-void append_quoted(std::wstring& cmd, const std::wstring& arg) {
-    if (!arg.empty() && arg.find_first_of(L" \t\n\v\"") == std::wstring::npos) {
-        cmd += arg;
-        return;
-    }
-    cmd.push_back(L'"');
-    for (std::size_t i = 0;; ++i) {
-        std::size_t slashes = 0;
-        while (i < arg.size() && arg[i] == L'\\') {
-            ++i;
-            ++slashes;
-        }
-        if (i == arg.size()) {
-            cmd.append(slashes * 2, L'\\');
-            break;
-        }
-        if (arg[i] == L'"') {
-            cmd.append((slashes * 2) + 1, L'\\');
-        } else {
-            cmd.append(slashes, L'\\');
-        }
-        cmd.push_back(arg[i]);
-    }
-    cmd.push_back(L'"');
-}
 
 struct Handle {
     HANDLE h = nullptr;
@@ -82,33 +54,6 @@ void drain(HANDLE h, std::string& sink) {
     while (::ReadFile(h, buf, sizeof buf, &n, nullptr) && n > 0) sink.append(buf, n);
 }
 
-std::wstring command_line(const ProcessOptions& options) {
-    std::wstring cmd;
-    for (const std::string& a : options.argv) {
-        if (!cmd.empty()) cmd.push_back(L' ');
-        append_quoted(cmd, widen(a));
-    }
-    return cmd;
-}
-
-// Окружение: унаследованное + замены (блок "A=1\0B=2\0\0"); пусто — унаследовать как есть.
-std::wstring environment_block(const ProcessOptions& options) {
-    std::wstring env_block;
-    if (options.env.empty()) return env_block;
-    if (LPWCH env = ::GetEnvironmentStringsW()) {
-        for (const wchar_t* p = env; *p; p += wcslen(p) + 1) {
-            const std::wstring entry(p);
-            const std::wstring name = entry.substr(0, entry.find(L'=', 1));
-            bool replaced = false;
-            for (const auto& kv : options.env) replaced |= _wcsicmp(widen(kv.first).c_str(), name.c_str()) == 0;
-            if (!replaced) env_block += entry + L'\0';
-        }
-        ::FreeEnvironmentStringsW(env);
-    }
-    for (const auto& [name, value] : options.env) env_block += widen(name) + L'=' + widen(value) + L'\0';
-    env_block.push_back(L'\0');
-    return env_block;
-}
 
 }  // namespace
 
@@ -120,8 +65,8 @@ Result<ProcessOutput> run_process(const ProcessOptions& options, std::string_vie
         !make_pipe(err_ours, err_child, false))
         return Error{static_cast<int>(::GetLastError()), "cannot create a pipe"};
 
-    std::wstring cmd = command_line(options);
-    std::wstring env_block = environment_block(options);
+    std::wstring cmd = win32::command_line(options);
+    std::wstring env_block = win32::environment_block(options);
 
     STARTUPINFOW si{};
     si.cb = sizeof si;
@@ -210,8 +155,8 @@ Result<std::unique_ptr<Process>> Process::start(const ProcessOptions& options, O
     if (!make_pipe(in_ours, in_child, true) || !make_pipe(out_ours, out_child, false) ||
         !make_pipe(err_ours, err_child, false))
         return Error{static_cast<int>(::GetLastError()), "cannot create a pipe"};
-    std::wstring cmd = command_line(options);
-    std::wstring env_block = environment_block(options);
+    std::wstring cmd = win32::command_line(options);
+    std::wstring env_block = win32::environment_block(options);
     STARTUPINFOW si{};
     si.cb = sizeof si;
     si.dwFlags = STARTF_USESTDHANDLES;
@@ -272,7 +217,7 @@ void Process::kill() {
 bool Process::running() const { return impl_->running; }
 
 std::optional<std::filesystem::path> find_executable(std::string_view name) {
-    const std::wstring wname = widen(name);
+    const std::wstring wname = win32::widen(name);
     std::wstring exts = L".EXE;.CMD;.BAT;.COM";
     if (const DWORD n = ::GetEnvironmentVariableW(L"PATHEXT", nullptr, 0); n > 0) {
         exts.assign(n, L'\0');

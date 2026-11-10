@@ -43,6 +43,18 @@ const SettingsSchema& builtin_schema() {
                .default_value = true,
                .description = "Blink the caret (it stops blinking after 30 s of inactivity)."});
 
+        // ---- терминал: программы — только из пользовательских настроек
+        s.add({.key = "terminal_shell", .default_value = json::Array{},
+               .description = "Terminal shell argv. Empty: $SHELL on Unix, %COMSPEC% on Windows.\n"
+                              "Only user settings may configure programs; applies to the next terminal session.",
+               .user_only = true});
+        s.add({.key = "terminal_scrollback", .default_value = 2000,
+               .description = "Terminal scrollback lines (also limited to 2 million cells). Applies to the next session.",
+               .min = 0, .max = 10000});
+        s.add({.key = "terminal_height", .default_value = 260,
+               .description = "Initial terminal panel height in logical pixels. Drag its top border to resize.",
+               .min = 80, .max = 1000});
+
         // ---- отступы
         s.add({.key = "tab_size",
                .default_value = 4,

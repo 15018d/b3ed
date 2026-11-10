@@ -15,8 +15,14 @@ MainLayout::MainLayout(ui::FontMeasurer& measurer, render::GlyphCache& glyphs, u
       splitter_(add_child(std::make_unique<ui::Splitter>())),
       split_(add_child(std::make_unique<ui::SplitLayout>(measurer))),
       status_(add_child(std::make_unique<ui::StatusBar>())),
-      find_(add_child(std::make_unique<ui::FindPanel>(measurer, glyphs, clipboard))) {
+      find_(add_child(std::make_unique<ui::FindPanel>(measurer, glyphs, clipboard))),
+      terminal_(add_child(std::make_unique<ui::TerminalView>(measurer, clipboard))),
+      terminal_splitter_(add_child(std::make_unique<ui::Splitter>())) {
     splitter_->on_drag = [this](float x, float /*y*/) { set_sidebar_width(x - bounds().x); };
+    terminal_->set_visible(false); terminal_splitter_->set_visible(false);
+    terminal_splitter_->on_drag = [this](float, float y) {
+        set_terminal_height(terminal_->bounds().bottom() - y);
+    };
     sidebar_->set_visible(false);
     splitter_->set_visible(false);
 }
@@ -44,6 +50,11 @@ void MainLayout::set_sidebar_width(float px) {
     layout();
 }
 
+void MainLayout::set_terminal_visible(bool visible) {
+    terminal_->set_visible(visible); terminal_splitter_->set_visible(visible); layout();
+}
+void MainLayout::set_terminal_height(float height) { terminal_height_ = height; layout(); }
+
 void MainLayout::layout() {
     const render::Rect& b = bounds();
     const float cell = measurer_->cell_width();
@@ -67,7 +78,18 @@ void MainLayout::layout() {
         splitter_->set_bounds({left + sidebar_width_, top, split, middle_h});
         left += sidebar_width_ + split;
     }
-    split_->set_bounds({left, top, std::max(0.0F, b.right() - left), middle_h});
+    float editor_height = middle_h;
+    const float width = std::max(0.0F, b.right() - left);
+    if (terminal_->visible()) {
+        const float separator = std::max(3.0F, std::round(measurer_->line_height() * 0.25F));
+        const float maximum = std::max(0.0F, middle_h - (measurer_->line_height() * 3) - separator);
+        const float minimum = std::min(maximum, measurer_->line_height() * 5);
+        const float height = std::clamp(terminal_height_, minimum, maximum);
+        editor_height = std::max(0.0F, middle_h - height - separator);
+        terminal_splitter_->set_bounds({left, top + editor_height, width, separator});
+        terminal_->set_bounds({left, top + editor_height + separator, width, height});
+    }
+    split_->set_bounds({left, top, width, editor_height});
 }
 
 }  // namespace b3ed::app

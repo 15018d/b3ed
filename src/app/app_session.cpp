@@ -83,6 +83,7 @@ void EditorApp::switch_session(const std::optional<std::filesystem::path>& folde
         report_problem(std::format("Cannot save the session: {}", st.error().message));
         return;
     }
+    terminal_close();
     cancel_navigation();
     navigation_history_.clear();
     // Всё текущее уже в сессии: закрываем без вопросов.

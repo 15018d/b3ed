@@ -30,6 +30,8 @@ add_executable(b3ed_tests
   platform/fs_test.cpp
   platform/process_test.cpp
   syntax/highlighter_test.cpp
+  terminal/model_test.cpp
+  terminal/session_test.cpp
   workspace/auto_save_test.cpp
   workspace/buffer_test.cpp
   workspace/edit_batch_test.cpp
@@ -41,7 +43,7 @@ add_executable(b3ed_tests
   workspace/git_test.cpp
   workspace/navigation_history_test.cpp
 )
-target_link_libraries(b3ed_tests PRIVATE b3ed_core b3ed_platform b3ed_workspace b3ed_config b3ed_syntax b3ed_lsp doctest::doctest)
+target_link_libraries(b3ed_tests PRIVATE b3ed_terminal b3ed_core b3ed_platform b3ed_workspace b3ed_config b3ed_syntax b3ed_lsp doctest::doctest)
 b3ed_set_warnings(b3ed_tests)
 b3ed_link_sanitizer_support(b3ed_tests)
 add_test(NAME b3ed_tests COMMAND b3ed_tests)

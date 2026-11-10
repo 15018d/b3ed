@@ -49,3 +49,28 @@ if(B3ED_BUILD_TESTS)
   target_compile_options(doctest_headers INTERFACE "$<$<CXX_COMPILER_ID:Clang>:-Wno-#warnings>")
   add_library(doctest::doctest ALIAS doctest_headers)
 endif()
+
+# ---------------------------------------------------------------- libvterm (MIT)
+# Парсер и экран VT: одинаковая модель на Linux и Windows. Релиз не имеет CMake;
+# генерируемые таблицы уже включены в официальный архив, Perl для сборки не нужен.
+FetchContent_Declare(vterm
+  URL https://www.leonerd.org.uk/code/libvterm/libvterm-0.3.3.tar.gz
+  URL_HASH SHA256=09156f43dd2128bd347cbeebe50d9a571d32c64e0cf18d211197946aff7226e0
+  DOWNLOAD_DIR "${B3ED_DOWNLOAD_DIR}" DOWNLOAD_NAME libvterm-0.3.3.tar.gz
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE SOURCE_SUBDIR _no_cmake SYSTEM)
+FetchContent_MakeAvailable(vterm)
+include(${CMAKE_CURRENT_LIST_DIR}/PatchVterm.cmake)
+add_library(b3ed_vterm STATIC
+  ${vterm_SOURCE_DIR}/src/encoding.c ${vterm_SOURCE_DIR}/src/keyboard.c
+  ${vterm_SOURCE_DIR}/src/mouse.c ${B3ED_VTERM_PARSER}
+  ${vterm_SOURCE_DIR}/src/pen.c ${vterm_SOURCE_DIR}/src/screen.c
+  ${vterm_SOURCE_DIR}/src/state.c ${vterm_SOURCE_DIR}/src/unicode.c
+  ${vterm_SOURCE_DIR}/src/vterm.c)
+target_include_directories(b3ed_vterm SYSTEM PUBLIC ${vterm_SOURCE_DIR}/include)
+target_include_directories(b3ed_vterm PRIVATE ${vterm_SOURCE_DIR}/src)
+if(MINGW)
+  target_compile_options(b3ed_vterm PRIVATE -Wno-attributes) # visibility(internal) — Unix only
+endif()
+set_target_properties(b3ed_vterm PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
+
+b3ed_apply_sanitizers(b3ed_vterm)

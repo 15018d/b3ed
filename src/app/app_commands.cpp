@@ -22,6 +22,7 @@ void EditorApp::add_command_with_args(std::string_view name, bool requires_args,
 }
 
 void EditorApp::register_app_commands() {
+    register_terminal_commands();
     register_find_commands();
     register_file_commands();
     register_view_commands();
@@ -292,7 +293,7 @@ void EditorApp::open_command_palette() {
             items.push_back(
                 {.id = info->name,
                  .label = info->title.empty() ? info->name : info->title,
-                 .hint = ui::display_keys(keymap_.shortcut_for(info->name).value_or(""))});
+                 .hint = ui::display_keys(keymap_.shortcut_for(info->name, {}, &contexts_).value_or(""))});
         }
         // Недавние — первыми (при пустом запросе), остальные — по заголовку.
         const auto rank = [&](const ui::QuickItem& it) {
@@ -399,7 +400,7 @@ void EditorApp::open_menu(std::size_t index, bool select_first) {
         host_->set_focus(nullptr);  // набор текста при открытом меню не попадает в редактор
     }
     menu_open_ = index;
-    popup_->set_rows(menu_rows(menus_[index]));
+    popup_->set_rows(menu_rows(menus_[index], &contexts_));
     place_menu_popup();
     if (select_first) popup_->select_first();
     layout_->menu_bar().set_open(index);

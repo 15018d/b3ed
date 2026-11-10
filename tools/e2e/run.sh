@@ -449,5 +449,6 @@ bash "$HERE/history.sh" "$B3ED" || failed=1
 bash "$HERE/rename.sh" "$B3ED" || failed=1
 bash "$HERE/formatting.sh" "$B3ED" || failed=1
 bash "$HERE/code_actions.sh" "$B3ED" || failed=1
+bash "$HERE/terminal.sh" "$B3ED" || failed=1
 
 exit $failed

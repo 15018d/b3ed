@@ -251,3 +251,14 @@ TEST_CASE("settings: user-only settings are refused in project settings") {
     REQUIRE(s.set_layer_text(Layer::kUser, R"({ "lsp_servers": { "zls": false } })", "user"));
     CHECK(s.get("lsp_servers").as_object()->size() == 1);
 }
+
+TEST_CASE("settings: terminal programs are user-only and scrollback is bounded") {
+    Settings settings(builtin_schema());
+    REQUIRE(settings.set_layer_text(Layer::kProject, R"({"terminal_shell":["evil"]})", "project"));
+    REQUIRE(settings.get("terminal_shell").as_array());
+    CHECK(settings.get("terminal_shell").as_array()->empty());
+    REQUIRE(settings.set_layer_text(Layer::kUser, R"({"terminal_shell":["/bin/sh","-i"],"terminal_scrollback":200})", "user"));
+    CHECK(settings.get_strings("terminal_shell") == std::vector<std::string>{"/bin/sh", "-i"});
+    CHECK(settings.get_int("terminal_scrollback") == 200);
+    CHECK_FALSE(settings.set(Layer::kUser, "terminal_scrollback", 10001));
+}

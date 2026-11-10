@@ -31,6 +31,8 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
         [this](const std::vector<std::string>& keys) { apply_settings(keys); });
     if (options_.settings_file) settings_mtime_ = fs::modification_time(*options_.settings_file);
     configure_auto_save();
+    layout_->set_terminal_height(static_cast<float>(settings_->get_number("terminal_height")) * window_->display_scale());
+    layout_->terminal().set_caret_blink(settings_->get_bool("caret_blink"));
     layout_->set_menu_bar_visible(settings_->get_bool("menu_bar"));
     layout_->set_sidebar_width(static_cast<float>(settings_->get_int("sidebar_width")) *
                                window_->display_scale());
@@ -190,6 +192,10 @@ void EditorApp::on_key(const platform::KeyEvent& k) {
             execute(m.binding->command, m.binding->args);
             break;
         case ui::Keymap::Match::Kind::kNone:
+            if (host_->focus() == &layout_->terminal() && !overlay_open()) {
+                layout_->terminal().key(k);
+                break;
+            }
             if (m.cancelled_sequence)
                 set_status(std::format("{} {} is not a command", ui::display_keys(pending),
                                        ui::display_keys(ui::format_chord({k.key, k.ch, k.mods}))),
@@ -237,6 +243,7 @@ void EditorApp::after_events() {
     if (session_) {
         if (auto error = session_->take_error()) set_status("Session not saved: " + *error, true);
     }
+    terminal_poll();
     drain_project_search();
     git_poll();
     git_update(Clock::now());
@@ -276,6 +283,11 @@ void EditorApp::after_events() {
         const render::Rect c = w->caret_rect();
         window_->set_text_input_area(static_cast<int>(c.x), static_cast<int>(c.y),
                                      static_cast<int>(c.w), static_cast<int>(c.h));
+    }
+    if (host_->focus() == &layout_->terminal()) {
+        const auto caret = layout_->terminal().caret_rect();
+        window_->set_text_input_area(static_cast<int>(caret.x), static_cast<int>(caret.y),
+                                     static_cast<int>(caret.w), static_cast<int>(caret.h));
     }
     // Выделенный текст становится «первичным выделением» (поведение X11).
     if (!active) return;

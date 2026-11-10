@@ -18,8 +18,10 @@ Error sdl_error(std::string_view what) { return Error{0, std::format("{}: {}", w
 Modifiers to_mods(SDL_Keymod m) noexcept {
     Modifiers r = kModNone;
     if (m & SDL_KMOD_SHIFT) r |= kModShift;
-    if (m & SDL_KMOD_CTRL) r |= kModCtrl;
-    if (m & SDL_KMOD_ALT) r |= kModAlt;
+    // AltGr даёт TextInput, а не Ctrl+Alt-команду (в том числе в терминале).
+    const bool altgr = (m & SDL_KMOD_MODE) || ((m & SDL_KMOD_RALT) && (m & SDL_KMOD_CTRL));
+    if (!altgr && (m & SDL_KMOD_CTRL)) r |= kModCtrl;
+    if (!altgr && (m & SDL_KMOD_ALT)) r |= kModAlt;
     if (m & SDL_KMOD_GUI) r |= kModSuper;
     return r;
 }

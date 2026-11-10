@@ -218,7 +218,7 @@ private:
 
     // Сочетание команды для подсказок ("Ctrl+W") или, если его нет, её заголовок.
     std::string key_hint(std::string_view command, const json::Object& args = {}) const {
-        if (auto keys = keymap_.shortcut_for(command, args)) return ui::display_keys(*keys);
+        if (auto keys = keymap_.shortcut_for(command, args, &contexts_)) return ui::display_keys(*keys);
         const commands::CommandInfo* info = registry_.find(command);
         return info ? std::format("\"{}\"", info->title) : std::string(command);
     }
@@ -263,6 +263,12 @@ private:
         });
     }
     void register_app_commands();
+    void register_terminal_commands();
+    void terminal_toggle();
+    void terminal_open();
+    void terminal_hide();
+    void terminal_close();
+    void terminal_poll();
     void register_file_commands();
     void register_view_commands();
     void register_preference_commands();
@@ -628,6 +634,8 @@ private:
     // Порядок важен: буферы переживают виды (виджеты держат их документы, а соединения
     // on_saved — указатель на приложение).
     Workspace workspace_;
+    std::unique_ptr<terminal::Session> terminal_session_;
+    std::vector<std::unique_ptr<terminal::Session>> retired_terminals_;
     NavigationHistory navigation_history_;
     std::unordered_map<std::uint64_t, Connection> navigation_connections_;
     std::unordered_map<ui::EditorWidget*, std::uint64_t> navigation_views_;

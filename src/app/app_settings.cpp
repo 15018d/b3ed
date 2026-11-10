@@ -128,6 +128,8 @@ void EditorApp::apply_settings(const std::vector<std::string>& keys) {
         reload_font();
         layout();
     }
+    if (changed("terminal_height")) layout_->set_terminal_height(static_cast<float>(settings_->get_number("terminal_height")) * window_->display_scale());
+    if (changed("caret_blink")) layout_->terminal().set_caret_blink(settings_->get_bool("caret_blink"));
     if (changed("text_contrast"))
         renderer_->set_text_contrast(static_cast<float>(settings_->get_number("text_contrast")));
     if (changed("auto_save") || changed("auto_save_delay")) configure_auto_save();
@@ -228,7 +230,7 @@ void EditorApp::load_keymap() {
     for (const std::string_view cmd :
          {"app.new_file", "app.open_file", "app.open_folder", "app.command_palette"}) {
         const commands::CommandInfo* info = registry_.find(cmd);
-        if (const auto keys = keymap_.shortcut_for(cmd); info && keys)
+        if (const auto keys = keymap_.shortcut_for(cmd, {}, &contexts_); info && keys)
             hint.push_back(std::format("{}   {}", info->title, ui::display_keys(*keys)));
     }
     empty_hint_ = std::move(hint);

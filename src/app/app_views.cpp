@@ -13,6 +13,9 @@ void EditorApp::build_widgets() {
     split_->on_group_created = [this](ui::EditorGroup& g) { configure_group(g); };
     group_ = split_->groups().front();
     configure_group(*group_);
+    layout_->terminal().on_hide = [this] { terminal_hide(); };
+    layout_->terminal().on_close = [this] { terminal_close(); };
+    layout_->terminal().on_restart = [this] { terminal_close(); terminal_open(); };
 
     quick_ = std::make_unique<ui::QuickPanel>(measurer_, glyphs_, clipboard_);
     quick_->on_mouse_accept = [this] { pending_overlay_accept_ = true; };
@@ -186,6 +189,9 @@ std::vector<ui::EditorWidget*> EditorApp::all_views() const {
 
 void EditorApp::register_contexts() {
     state_context_.add("navigation_pending", [this] { return json::Value(navigation_request_.has_value()); });
+    state_context_.add("terminal_has_focus", [this] { return json::Value(host_->focus() == &layout_->terminal() ||
+            ((menu_open_ || context_menu_) && focus_before_menu_ == &layout_->terminal())); });
+    state_context_.add("terminal_visible", [this] { return json::Value(layout_->terminal().visible()); });
     state_context_.add("overlay_visible", [this] { return json::Value(!overlay_name().empty()); });
     state_context_.add("formatting_pending", [this] { return json::Value(static_cast<bool>(formatting_)); });
     state_context_.add("completion_active",
@@ -267,6 +273,7 @@ Buffer* EditorApp::buffer_of(const ui::EditorWidget* view) const {
 // Редактор, к которому применяются команды editor.*: в фокусе (вкладка или поле ввода
 // быстрой панели), иначе активная вкладка; nullptr — вкладок нет.
 ui::EditorController* EditorApp::active_editor() {
+    if (host_->focus() == &layout_->terminal()) return nullptr;
     if (auto* w = dynamic_cast<ui::EditorWidget*>(host_->focus())) return &w->controller();
     ui::EditorWidget* active = group_->active();
     return active ? &active->controller() : nullptr;

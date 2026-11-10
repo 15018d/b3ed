@@ -16,6 +16,7 @@
 // Меню и боковую панель можно скрыть; ширина панели меняется перетаскиванием границы.
 
 #include "ui/find_panel.hpp"
+#include "ui/terminal_view.hpp"
 #include "ui/split_layout.hpp"
 #include "ui/menu.hpp"
 #include "ui/status_bar.hpp"
@@ -34,6 +35,9 @@ public:
     ui::StatusBar& status_bar() noexcept { return *status_; }
     ui::FindPanel& find_panel() noexcept { return *find_; }
     void set_find_panel_visible(bool visible);
+    ui::TerminalView& terminal() noexcept { return *terminal_; }
+    void set_terminal_visible(bool visible);
+    void set_terminal_height(float height);
 
     void set_menu_bar_visible(bool visible);
     void set_sidebar_visible(bool visible);
@@ -52,6 +56,9 @@ private:
     ui::StatusBar* status_;
     ui::FindPanel* find_ = nullptr;
     float sidebar_width_ = 260;
+    ui::TerminalView* terminal_;
+    ui::Splitter* terminal_splitter_;
+    float terminal_height_ = 260;
 };
 
 }  // namespace b3ed::app

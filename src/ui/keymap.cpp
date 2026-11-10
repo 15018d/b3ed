@@ -180,7 +180,11 @@ std::vector<std::string> ContextChain::keys() const {
 }
 
 void Keymap::bind(Binding binding) {
-    std::erase_if(bindings_, [&](const Binding& b) { return b.keys == binding.keys && b.context == binding.context; });
+    // Безусловное отключение снимает и контекстные варианты стандартной привязки.
+    std::erase_if(bindings_, [&](const Binding& b) {
+        return b.keys == binding.keys &&
+               ((binding.command.empty() && binding.context.empty()) || b.context == binding.context);
+    });
     if (!binding.command.empty() && !binding.keys.empty()) bindings_.push_back(std::move(binding));
 }
 
@@ -352,16 +356,19 @@ Keymap::Match Keymap::feed(const platform::KeyEvent& ev, const ContextProvider* 
 
 std::optional<std::string> Keymap::shortcut_for(std::string_view command, const json::Object& args,
                                                 const ContextProvider* contexts) const {
-    // С конца (поздние привязки главнее); клавиши, перехваченные более поздней
-    // действующей привязкой (другой командой или отключением ""), уже не годятся.
-    std::vector<const std::vector<KeyChord>*> shadowed;
-    for (const Binding& b : std::views::reverse(bindings_)) {
-        // Условные — только если их условия выполнены сейчас (контекстное меню дерева: F2);
-        // без провайдера — не «сочетание команды» (палитра, контексты).
-        if (!b.context.empty() && (!contexts || !conditions_hold(b.context, contexts))) continue;
-        const bool taken = std::ranges::any_of(shadowed, [&](const auto* keys) { return *keys == b.keys; });
-        if (!taken && b.command == command && b.args == args) return format_keys(b.keys);
-        shadowed.push_back(&b.keys);
+    // Проверяем контексты только кандидата и поздних привязок тех же клавиш.
+    // Палитра запрашивает подсказку для каждой команды при каждом изменении запроса:
+    // полный перебор контекстов остальных команд здесь заметно задерживает ввод.
+    const auto active = [&](const Binding& b) {
+        return b.context.empty() || (contexts && conditions_hold(b.context, contexts));
+    };
+    for (auto it = bindings_.rbegin(); it != bindings_.rend(); ++it) {
+        const Binding& b = *it;
+        if (b.command != command || b.args != args || !active(b)) continue;
+        const bool shadowed = std::any_of(bindings_.rbegin(), it, [&](const Binding& later) {
+            return later.keys == b.keys && active(later);
+        });
+        if (!shadowed) return format_keys(b.keys);
     }
     return std::nullopt;
 }

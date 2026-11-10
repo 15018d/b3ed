@@ -160,7 +160,9 @@ TEST_CASE("keymap: built-in default_keybindings.json is valid") {
     const Keymap k = default_keymap(&reg, &diags);
     for (const auto& d : diags) FAIL_CHECK(d);
     CHECK(k.size() > 50);
-    CHECK(k.shortcut_for("editor.undo") == "ctrl+z");
+    StateContext editor_state;
+    editor_state.add("terminal_has_focus", [] { return json::Value(false); });
+    CHECK(k.shortcut_for("editor.undo", {}, &editor_state) == "ctrl+z");
     CHECK(k.shortcut_for("app.zoom_in") == "ctrl+shift+=");
     CHECK(default_keybindings_text().find("\"editor.add_next_occurrence\"") != std::string_view::npos);
 }
@@ -200,8 +202,8 @@ TEST_CASE("keymap: default bindings use only known context keys; overlay and sid
     CHECK(k.shortcut_for("app.command_palette") == "ctrl+shift+p");
     json::Object file_menu;
     file_menu.set("id", "file");
-    CHECK(k.shortcut_for("app.open_menu", file_menu) == "alt+f");
-    CHECK(k.shortcut_for("app.open_folder") == "ctrl+k ctrl+o");
+    CHECK(k.shortcut_for("app.open_menu", file_menu, &chain) == "alt+f");
+    CHECK(k.shortcut_for("app.open_folder", {}, &chain) == "ctrl+k ctrl+o");
 
     const auto command_for = [&](std::string_view chord) {
         const auto m = k.feed(key(chord), &chain);
@@ -308,4 +310,38 @@ TEST_CASE("indent: detection") {
     const PieceTree t("  \tx\nnone");
     CHECK(leading_whitespace(t, 0) == TextRange{0, 3});
     CHECK(leading_whitespace(t, 1) == TextRange{5, 5});
+}
+
+TEST_CASE("keymap: terminal controls reach the shell and editor bindings return with focus") {
+    const commands::CommandRegistry reg = full_registry();
+    bool terminal = true;
+    StateContext state;
+    for (const auto name : kAppStateKeys)
+        if (name != "terminal_has_focus") state.add(std::string(name), [] { return json::Value(false); });
+    state.add("terminal_has_focus", [&] { return json::Value(terminal); });
+    Keymap keymap = default_keymap(&reg);
+    for (auto chord : {"ctrl+c", "ctrl+z", "ctrl+a", "ctrl+p", "ctrl+q", "ctrl+s", "alt+f", "tab", "up", "f1", "f12"})
+        CHECK(keymap.feed(key(chord), &state).kind == Keymap::Match::Kind::kNone);
+    CHECK(keymap.feed(key("ctrl+shift+c"), &state).binding->command == "terminal.copy");
+    CHECK(keymap.feed(key("ctrl+shift+p"), &state).binding->command == "app.command_palette");
+    terminal = false;
+    CHECK(keymap.feed(key("ctrl+c"), &state).binding->command == "editor.copy");
+}
+
+TEST_CASE("keymap: unconditional disable removes contextual defaults and can be rebound") {
+    bool terminal = false;
+    StateContext state;
+    state.add("terminal_has_focus", [&] { return json::Value(terminal); });
+    Keymap keymap = default_keymap();
+    REQUIRE(keymap.feed(key("ctrl+q"), &state).binding->command == "app.quit");
+    std::vector<std::string> diagnostics;
+    REQUIRE(keymap.load_json(R"([{"keys":["ctrl+q"],"command":""}])",
+                            "user.json", nullptr, diagnostics));
+    CHECK(diagnostics.empty());
+    CHECK(keymap.feed(key("ctrl+q"), &state).kind == Keymap::Match::Kind::kNone);
+    CHECK_FALSE(keymap.shortcut_for("app.quit", {}, &state));
+    terminal = true;
+    CHECK(keymap.feed(key("ctrl+q"), &state).kind == Keymap::Match::Kind::kNone);
+    REQUIRE(keymap.bind("ctrl+q", "custom.quit"));
+    CHECK(keymap.feed(key("ctrl+q"), &state).binding->command == "custom.quit");
 }

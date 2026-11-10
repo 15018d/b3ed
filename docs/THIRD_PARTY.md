@@ -13,12 +13,13 @@ GUI — [cmake/DependenciesGui.cmake](../cmake/DependenciesGui.cmake) (толь�
 | [HarfBuzz](https://github.com/harfbuzz/harfbuzz) | 14.6.0 | MIT | `b3ed_render`: шейпинг текста | архив + SHA-256 (релизы не подписываются) |
 | [tree-sitter](https://github.com/tree-sitter/tree-sitter) (рантайм) | 0.25.10 | MIT | `b3ed_syntax`: разбор для подсветки | архив тега + SHA-256 |
 | Грамматики tree-sitter: [C](https://github.com/tree-sitter/tree-sitter-c) 0.24.1, [C++](https://github.com/tree-sitter/tree-sitter-cpp) 0.23.4, [Python](https://github.com/tree-sitter/tree-sitter-python) 0.23.6, [JavaScript](https://github.com/tree-sitter/tree-sitter-javascript) 0.23.1, [JSON](https://github.com/tree-sitter/tree-sitter-json) 0.24.8, [Rust](https://github.com/tree-sitter/tree-sitter-rust) 0.24.0, [Bash](https://github.com/tree-sitter/tree-sitter-bash) 0.23.3, [Go](https://github.com/tree-sitter/tree-sitter-go) 0.23.4 | см. слева | MIT | `b3ed_syntax`: парсеры и запросы `queries/highlights.scm` | архивы тегов + SHA-256 |
+| [libvterm](https://www.leonerd.org.uk/code/libvterm/) | 0.3.3 + локальный bounds-патч | MIT | `b3ed_terminal`: VT-парсер и экран | официальный архив + SHA-256, исправленная копия parser.c при конфигурации |
 | fontconfig | системная | MIT | `b3ed_render` (Linux): поиск шрифтов | пакет дистрибутива |
 | [doctest](https://github.com/doctest/doctest) | 2.4.12 | MIT | только тесты | git-тег |
 
 Все лицензии совместимы с GPL-3.0-or-later (FreeType используем под FTL). При распространении
 бинарных сборок тексты лицензий PCRE2, sljit, SDL3, FreeType (`docs/FTL.TXT`), HarfBuzz,
-tree-sitter и грамматик должны поставляться вместе с b3ed.
+tree-sitter, libvterm (`docs/LIBVTERM-LICENSE.txt`) и грамматик должны поставляться вместе с b3ed.
 
 ## Проверка подписей (ноябрь 2026)
 
@@ -35,3 +36,18 @@ tree-sitter и грамматик должны поставляться вмес
 1. Скачать новый архив релиза и проверить его подпись ключом из `SECURITY.md` проекта.
 2. Обновить `URL` и `URL_HASH` в `cmake/Dependencies.cmake` (`sha256sum <архив>`).
 3. Обновить таблицу выше.
+
+## libvterm: ограничения парсера
+
+Релиз 0.3.3 не ограничивает число CSI-аргументов и умножает числовые CSI/OSC-параметры
+без проверки переполнения. [Исправление числовых CSI в Vim](https://github.com/vim/vim/pull/19903)
+и [актуальный parser.c Vim](https://github.com/vim/vim/blob/master/src/libvterm/src/parser.c)
+использованы как ориентир. Наш [cmake/PatchVterm.cmake](../cmake/PatchVterm.cmake) собирает
+исправленную копию: не более 16 CSI-аргументов и значения до 65535 для CSI/OSC, включая
+подпараметры. Это больше геометрии редактора и сохраняет диапазоны ANSI-цветов, а также
+защищает последующие операции с int-координатами. Проверяются длинные числа и массивы
+параметров, раздробленные UTF-8 и OSC — под ASan/UBSan и TSan. Если оригинальные участки
+изменятся, конфигурация остановится для ревью патча; распакованный исходник не меняется.
+
+Официальный архив libvterm не предлагает подпись; доверие — TLS сайта автора и
+зафиксированный SHA-256. Лицензия MIT включена в [LIBVTERM-LICENSE.txt](LIBVTERM-LICENSE.txt).

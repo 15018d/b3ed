@@ -27,6 +27,18 @@
     X(CloseAll, "app.close_all", "Close All Files")                                                \
     X(ReopenClosed, "app.reopen_closed_file", "Reopen Closed File")                                \
     X(Quit, "app.quit", "Quit")                                                                    \
+    /* терминал */                                                                                 \
+    X(TerminalToggle, "terminal.toggle", "Toggle Terminal")                                        \
+    X(TerminalFocus, "terminal.focus", "Focus Terminal")                                           \
+    X(TerminalEditor, "terminal.focus_editor", "Focus Editor")                                     \
+    X(TerminalClose, "terminal.close", "Close Terminal")                                           \
+    X(TerminalRestart, "terminal.restart", "Restart Terminal")                                     \
+    X(TerminalCopy, "terminal.copy", "Terminal: Copy Selection")                                   \
+    X(TerminalPaste, "terminal.paste", "Terminal: Paste")                                          \
+    X(TerminalSelectAll, "terminal.select_all", "Terminal: Select All")                            \
+    X(TerminalClear, "terminal.clear_history", "Terminal: Clear Scrollback")                       \
+    X(TerminalScrollUp, "terminal.scroll_up", "Terminal: Scroll Up")                               \
+    X(TerminalScrollDown, "terminal.scroll_down", "Terminal: Scroll Down")                         \
     /* поиск */                                                                                    \
     X(FindShow, "find.show", "Find...")                                                            \
     X(FindShowReplace, "find.show_replace", "Replace...")                                          \
@@ -145,12 +157,12 @@ namespace b3ed::ui {
 // Ключи состояния окна для "context" в кеймапе и "checkbox" в меню (StateContext
 // приложения). Единый список: приложение при старте проверяет, что все заданы, а тесты
 // проверяют встроенные кеймап и меню против него.
-inline constexpr std::array<std::string_view, 18> kAppStateKeys{
+inline constexpr std::array<std::string_view, 20> kAppStateKeys{
     "overlay_visible",      "overlay_name",       "sidebar_visible",      "sidebar_has_focus",
     "folder_open",          "find_panel_visible", "find_panel_has_focus", "find_panel_field",
     "find_panel_mode",      "find_regex",         "find_case_sensitive",  "find_whole_word",
     "view_is_find_results", "completion_visible", "completion_active",    "signature_help_visible",
-    "navigation_pending",   "formatting_pending",
+    "terminal_has_focus",   "terminal_visible",   "navigation_pending",   "formatting_pending",
 };
 
 }  // namespace b3ed::ui

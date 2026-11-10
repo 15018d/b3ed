@@ -98,12 +98,18 @@ TEST_CASE("contexts: bindings with different contexts coexist, last active wins"
     CHECK(k.feed(key("ctrl+k"), &ctx).kind == Keymap::Match::Kind::kPrefix);
     CHECK(k.feed(key("ctrl+x"), &ctx).binding->command == "chord_multi");
 
-    // Отключение — только привязки с тем же контекстом.
+    // Условное отключение удаляет только вариант с тем же контекстом.
+    load(k, R"([{ "keys": ["tab"], "command": "",
+        "context": [{ "key": "selection_empty", "operand": false, "match_all": true }] }])", &ctx);
+    e.ed->set_selections(SelectionSet(Selection::range(0, 2)));
+    CHECK(k.feed(key("tab"), &ctx).binding->command == "plain");
+    load(k, R"([{ "keys": ["tab"], "command": "with_selection",
+        "context": [{ "key": "selection_empty", "operand": false, "match_all": true }] }])", &ctx);
+    // Безусловное отключение снимает все варианты, включая стандартные контекстные привязки.
     load(k, R"([{ "keys": ["tab"], "command": "" }])", &ctx);
+    CHECK(k.feed(key("tab"), &ctx).kind == Keymap::Match::Kind::kNone);
     e.ed->set_selections(SelectionSet(Selection::caret(1)));
     CHECK(k.feed(key("tab"), &ctx).kind == Keymap::Match::Kind::kNone);
-    e.ed->set_selections(SelectionSet(Selection::range(0, 2)));
-    CHECK(k.feed(key("tab"), &ctx).binding->command == "with_selection");
 }
 
 TEST_CASE("contexts: diagnostics") {

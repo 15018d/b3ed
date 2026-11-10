@@ -18,13 +18,14 @@ add_library(b3ed_ui STATIC
   quick_panel.cpp
   status_bar.cpp
   split_layout.cpp
+  terminal_view.cpp
   tab_bar.cpp
   text_layout.cpp
   tree_view.cpp
   widget.cpp
   wrap_map.cpp
 )
-target_link_libraries(b3ed_ui PUBLIC b3ed_core b3ed_render b3ed_commands b3ed_config b3ed_workspace)
+target_link_libraries(b3ed_ui PUBLIC b3ed_terminal b3ed_core b3ed_render b3ed_commands b3ed_config b3ed_workspace)
 # Кеймап по умолчанию — обычный JSON в репозитории, встроенный в бинарник.
 b3ed_embed_text(b3ed_ui default_keybindings.json default_keybindings)
 b3ed_embed_text(b3ed_ui default_menu.json default_menu)
