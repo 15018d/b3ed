@@ -262,6 +262,15 @@ TEST_CASE("settings: terminal programs are user-only and scrollback is bounded")
     CHECK(settings.get_int("terminal_scrollback") == 200);
     CHECK_FALSE(settings.set(Layer::kUser, "terminal_scrollback", 10001));
 }
+TEST_CASE("settings: Lua activation and disabled plugins are user-only") {
+    Settings settings(builtin_schema());
+    REQUIRE(settings.set_layer_text(Layer::kUser, R"({"plugins":false,"disabled_plugins":["demo"]})", "user"));
+    REQUIRE(settings.set_layer_text(Layer::kProject, R"({"plugins":true,"disabled_plugins":[]})", "project"));
+    CHECK_FALSE(settings.get_bool("plugins"));
+    CHECK(settings.get_strings("disabled_plugins") == std::vector<std::string>{"demo"});
+    CHECK(has_diag(settings, R"("plugins" can only be set in your user settings.json)"));
+    CHECK(has_diag(settings, R"("disabled_plugins" can only be set in your user settings.json)"));
+}
 
 TEST_CASE("settings: color themes are user preferences and ignore project overrides") {
     Settings settings(builtin_schema());

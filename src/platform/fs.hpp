@@ -25,6 +25,9 @@
 
 namespace b3ed::fs {
 
+// Абсолютный путь текущего исполняемого файла (для запуска изолированного хоста).
+Result<std::filesystem::path> executable_path();
+
 // Путь в UTF-8 (для сообщений и логов).
 std::string to_utf8(const std::filesystem::path& p);
 // Путь из UTF-8 (имена от платформы: перетаскивание файлов, диалоги).

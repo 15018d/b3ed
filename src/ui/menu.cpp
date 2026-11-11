@@ -53,7 +53,7 @@ struct Parser {
             return false;
         }
         out.command = *cmd->as_string();
-        if (registry && !registry->find(out.command)) {
+        if (registry && !registry->find(out.command) && !commands::dynamic_command(out.command)) {
             std::vector<std::string> names;
             for (const commands::CommandInfo* info : registry->all()) names.push_back(info->name);
             const std::string hint = closest_match(out.command, names);

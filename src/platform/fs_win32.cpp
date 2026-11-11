@@ -20,6 +20,14 @@
 #include "platform/fs_internal.hpp"
 
 namespace b3ed::fs {
+
+Result<std::filesystem::path> executable_path() {
+    std::wstring buffer(32768, L'\0');
+    const auto size = ::GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+    if (size == 0 || size == buffer.size()) return Error{0, "Cannot locate the editor executable"};
+    buffer.resize(size);
+    return std::filesystem::path(buffer);
+}
 namespace {
 
 namespace stdfs = std::filesystem;

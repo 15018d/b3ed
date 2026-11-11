@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+#include "plugins/effects.hpp"
+#include <algorithm>
+#include "core/utf8.hpp"
+
+namespace b3ed::plugins {
+Result<Effects> plan_effects(const json::Value& result, std::string_view text) {
+    const auto* success = result.find("ok");
+    if (!success || success->as_bool() != true) {
+        const auto* error = result.find("error");
+        return Error{0, error && error->as_string() ? *error->as_string() : "Plugin execution failed"};
+    }
+    const auto* value = result.find("effects");
+    const auto* array = value ? value->as_array() : nullptr;
+    if (!array || array->size() > 64) return Error{0, "Invalid plugin effects"};
+    Effects plan;
+    std::size_t bytes = 0;
+    for (const auto& effect : *array) {
+        const auto* type = effect.find("type");
+        if (!type || !type->as_string()) return Error{0, "Invalid plugin effect type"};
+        if (*type->as_string() == "edit") {
+            const auto* entries = effect.find("edits");
+            if (!entries || !entries->as_array()) return Error{0, "Invalid plugin edit list"};
+            for (const auto& entry : *entries->as_array()) {
+                const auto* begin = entry.find("start");
+                const auto* finish = entry.find("finish");
+                const auto* replacement = entry.find("text");
+                const auto start = begin ? begin->as_integer() : std::nullopt;
+                const auto end = finish ? finish->as_integer() : std::nullopt;
+                if (!start || !end || *start < 0 || *end < *start || static_cast<std::uint64_t>(*end) > text.size() ||
+                    !replacement || !replacement->as_string() || !utf8::is_valid(*replacement->as_string()))
+                    return Error{0, "Invalid plugin edit range or replacement text"};
+                const auto boundary = [&](std::size_t at) { return at == text.size() || !utf8::is_continuation(static_cast<unsigned char>(text[at])); };
+                if (!boundary(static_cast<std::size_t>(*start)) || !boundary(static_cast<std::size_t>(*end)))
+                    return Error{0, "Plugin edit splits a UTF-8 character"};
+                bytes += replacement->as_string()->size();
+                if (plan.edits.size() >= 128 || bytes > (std::size_t{1} << 20U)) return Error{0, "Plugin edits exceed their size limit"};
+                plan.edits.push_back({{static_cast<std::size_t>(*start), static_cast<std::size_t>(*end)}, *replacement->as_string()});
+            }
+        } else if (*type->as_string() == "command") {
+            const auto* name = effect.find("name");
+            const auto* args = effect.find("args");
+            if (!name || !name->as_string() || name->as_string()->empty() || name->as_string()->size() > 256 ||
+                !args || !args->as_object()) return Error{0, "Invalid editor command requested by plugin"};
+            plan.commands.push_back({*name->as_string(), *args->as_object()});
+        } else if (*type->as_string() == "status" || *type->as_string() == "log") {
+            const auto* message = effect.find("text");
+            if (!message || !message->as_string() || message->as_string()->size() > 32768 || !utf8::is_valid(*message->as_string()))
+                return Error{0, "Invalid plugin message"};
+            if (*type->as_string() == "log") plan.logs.push_back(*message->as_string());
+            else plan.status = *message->as_string();
+        } else { return Error{0, "Unknown plugin effect"}; }
+    }
+    std::ranges::stable_sort(plan.edits, {}, [](const auto& edit) { return edit.range.start; });
+    std::size_t end = 0;
+    for (const auto& edit : plan.edits) {
+        if (edit.range.start < end) return Error{0, "Plugin edits overlap"};
+        end = edit.range.end;
+    }
+    return plan;
+}
+}  // namespace b3ed::plugins

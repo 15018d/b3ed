@@ -4,11 +4,12 @@
 #pragma once
 // Реестр команд: всё, что делает редактор, — именованная команда с аргументами.
 //
-// Единая точка входа для клавиш (keybindings.json), --exec, палитры команд, а позже —
-// плагинов и макросов. Аргументы — JSON-объект (как "args" в кеймапе Sublime).
+// Единая точка входа для клавиш (keybindings.json), --exec, палитры команд и
+// плагинов (позже — макросов). Аргументы — JSON-объект (как "args" в кеймапе Sublime).
 // Сигнал on_executed() — основа записи макросов и журнала команд.
 
 #include <functional>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -18,6 +19,9 @@
 #include "core/signal.hpp"
 
 namespace b3ed::commands {
+
+// Имена расширений могут появиться после фонового чтения манифестов.
+inline bool dynamic_command(std::string_view name) { return name.starts_with("plugin.") && name.size() > 7; }
 
 // NOLINTBEGIN(readability-redundant-member-init): явные «= {}» нужны GCC для designated init
 struct CommandInfo {
@@ -51,7 +55,7 @@ private:
         CommandInfo info;
         Handler handler;
     };
-    std::vector<Entry> entries_;
+    std::map<std::string, Entry, std::less<>> entries_;
     Signal<std::string_view, const json::Object&> executed_;
     int depth_ = 0;  // вложенность выполнения (команда, вызывающая команду)
 };

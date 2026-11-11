@@ -152,6 +152,13 @@ TEST_CASE("keymap: loading keybindings.json") {
     CHECK_FALSE(k.load_json("[ {", "keybindings.json", &reg, diags));  // синтаксис — кеймап не тронут
     CHECK(k.size() == before);
     CHECK_FALSE(k.load_json(R"({"keys": []})", "keybindings.json", &reg, diags));
+
+    diags.clear();
+    REQUIRE(k.load_json(R"([{"keys":["f12"],"command":"plugin.demo.hello"}])", "plugins", &reg, diags));
+    CHECK(diags.empty());
+    const auto deferred = k.feed(key("f12"));
+    REQUIRE(deferred.binding);
+    CHECK(deferred.binding->command == "plugin.demo.hello");
 }
 
 TEST_CASE("keymap: built-in default_keybindings.json is valid") {
@@ -274,6 +281,11 @@ TEST_CASE("commands: registry") {
     CHECK(r.all()[0]->name == "test.fail");  // по имени
     CHECK(r.remove("test.fail"));
     CHECK_FALSE(r.find("test.fail"));
+    REQUIRE(r.add({"test.remove", "Remove", false}, [&](const json::Object&) -> Status { r.remove("test.remove"); return {}; }));
+    const auto* entry = r.find("test.remove");
+    REQUIRE(entry);
+    REQUIRE(r.execute(entry->name));
+    CHECK(seen == "test.remove");
 }
 
 TEST_CASE("layout: carets, tabs and hit testing") {

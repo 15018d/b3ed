@@ -148,6 +148,9 @@
         { "command": "terminal.close" },
     ] },
     { "id": "preferences", "caption": "Preferences", "children": [
+        { "command": "plugins.reload" },
+        { "command": "plugins.show_log" },
+        { "caption": "-" },
         { "caption": "Color Theme...", "command": "app.select_color_theme" },
         { "caption": "Color Theme File", "command": "app.open_color_theme" },
         { "caption": "File Icon Theme...", "command": "app.select_icon_theme" },

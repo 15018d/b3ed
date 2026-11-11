@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+#include <doctest/doctest.h>
+#include <chrono>
+#include <fstream>
+#include <condition_variable>
+#include "plugins/runtime.hpp"
+#include "plugins/service.hpp"
+#include "plugins/effects.hpp"
+#include "platform/fs.hpp"
+#include "tests/temp_dir.hpp"
+
+using namespace b3ed;
+using namespace b3ed::plugins;
+using namespace std::chrono_literals;
+namespace {
+std::string manifest_text(std::string id = "demo") {
+    return "{\"api_version\":1,\"id\":\"" + id + R"(","name":"Demo","entry":"main.lua",
+        "commands":[{"name":"hello","title":"Hello"}],"events":["document_saved"]})";
+}
+Manifest manifest(const std::filesystem::path& root, std::string id = "demo") {
+    auto parsed = plugins::parse_manifest(manifest_text(std::move(id)));
+    REQUIRE(parsed);
+    parsed->root = root;
+    return std::move(*parsed);
+}
+void file(const std::filesystem::path& root, std::string_view name, std::string_view text) {
+    const auto path = root / fs::from_utf8(name);
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream output(path, std::ios::binary);
+    output << text;
+}
+json::Value request(std::string method, std::string name = "hello") {
+    json::Object object;
+    object.set("method", std::move(method)); object.set("name", std::move(name));
+    json::Object context; context.set("text", "hello");
+    object.set("context", std::move(context)); object.set("args", json::Object{});
+    return object;
+}
+struct Loader {
+    std::mutex mutex;
+    std::condition_variable condition;
+    Service service{[this] { const std::scoped_lock lock(mutex); condition.notify_all(); }};
+    std::deque<Update> wait(std::size_t count = 1) {
+        const auto deadline = std::chrono::steady_clock::now() + 8s;
+        std::deque<Update> result;
+        while (result.size() < count && std::chrono::steady_clock::now() < deadline) {
+            auto ready = service.take();
+            for (auto& item : ready) result.push_back(std::move(item));
+            if (result.size() >= count) break;
+            std::unique_lock lock(mutex); condition.wait_for(lock, 10ms);
+        }
+        return result;
+    }
+};
+constexpr auto kScript = R"(
+local api = require("b3ed")
+local count = 0
+api.register_command("hello", function(ctx, args)
+    count = count + 1
+    api.status(tostring(count))
+end)
+api.on("document_saved", function(ctx) api.log("saved") end)
+)";
+}
+TEST_CASE("plugins: manifests are strict and versioned") {
+    const auto parsed = plugins::parse_manifest(manifest_text());
+    REQUIRE(parsed);
+    CHECK(command_id(*parsed, "hello") == "plugin.demo.hello");
+    for (const auto text : {"{}", "[]", R"({"api_version":2})", R"({"api_version":1.0})"}) CHECK_FALSE(plugins::parse_manifest(text));
+    for (const auto fields : {R"({"entry":"../main.lua"})", R"({"entry":"/main.lua"})", R"({"id":"bad/id"})",
+        R"({"events":["keystroke"]})", R"({"dependencies":["demo"]})", R"({"unknown":true})"}) {
+        auto value = json::parse(manifest_text()); const auto overrides = json::parse(fields);
+        REQUIRE(value); REQUIRE(overrides);
+        for (const auto& [key, item] : *overrides->as_object()) value->as_object()->set(key, item);
+        CHECK_FALSE(plugins::parse_manifest(json::write(*value)));
+    }
+    CHECK_FALSE(plugins::parse_manifest(std::string(65537, ' ')));
+}
+TEST_CASE("plugins: resource reads reject escapes and enforce limits") {
+    const test::TempDir dir;
+    file(dir.path(), "main.lua", "return true");
+    CHECK(read_resource(dir.path(), "main.lua"));
+    CHECK_FALSE(read_resource(dir.path(), "../main.lua"));
+    CHECK_FALSE(read_resource(dir.path(), "main.lua", 1));
+    file(dir.path(), "bad.lua", std::string("\xFF"));
+    CHECK_FALSE(read_resource(dir.path(), "bad.lua"));
+    std::filesystem::create_directory(dir.path() / "child");
+    std::error_code error;
+    std::filesystem::create_symlink(dir.path() / "main.lua", dir.path() / "child/escape.lua", error);
+    if (!error) CHECK_FALSE(read_resource(dir.path() / "child", "escape.lua"));
+}
+TEST_CASE("plugins: discovery orders dependencies and isolates broken components") {
+    const test::TempDir dir;
+    file(dir.path() / "a", "plugin.json", manifest_text("base"));
+    auto dependent = json::parse(manifest_text("consumer")); REQUIRE(dependent);
+    dependent->as_object()->set("dependencies", json::Array{"base"});
+    file(dir.path() / "b", "plugin.json", json::write(*dependent));
+    file(dir.path() / "c", "plugin.json", "bad");
+    const auto catalog = discover(dir.path(), {});
+    REQUIRE(catalog.plugins.size() == 2);
+    CHECK(catalog.plugins[0].id == "base"); CHECK(catalog.plugins[1].id == "consumer");
+    CHECK_FALSE(catalog.diagnostics.empty());
+    CHECK(discover(dir.path(), {"base"}).plugins.empty());
+    file(dir.path() / "d", "plugin.json", manifest_text("base"));
+    CHECK(discover(dir.path(), {}).plugins.empty());
+}
+TEST_CASE("plugins: discovery rejects dependency cycles") {
+    const test::TempDir dir;
+    for (const auto id : {"alpha", "beta"}) {
+        auto value = json::parse(manifest_text(id)); REQUIRE(value);
+        value->as_object()->set("dependencies", json::Array{id == std::string_view("alpha") ? "beta" : "alpha"});
+        file(dir.path() / id, "plugin.json", json::write(*value));
+    }
+    const auto catalog = discover(dir.path(), {});
+    CHECK(catalog.plugins.empty()); CHECK_FALSE(catalog.diagnostics.empty());
+}
+TEST_CASE("plugins: ambiguous qualified command namespaces reject both owners") {
+    const test::TempDir dir;
+    file(dir.path() / "a", "plugin.json", manifest_text("demo.extra"));
+    auto other = json::parse(manifest_text("demo")); REQUIRE(other);
+    other->as_object()->find("commands")->as_array()->front().as_object()->set("name", "extra.hello");
+    file(dir.path() / "b", "plugin.json", json::write(*other));
+    const auto catalog = discover(dir.path(), {});
+    CHECK(catalog.plugins.empty()); CHECK(catalog.diagnostics.size() == 2);
+}
+TEST_CASE("plugins: Lua state is private and callbacks keep module state") {
+    const test::TempDir dir; file(dir.path(), "main.lua", kScript);
+    Runtime first(manifest(dir.path())), second(manifest(dir.path()));
+    REQUIRE(first.call(request("activate")).find("ok")->as_bool() == true);
+    REQUIRE(second.call(request("activate")).find("ok")->as_bool() == true);
+    const auto a = plan_effects(first.call(request("command")), "hello");
+    const auto b = plan_effects(first.call(request("command")), "hello");
+    const auto c = plan_effects(second.call(request("command")), "hello");
+    REQUIRE(a); REQUIRE(b); REQUIRE(c);
+    CHECK(a->status == "1"); CHECK(b->status == "2"); CHECK(c->status == "1");
+    const auto event = plan_effects(first.call(request("event", "document_saved")), "");
+    REQUIRE(event); CHECK(event->logs == std::vector<std::string>{"saved"});
+}
+TEST_CASE("plugins: local require caches modules and has no ambient OS or C loader") {
+    const test::TempDir dir;
+    file(dir.path(), "lib/helper.lua", "return {value=41}");
+    file(dir.path(), "main.lua", R"(
+        assert(io == nil and os == nil and debug == nil and package == nil and loadfile == nil and dofile == nil and load == nil)
+        local api = require('b3ed')
+        local a = require('lib.helper')
+        local b = require('lib.helper')
+        assert(a == b and api.api_version == 1)
+        assert(require('string') == string and require('math') == math and require('utf8') == utf8)
+        api.register_command('hello', function() api.status(tostring(a.value+1)) end)
+        api.on('document_saved', function() end)
+    )");
+    Runtime runtime(manifest(dir.path()));
+    REQUIRE(runtime.call(request("activate")).find("ok")->as_bool() == true);
+    const auto result = plan_effects(runtime.call(request("command")), ""); REQUIRE(result);
+    CHECK(result->status == "42");
+}
+TEST_CASE("plugins: callback errors discard effects and leave other handlers usable") {
+    const test::TempDir dir;
+    file(dir.path(), "main.lua", R"(
+        b3ed.register_command('hello', function()
+            b3ed.edit({{start=0,finish=1,text='X'}})
+            error('failed after edit')
+        end)
+        b3ed.on('document_saved', function() b3ed.status('alive') end)
+    )");
+    Runtime runtime(manifest(dir.path()));
+    REQUIRE(runtime.call(request("activate")).find("ok")->as_bool() == true);
+    const auto failed = runtime.call(request("command"));
+    CHECK(failed.find("ok")->as_bool() == false); CHECK_FALSE(failed.find("effects"));
+    const auto next = plan_effects(runtime.call(request("event", "document_saved")), ""); REQUIRE(next);
+    CHECK(next->status == "alive");
+}
+TEST_CASE("plugins: missing, undeclared and cyclic module handlers reject activation") {
+    const test::TempDir dir;
+    for (const auto script : {"", "b3ed.register_command('unknown',function() end)", "require('../escape')"}) {
+        file(dir.path(), "main.lua", script);
+        Runtime runtime(manifest(dir.path()));
+        CHECK(runtime.call(request("activate")).find("ok")->as_bool() == false);
+    }
+    file(dir.path(), "a.lua", "require('b')"); file(dir.path(), "b.lua", "require('a')");
+    file(dir.path(), "main.lua", "require('a')");
+    Runtime runtime(manifest(dir.path()));
+    CHECK(runtime.call(request("activate")).find("ok")->as_bool() == false);
+}
+TEST_CASE("plugins: memory and instruction budgets produce fatal failures") {
+    const test::TempDir dir;
+    for (const auto body : {"local text = string.rep('x', 32*1024*1024)", "while true do end"}) {
+        file(dir.path(), "main.lua", "b3ed.register_command('hello', function() " + std::string(body) +
+            " end) b3ed.on('document_saved', function() end)");
+        Runtime runtime(manifest(dir.path()));
+        REQUIRE(runtime.call(request("activate")).find("ok")->as_bool() == true);
+        const auto failed = runtime.call(request("command"));
+        CHECK(failed.find("ok")->as_bool() == false); CHECK(failed.find("fatal")->as_bool() == true);
+    }
+}
+TEST_CASE("plugins: effects validate UTF-8, ranges, ordering and command arguments") {
+    for (const auto value : {
+        R"({"ok":true,"effects":[{"type":"edit","edits":[{"start":1,"finish":2,"text":"x"}]}]})",
+        R"({"ok":true,"effects":[{"type":"edit","edits":[{"start":0,"finish":99,"text":"x"}]}]})",
+        R"({"ok":true,"effects":[{"type":"edit","edits":[{"start":0,"finish":2,"text":"x"},{"start":0,"finish":0,"text":"y"}]}]})",
+        R"({"ok":true,"effects":[{"type":"command","name":"editor.insert","args":[]}]})"}) {
+        const auto parsed = json::parse(value); REQUIRE(parsed);
+        CHECK_FALSE(plan_effects(*parsed, "é"));
+    }
+    const auto valid = json::parse(R"({"ok":true,"effects":[{"type":"edit","edits":[{"start":2,"finish":3,"text":"b"},{"start":0,"finish":2,"text":"a"}]}]})");
+    REQUIRE(valid);
+    const auto plan = plan_effects(*valid, "éx"); REQUIRE(plan);
+    REQUIRE(plan->edits.size() == 2); CHECK(plan->edits[0].range.start == 0);
+}
+TEST_CASE("plugins: process service activates lazily and survives a faulty sibling") {
+    const test::TempDir dir;
+    file(dir.path() / "a", "plugin.json", manifest_text("good")); file(dir.path() / "a", "main.lua", kScript);
+    file(dir.path() / "b", "plugin.json", manifest_text("bad"));
+    file(dir.path() / "b", "main.lua", "while true do pcall(function() while true do end end) end");
+    Loader loader;
+    const auto generation = loader.service.reload(dir.path(), {});
+    auto ready = loader.wait(); REQUIRE(ready.size() == 1); REQUIRE(ready[0].catalog);
+    CHECK(ready[0].catalog->plugins.size() == 2);
+    REQUIRE(loader.service.command("bad", "hello", {}, json::Object{}));
+    REQUIRE(loader.service.command("good", "hello", {}, json::Object{}));
+    ready = loader.wait(3); REQUIRE(ready.size() == 3);
+    CHECK(ready[0].result.find("ok")->as_bool() == false);
+    CHECK(ready.back().plugin == "good"); CHECK(ready.back().generation == generation);
+    const auto plan = plan_effects(ready.back().result, ""); REQUIRE(plan); CHECK(plan->status == "1");
+    CHECK_FALSE(loader.service.event("startup", {}, 9));
+    file(dir.path() / "b", "main.lua", kScript);
+    const auto next = loader.service.reload(dir.path(), {});
+    ready = loader.wait(); REQUIRE(ready.size() == 1); CHECK(ready[0].generation == next);
+    REQUIRE(loader.service.command("bad", "hello", {}, json::Object{}));
+    ready = loader.wait(2); REQUIRE(ready.size() == 2); CHECK(ready.back().result.find("ok")->as_bool() == true);
+}
+TEST_CASE("plugins: reload cancels a stuck process and drops stale generations") {
+    const test::TempDir dir;
+    file(dir.path() / "a", "plugin.json", manifest_text());
+    file(dir.path() / "a", "main.lua", R"(
+        b3ed.register_command('hello',function() while true do pcall(function() while true do end end) end end)
+        b3ed.on('document_saved',function() end)
+    )");
+    Loader loader; loader.service.reload(dir.path(), {}); REQUIRE(loader.wait().size() == 1);
+    REQUIRE(loader.service.command("demo", "hello", {}, json::Object{}));
+    const auto activation = loader.wait(); REQUIRE(activation.size() == 1);
+    CHECK(activation[0].result.find("ok")->as_bool() == true);
+    const auto started = std::chrono::steady_clock::now();
+    const auto next = loader.service.reload({}, {});
+    const auto ready = loader.wait(); REQUIRE(ready.size() == 1); CHECK(ready[0].generation == next); REQUIRE(ready[0].catalog);
+    CHECK(ready[0].catalog->plugins.empty());
+    CHECK(std::chrono::steady_clock::now() - started < 1s);
+}
+TEST_CASE("plugins: JSON bridge rejects cycles, sparse arrays and amplified strings") {
+    const test::TempDir dir;
+    for (const auto body : {
+        "local a={} a.self=a b3ed.run_command('editor.insert',a)",
+        "b3ed.run_command('editor.insert',{[1]='x',[3]='y'})",
+        "b3ed.run_command('editor.insert',{text=0/0})",
+        "b3ed.run_command('editor.insert',{text=function() end})",
+        "local s=string.rep('x',700000) b3ed.run_command('editor.insert',{a=s,b=s})"}) {
+        file(dir.path(), "main.lua", "b3ed.register_command('hello',function() " + std::string(body) +
+            " end) b3ed.on('document_saved',function() b3ed.status('alive') end)");
+        Runtime runtime(manifest(dir.path()));
+        REQUIRE(runtime.call(request("activate")).find("ok")->as_bool() == true);
+        CHECK(runtime.call(request("command")).find("ok")->as_bool() == false);
+        CHECK(runtime.call(request("event", "document_saved")).find("ok")->as_bool() == true);
+    }
+}
+TEST_CASE("plugins: failed dependencies prevent activation of consumers") {
+    const test::TempDir dir;
+    file(dir.path() / "a", "plugin.json", manifest_text("base"));
+    file(dir.path() / "a", "main.lua", "error('dependency failed')");
+    auto dependent = json::parse(manifest_text("consumer")); REQUIRE(dependent);
+    dependent->as_object()->set("dependencies", json::Array{"base"});
+    file(dir.path() / "b", "plugin.json", json::write(*dependent));
+    file(dir.path() / "b", "main.lua", kScript);
+    Loader loader; loader.service.reload(dir.path(), {}); REQUIRE(loader.wait().size() == 1);
+    REQUIRE(loader.service.command("consumer", "hello", {}, json::Object{}));
+    const auto ready = loader.wait(); REQUIRE(ready.size() == 1);
+    CHECK(ready[0].plugin == "consumer");
+    CHECK(ready[0].result.find("ok")->as_bool() == false);
+    CHECK(ready[0].result.find("error")->as_string()->find("dependency failed") != std::string::npos);
+}
+TEST_CASE("plugins: worker reads immutable snapshots and bounds document payloads") {
+    const test::TempDir dir;
+    file(dir.path() / "a", "plugin.json", manifest_text()); file(dir.path() / "a", "main.lua", kScript);
+    Loader loader; loader.service.reload(dir.path(), {}); REQUIRE(loader.wait().size() == 1);
+    PieceTree live("original");
+    Context captured; captured.text = live.snapshot(); captured.metadata.as_object()->set("read_only", false);
+    REQUIRE(loader.service.command("demo", "hello", std::move(captured), json::Object{}));
+    live.insert(0, "changed ");
+    auto ready = loader.wait(2); REQUIRE(ready.size() == 2);
+    REQUIRE(ready.back().context.find("text"));
+    CHECK(*ready.back().context.find("text")->as_string() == "original");
+    CHECK(ready.back().context.find("read_only")->as_bool() == false);
+    for (const auto& content : {std::string("\xFF"), std::string((std::size_t{1} << 20U) + 1, 'x')}) {
+        const PieceTree invalid(content);
+        Context context; context.text = invalid.snapshot(); context.metadata.as_object()->set("read_only", false);
+        REQUIRE(loader.service.command("demo", "hello", std::move(context), json::Object{}));
+        ready = loader.wait(); REQUIRE(ready.size() == 1);
+        CHECK_FALSE(ready[0].context.find("text"));
+        CHECK(ready[0].context.find("read_only")->as_bool() == true);
+    }
+}

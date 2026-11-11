@@ -29,6 +29,7 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
     search_ = std::make_unique<ProjectSearch>([p = platform_] { p->wake(); });
     syntax_ = std::make_unique<syntax::SyntaxService>([p = platform_] { p->wake(); });
     git_ = std::make_unique<git::GitService>([p = platform_] { p->wake(); });
+    plugins_ = std::make_unique<plugins::Service>([p = platform_] { p->wake(); });
     lsp_reload_specs();
     layout_->find_panel().on_query_changed = [this] { update_find(true); };
     settings_changed_ = settings_->on_change().connect(
@@ -69,6 +70,7 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
     if (workspace_.buffers().empty() && !project_) open_view(workspace_.new_untitled(kWelcome));
     if (ui::EditorWidget* e = group_->active())
         e->controller().scroll_to(0, options_.scroll_lines * measurer_.line_height());
+    reload_plugins();
     host_->set_focus(group_->active());
 
     for (const std::string& cmd : options_.exec) run_exec(cmd);
@@ -248,6 +250,7 @@ void EditorApp::after_events() {
         if (auto error = session_->take_error()) set_status("Session not saved: " + *error, true);
     }
     poll_themes();
+    poll_plugins();
     terminal_poll();
     drain_project_search();
     git_poll();

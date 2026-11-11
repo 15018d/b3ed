@@ -89,4 +89,11 @@ TEST_CASE("menu: user menu.json extends menus by id, problems are reported per i
 
     CHECK_FALSE(load_menu_json("[ {", "broken.json", &reg, nullptr, menus, diags));
     CHECK(menus.size() == count + 1);  // синтаксическая ошибка — меню не тронуто
+
+    diags.clear();
+    REQUIRE(load_menu_json(R"([{"id":"plugins","caption":"Plugins","children":[{"command":"plugin.demo.hello"}]}])",
+                           "plugins", &reg, nullptr, menus, diags));
+    CHECK(diags.empty());
+    REQUIRE(menus.back().children.size() == 1);
+    CHECK(menus.back().children.front().command == "plugin.demo.hello");
 }

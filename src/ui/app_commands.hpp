@@ -7,6 +7,8 @@
 // по умолчанию можно было проверить тестами без запуска GUI.
 
 #define B3ED_APP_COMMANDS(X)                                                                       \
+    X(PluginsReload, "plugins.reload", "Plugins: Reload")                                         \
+    X(PluginsLog, "plugins.show_log", "Plugins: Show Log")                                        \
     /* файлы */                                                                                    \
     X(NewFile, "app.new_file", "New File")                                                         \
     X(OpenFile, "app.open_file", "Open File...")                                                   \

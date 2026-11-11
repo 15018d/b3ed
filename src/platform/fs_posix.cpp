@@ -20,6 +20,18 @@
 #include "platform/fs_internal.hpp"
 
 namespace b3ed::fs {
+
+Result<std::filesystem::path> executable_path() {
+#ifdef __linux__
+    std::string buffer(32768, '\0');
+    const auto size = ::readlink("/proc/self/exe", buffer.data(), buffer.size());
+    if (size < 0 || static_cast<std::size_t>(size) == buffer.size()) return Error{0, "Cannot locate the editor executable"};
+    buffer.resize(static_cast<std::size_t>(size));
+    return from_utf8(buffer);
+#else
+    return Error{0, "Executable lookup is not implemented on this platform"};
+#endif
+}
 namespace {
 
 namespace stdfs = std::filesystem;

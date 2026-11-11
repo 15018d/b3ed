@@ -1,0 +1,366 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#include "plugins/runtime.hpp"
+
+#include <lua.h>
+#include <lauxlib.h>
+#include <lualib.h>
+
+#include <chrono>
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+#include <map>
+#include <set>
+#include <utility>
+
+#include "core/utf8.hpp"
+#include "platform/fs.hpp"
+
+namespace b3ed::plugins {
+// luaL_error — штатный variadic C API Lua; сборка Lua как C++ сохраняет RAII при ошибке.
+// NOLINTBEGIN(cppcoreguidelines-pro-type-vararg)
+namespace {
+constexpr std::size_t kMemory = std::size_t{16} << 20U;
+constexpr std::size_t kText = std::size_t{1} << 20U;
+using Clock = std::chrono::steady_clock;
+json::Value failure(std::string message, bool fatal = false) {
+    if (message.size() > 32768 || !utf8::is_valid(message)) message = "Plugin returned an invalid or oversized error message";
+    json::Object result;
+    result.set("ok", false);
+    result.set("error", std::move(message));
+    result.set("fatal", fatal);
+    return result;
+}
+bool module_name(std::string_view name) {
+    if (name.empty() || name.size() > 128) return false;
+    bool first = true;
+    for (const char c : name) {
+        if (c == '.') { if (first) return false; first = true; continue; }
+        const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+        const bool digit = !first && c >= '0' && c <= '9';
+        if (!letter && !digit) return false;
+        first = false;
+    }
+    return !first;
+}
+}  // namespace
+struct Runtime::Impl {
+    Manifest manifest;
+    lua_State* state = nullptr;
+    std::size_t memory = 0;
+    bool memory_failed = false;
+    bool timed_out = false;
+    bool activating = false;
+    bool loaded = false;
+    Clock::time_point deadline;
+    std::map<std::string, int, std::less<>> commands;
+    std::map<std::string, int, std::less<>> events;
+    std::map<std::string, int, std::less<>> modules;
+    std::set<std::string> loading;
+    std::size_t module_bytes = 0;
+    std::size_t effect_bytes = 0;
+    std::size_t conversion_bytes = 0;
+    json::Array effects;
+
+    static Impl& self(lua_State* lua) { return **static_cast<Impl**>(lua_getextraspace(lua)); }
+    // Lua требует realloc-совместимый аллокатор; владелец всех блоков — lua_State.
+    // NOLINTBEGIN(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc)
+    static void* allocate(void* data, void* pointer, std::size_t old_size, std::size_t size) {
+        auto& runtime = *static_cast<Impl*>(data);
+        if (!pointer) old_size = 0;  // Lua передаёт тег типа при первой аллокации.
+        if (size == 0) { std::free(pointer); runtime.memory -= old_size; return nullptr; }
+        if (size > kMemory - (runtime.memory - old_size)) { runtime.memory_failed = true; return nullptr; }
+        void* result = std::realloc(pointer, size);
+        if (result) runtime.memory = runtime.memory - old_size + size;
+        else runtime.memory_failed = true;
+        return result;
+    }
+    // NOLINTEND(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc)
+    static void hook(lua_State* lua, lua_Debug* debug) {
+        (void)debug;
+        auto& runtime = self(lua);
+        if (Clock::now() >= runtime.deadline) {
+            runtime.timed_out = true;
+            luaL_error(lua, "Plugin exceeded its execution budget");
+        }
+    }
+    static std::string string(lua_State* lua, int index) {
+        if (lua_type(lua, index) != LUA_TSTRING) luaL_error(lua, "Expected a UTF-8 string");
+        std::size_t size = 0;
+        const char* data = lua_tolstring(lua, index, &size);
+        if (size > kText || !utf8::is_valid(std::string_view(data, size))) luaL_error(lua, "String is too large or is not UTF-8");
+        return std::string(data, size);
+    }
+    void push(lua_State* lua, const json::Value& value) {
+        if (value.is_null()) { lua_pushlightuserdata(lua, this); }
+        else if (const auto boolean = value.as_bool()) { lua_pushboolean(lua, *boolean); }
+        else if (const auto integer = value.is_integer() ? value.as_integer() : std::nullopt) { lua_pushinteger(lua, static_cast<lua_Integer>(*integer)); }
+        else if (const auto number = value.as_number()) { lua_pushnumber(lua, *number); }
+        else if (const auto* text = value.as_string()) { lua_pushlstring(lua, text->data(), text->size()); }
+        else if (const auto* array = value.as_array()) {
+            lua_createtable(lua, static_cast<int>(array->size()), 0);
+            lua_Integer index = 0;
+            for (const auto& item : *array) { push(lua, item); lua_rawseti(lua, -2, ++index); }
+        } else if (const auto* object = value.as_object()) {
+            lua_createtable(lua, 0, static_cast<int>(object->size()));
+            for (const auto& [key, item] : *object) { lua_pushlstring(lua, key.data(), key.size()); push(lua, item); lua_rawset(lua, -3); }
+        }
+    }
+    json::Value json_value(lua_State* lua, int index, std::size_t depth, std::size_t& nodes, std::set<const void*>& ancestors) {
+        if (depth > 16 || ++nodes > 4096) luaL_error(lua, "JSON value is too complex");
+        index = lua_absindex(lua, index);
+        switch (lua_type(lua, index)) {
+            case LUA_TNIL: return {};
+            case LUA_TBOOLEAN: return lua_toboolean(lua, index) != 0;
+            case LUA_TSTRING: {
+                std::size_t bytes = 0;
+                lua_tolstring(lua, index, &bytes);
+                conversion_bytes += bytes;
+                if (conversion_bytes > kText) luaL_error(lua, "JSON string data exceeded 1 MiB");
+                return string(lua, index);
+            }
+            case LUA_TLIGHTUSERDATA:
+                if (lua_touserdata(lua, index) == this) return {};
+                break;
+            case LUA_TNUMBER:
+                if (lua_isinteger(lua, index)) return static_cast<std::int64_t>(lua_tointeger(lua, index));
+                if (std::isfinite(lua_tonumber(lua, index))) return lua_tonumber(lua, index);
+                break;
+            case LUA_TTABLE: {
+                const void* identity = lua_topointer(lua, index);
+                if (!ancestors.insert(identity).second) luaL_error(lua, "Cyclic JSON table");
+                const std::size_t length = lua_rawlen(lua, index);
+                if (length > 4096) luaL_error(lua, "JSON array is too large");
+                json::Object object;
+                json::Array array;
+                std::size_t count = 0;
+                lua_pushnil(lua);
+                while (lua_next(lua, index)) {
+                    ++count;
+                    if (length > 0) {
+                        if (!lua_isinteger(lua, -2) || lua_tointeger(lua, -2) < 1 ||
+                            std::cmp_greater(lua_tointeger(lua, -2), length)) luaL_error(lua, "Mixed JSON array/object table");
+                    } else {
+                        const auto key = string(lua, -2);
+                        conversion_bytes += key.size();
+                        if (key.size() > 256 || conversion_bytes > kText) luaL_error(lua, "JSON object keys exceeded their size limit");
+                        object.set(key, json_value(lua, -1, depth + 1, nodes, ancestors));
+                    }
+                    lua_pop(lua, 1);
+                }
+                if (length > 0) {
+                    if (count != length) luaL_error(lua, "Sparse JSON array");
+                    for (std::size_t i = 1; i <= length; ++i) {
+                        lua_rawgeti(lua, index, static_cast<lua_Integer>(i));
+                        array.push_back(json_value(lua, -1, depth + 1, nodes, ancestors));
+                        lua_pop(lua, 1);
+                    }
+                }
+                ancestors.erase(identity);
+                return length > 0 ? json::Value(std::move(array)) : json::Value(std::move(object));
+            }
+            default: break;
+        }
+        luaL_error(lua, "Unsupported JSON value");
+        return {};
+    }
+    void effect(lua_State* lua, json::Object value) {
+        if (activating && value.find("type") && *value.find("type")->as_string() != "log")
+            luaL_error(lua, "Activation can register handlers and log; editor actions belong in a command or event");
+        effect_bytes += json::write(value, {.indent = 0}).size();
+        if (effects.size() >= 64 || effect_bytes > 2 * kText) luaL_error(lua, "Too many plugin effects");
+        effects.emplace_back(std::move(value));
+    }
+    static int register_handler(lua_State* lua) {
+        auto& runtime = self(lua);
+        if (!runtime.activating) return luaL_error(lua, "Handlers can only be registered during activation");
+        const auto name = string(lua, 1);
+        luaL_checktype(lua, 2, LUA_TFUNCTION);
+        const bool command = lua_toboolean(lua, lua_upvalueindex(1)) != 0;
+        const bool declared = command ? std::ranges::find(runtime.manifest.commands, name, &Command::name) != runtime.manifest.commands.end()
+                                      : std::ranges::find(runtime.manifest.events, name) != runtime.manifest.events.end();
+        if (!declared) return luaL_error(lua, "Handler is not declared in plugin.json");
+        auto& handlers = command ? runtime.commands : runtime.events;
+        if (handlers.contains(name)) return luaL_error(lua, "Handler is already registered");
+        lua_pushvalue(lua, 2);
+        handlers.emplace(name, luaL_ref(lua, LUA_REGISTRYINDEX));
+        return 0;
+    }
+    static int emit(lua_State* lua) {
+        auto& runtime = self(lua);
+        const auto* type = lua_tostring(lua, lua_upvalueindex(1));
+        runtime.conversion_bytes = 0;
+        json::Object effect;
+        effect.set("type", type);
+        if (std::string_view(type) == "edit") {
+            std::set<const void*> ancestors;
+            std::size_t nodes = 0;
+            auto value = runtime.json_value(lua, 1, 0, nodes, ancestors);
+            if (!value.as_array() || value.as_array()->size() > 128) return luaL_error(lua, "edit expects 1 to 128 edits");
+            effect.set("edits", std::move(value));
+        } else if (std::string_view(type) == "command") {
+            effect.set("name", string(lua, 1));
+            json::Value args = json::Object{};
+            if (!lua_isnoneornil(lua, 2)) {
+                std::set<const void*> ancestors;
+                std::size_t nodes = 0;
+                args = runtime.json_value(lua, 2, 0, nodes, ancestors);
+                if (!args.as_object()) return luaL_error(lua, "Command arguments must be an object");
+            }
+            effect.set("args", std::move(args));
+        } else {
+            auto text = string(lua, 1);
+            if (text.size() > 32768) return luaL_error(lua, "Message is too long");
+            effect.set("text", std::move(text));
+        }
+        runtime.effect(lua, std::move(effect));
+        return 0;
+    }
+    static int require(lua_State* lua) {
+        auto& runtime = self(lua);
+        auto name = string(lua, 1);
+        if (!module_name(name)) return luaL_error(lua, "Invalid local module name");
+        if (const auto found = runtime.modules.find(name); found != runtime.modules.end()) { lua_rawgeti(lua, LUA_REGISTRYINDEX, found->second); return 1; }
+        if (runtime.loading.contains(name)) return luaL_error(lua, "Cyclic require");
+        std::string path = name;
+        std::ranges::replace(path, '.', '/');
+        auto source = read_resource(runtime.manifest.root, path + ".lua");
+        if (!source) source = read_resource(runtime.manifest.root, path + "/init.lua");
+        if (!source) return luaL_error(lua, "%s", source.error().message.c_str());
+        runtime.module_bytes += source->size();
+        if (runtime.modules.size() + runtime.loading.size() >= 64 || runtime.module_bytes > 4 * kText) return luaL_error(lua, "Module resource budget exceeded");
+        runtime.loading.insert(name);
+        int status = luaL_loadbufferx(lua, source->data(), source->size(), name.c_str(), "t");
+        if (status == LUA_OK) status = lua_pcall(lua, 0, 1, 0);
+        runtime.loading.erase(name);
+        if (status != LUA_OK) return lua_error(lua);
+        if (lua_isnil(lua, -1)) { lua_pop(lua, 1); lua_pushboolean(lua, true); }
+        lua_pushvalue(lua, -1);
+        runtime.modules.emplace(name, luaL_ref(lua, LUA_REGISTRYINDEX));
+        return 1;
+    }
+    explicit Impl(Manifest input) : manifest(std::move(input)) {
+        // Все поля счётчиков должны быть инициализированы до вызова аллокатора.
+        state = lua_newstate(allocate, this);  // NOLINT(cppcoreguidelines-prefer-member-initializer)
+        if (!state) return;
+        *static_cast<Impl**>(lua_getextraspace(state)) = this;
+        const std::pair<const char*, lua_CFunction> libraries[] = {
+            {"_G", luaopen_base}, {LUA_TABLIBNAME, luaopen_table}, {LUA_STRLIBNAME, luaopen_string},
+            {LUA_MATHLIBNAME, luaopen_math}, {LUA_UTF8LIBNAME, luaopen_utf8},
+        };
+        for (const auto& [name, open] : libraries) {
+            luaL_requiref(state, name, open, 1);
+            modules.emplace(name, luaL_ref(state, LUA_REGISTRYINDEX));
+        }
+        for (const auto* name : {"dofile", "loadfile", "load", "collectgarbage", "print"}) { lua_pushnil(state); lua_setglobal(state, name); }
+        lua_pushcfunction(state, require); lua_setglobal(state, "require");
+        lua_newtable(state);
+        lua_pushinteger(state, 1); lua_setfield(state, -2, "api_version");
+        lua_pushlightuserdata(state, this); lua_setfield(state, -2, "null");
+        for (const bool command : {false, true}) {
+            lua_pushboolean(state, command); lua_pushcclosure(state, register_handler, 1);
+            lua_setfield(state, -2, command ? "register_command" : "on");
+        }
+        for (const auto* type : {"status", "log", "edit", "command"}) {
+            lua_pushstring(state, type); lua_pushcclosure(state, emit, 1);
+            lua_setfield(state, -2, std::string_view(type) == "command" ? "run_command" : type);
+        }
+        lua_pushvalue(state, -1);
+        modules.emplace("b3ed", luaL_ref(state, LUA_REGISTRYINDEX));
+        lua_setglobal(state, "b3ed");
+    }
+    ~Impl() { if (state) lua_close(state); }
+    Impl(const Impl&) = delete;
+    Impl& operator=(const Impl&) = delete;
+    Impl(Impl&&) = delete;
+    Impl& operator=(Impl&&) = delete;
+    json::Value call(const json::Value& request) {
+        if (!state) return failure("Cannot allocate Lua state", true);
+        effects.clear(); effect_bytes = 0; timed_out = false; memory_failed = false;
+        deadline = Clock::now() + std::chrono::milliseconds(100);
+        lua_settop(state, 0);
+        lua_sethook(state, hook, LUA_MASKCOUNT, 1000);
+        int status = LUA_OK;
+        const auto* method = request.find("method");
+        if (!method || !method->as_string()) return failure("Invalid host method");
+        if (*method->as_string() != "activate" && *method->as_string() != "command" && *method->as_string() != "event") return failure("Unknown host method");
+        if (*method->as_string() == "activate") {
+            if (loaded) return failure("Plugin is already active");
+            const auto source = read_resource(manifest.root, manifest.entry);
+            if (!source) return failure(source.error().message, true);
+            activating = true;
+            status = luaL_loadbufferx(state, source->data(), source->size(), manifest.entry.c_str(), "t");
+            if (status == LUA_OK) status = lua_pcall(state, 0, 0, 0);
+            activating = false;
+            if (status == LUA_OK && (commands.size() != manifest.commands.size() || events.size() != manifest.events.size()))
+                return failure("Plugin did not register every declared handler", true);
+            loaded = status == LUA_OK;
+        } else {
+            if (!loaded) return failure("Plugin is not active", true);
+            const auto* name = request.find("name");
+            if (!name || !name->as_string()) return failure("Invalid handler name");
+            const auto& handlers = *method->as_string() == "command" ? commands : events;
+            const auto found = handlers.find(*name->as_string());
+            if (found == handlers.end()) return failure("Unknown plugin handler");
+            lua_rawgeti(state, LUA_REGISTRYINDEX, found->second);
+            const auto* context = request.find("context");
+            const auto* args = request.find("args");
+            push(state, context ? *context : json::Value(json::Object{}));
+            push(state, args && !args->is_null() ? *args : json::Value(json::Object{}));
+            status = lua_pcall(state, 2, 0, 0);
+        }
+        if (status != LUA_OK || timed_out || memory_failed) {
+            const char* error = lua_tostring(state, -1);
+            return failure(error ? std::string(error) : "Plugin execution failed",
+                           timed_out || memory_failed || status == LUA_ERRMEM || !loaded);
+        }
+        json::Object result;
+        result.set("ok", true);
+        result.set("effects", std::move(effects));
+        return result;
+    }
+};
+Runtime::Runtime(Manifest manifest) : impl_(std::make_unique<Impl>(std::move(manifest))) {}
+Runtime::~Runtime() = default;
+json::Value Runtime::call(const json::Value& request) { return impl_->call(request); }
+
+int run_host() {
+    std::ios::sync_with_stdio(false);
+    std::cin.tie(nullptr);
+    // Чтение ограничено до выделения строки. Вывод Lua не попадает в канал протокола.
+    std::unique_ptr<Runtime> runtime;
+    for (;;) {
+        std::string line;
+        char byte = 0;
+        while (std::cin.get(byte) && byte != '\n') {
+            if (line.size() >= kWireLimit) return 2;
+            line.push_back(byte);
+        }
+        if (!std::cin && line.empty()) return 0;
+        const auto request = json::parse(line, {.max_depth = 32});
+        json::Value response;
+        if (!request || !request->as_object()) return 2;
+        if (!request->find("wire_version") || request->find("wire_version")->as_integer() != 1) return 2;
+        if (!runtime) {
+            const auto* source = request->find("manifest");
+            const auto* root = request->find("root");
+            if (!source || !source->as_string() || !root || !root->as_string()) return 2;
+            auto manifest = parse_manifest(*source->as_string());
+            if (!manifest) { response = failure(manifest.error().message, true); }
+            else {
+                manifest->root = fs::from_utf8(*root->as_string());
+                runtime = std::make_unique<Runtime>(std::move(*manifest));
+            }
+        }
+        if (runtime) response = runtime->call(*request);
+        const auto encoded = json::write(response, {.indent = 0});
+        if (encoded.size() > kWireLimit) return 2;
+        std::cout << encoded << '\n' << std::flush;
+        if (!std::cout) return 0;
+    }
+}
+// NOLINTEND(cppcoreguidelines-pro-type-vararg)
+}  // namespace b3ed::plugins

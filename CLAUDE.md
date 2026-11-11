@@ -8,8 +8,8 @@
 
 Свободный редактор кода на C++20: скорость Sublime Text, кроссплатформенность (Linux сейчас,
 Windows учитываем в каждом решении, macOS позже), модульность и удобство VS Code. Свой
-GPU-рендер (SDL3 + OpenGL 3.3, FreeType + HarfBuzz), подсветка на tree-sitter, плагины —
-в плане (Lua + C ABI). GPL-3.0-or-later.
+GPU-рендер (SDL3 + OpenGL 3.3, FreeType + HarfBuzz), подсветка на tree-sitter,
+Lua-плагины в отдельных процессах (C ABI в плане). GPL-3.0-or-later.
 
 Неизменные принципы:
 - **Никакой телеметрии, сети, встроенного ИИ, рекламы.** Редактор не ходит в сеть вообще.
@@ -71,6 +71,7 @@ bash tools/e2e/themes.sh                    # пиксели окна: темы,
 bash tools/e2e/file_icons.sh                # значки дерева: правила, цвета, отключение, reload, zoom
 bash tools/e2e/icon_fonts.sh                # внешние шрифты: глифы, fallback, overrides, пути, zoom
 bash tools/e2e/typescript.sh                # TS/TSX: подсветка, настройки, Set Syntax, Save As, id в LSP
+bash tools/e2e/plugins.sh                   # Lua: модули, команды, события, undo, reload, таймауты и idle
 # Один сценарий: B3ED_E2E_FILTER=rename_foreign_unsaved bash tools/e2e/rename.sh
 tools/e2e/run.sh                            # e2e в изолированном Xvfb (~15 мин; можно в фоне)
 tools/e2e/run.sh build/tsan/src/app/b3ed    # e2e на TSan-сборке (дольше)
@@ -107,6 +108,7 @@ tools/e2e/run.sh build/tsan/src/app/b3ed    # e2e на TSan-сборке (дол
 | Пункт меню | `src/ui/default_menu.json` (`"checkbox"` — те же условия, что `"context"`) |
 | Ключ контекста состояния окна | `kAppStateKeys` в `src/ui/app_commands.hpp` + `state_context_.add` в `EditorApp::register_contexts` |
 | Язык подсветки | описание в `resources/packages/*/package.json`; нативная грамматика — `b3ed_grammar(...)` с SHA-256, запросы — `src/syntax/CMakeLists.txt`, связи встроенных ресурсов — `src/syntax/builtin_resources.cpp`; общий формат и ограничения — `docs/LANGUAGE_PACKAGES.md` |
+| Lua-расширение | `<user-config>/plugins/<id>/plugin.json` + локальные `.lua`; API/границы — `docs/PLUGINS.md`, пример — `examples/plugins/text_tools`; изменения API — `src/plugins/`, UI-адаптер — `app_plugins.cpp` |
 | Зависимость | FetchContent с `URL_HASH SHA256=…` (подпись GPG — если проект подписывает), таблица в `docs/THIRD_PARTY.md` |
 | Сценарий e2e | `tools/e2e/run.sh`: `scenario` (один файл, сохранить и выйти), `tabs`/`live` + `expect_tab`/`expect_file` + `finish`; каждый запуск — с чистой сессией, `KEEP_SESSION=1 tabs имя '' ''` — перезапуск с восстановлением; мышь — шаг `drag:x1,y1,x2,y2` (пиксели окна) |
 | Языковой сервер | описание в `language_servers` соответствующего `resources/packages/*/package.json`; `lsp::configured_servers` применяет пользовательский слой; новая возможность LSP — запрос через `lsp_target()` в `app_lsp.cpp` + capabilities клиента (`Client::start`) |

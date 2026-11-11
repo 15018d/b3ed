@@ -26,6 +26,7 @@
 #include <utility>
 
 #include "app/gui_app.hpp"
+#include "plugins/service.hpp"
 #include "app/main_layout.hpp"
 #include "config/settings.hpp"
 #include "config/settings_file.hpp"
@@ -251,6 +252,12 @@ private:
         if (auto st = registry_.execute(name, args); !st) set_status(st.error().message, true);
     }
     void run_exec(std::string_view spec);
+    void reload_plugins();
+    void poll_plugins();
+    void plugin_log(std::string message, bool error = false);
+    void show_plugin_log();
+    plugins::Context plugin_context(Buffer* buffer = nullptr);
+    void plugin_event(std::string name, Buffer* buffer);
 
     // ================================================================ команды приложения
     static std::string_view app_command_title(std::string_view name);
@@ -659,6 +666,13 @@ private:
     std::unique_ptr<ProjectSearch> search_;  // Find in Files (фоновый поиск)
     // Подсветка синтаксиса: один поток разбора, подсветка на буфер (общая для его видов).
     std::unique_ptr<syntax::SyntaxService> syntax_;
+    std::unique_ptr<plugins::Service> plugins_;
+    std::shared_ptr<const plugins::Catalog> plugin_catalog_;
+    std::vector<std::string> plugin_commands_;
+    std::uint64_t plugin_generation_ = 0;
+    int plugin_depth_ = 0;
+    int plugin_reload_depth_ = 0;
+    std::string plugin_log_;
     std::unordered_map<std::uint64_t, std::unique_ptr<syntax::Highlighter>> highlighters_;
     std::unordered_map<std::uint64_t, std::string>
         syntax_override_;  // Set Syntax: id языка или "plain"

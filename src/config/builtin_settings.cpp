@@ -11,6 +11,14 @@ namespace b3ed::config {
 const SettingsSchema& builtin_schema() {
     static const SettingsSchema schema = [] {
         SettingsSchema s;
+        s.add({.key = "plugins", .default_value = true,
+               .description = "Load Lua extensions from plugins/*/plugin.json next to your user settings. User settings only.",
+               .user_only = true,
+        });
+        s.add({.key = "disabled_plugins", .default_value = json::Array{},
+               .description = "Ids of Lua extensions to disable. Dependents are disabled too. User settings only.",
+               .user_only = true,
+        });
         s.add({.key = "color_theme", .default_value = "dark",
                .description = "Color theme: dark, light, or a JSON path relative to your settings directory.\n"
                               "Custom themes in themes/*.json appear in Preferences > Color Theme. User settings only.",

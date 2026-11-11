@@ -292,6 +292,7 @@ std::vector<ui::EditorWidget*> EditorApp::views_of(const Buffer& b) const {
 
 // Новый вид буфера — вкладкой в активной группе (index — место; по умолчанию справа от активной).
 ui::EditorWidget& EditorApp::open_view(Buffer& b, std::optional<std::size_t> index) {
+    const bool first_view = !saved_connections_.contains(b.id());
     if (!saved_connections_.contains(b.id()))
         saved_connections_[b.id()] =
             b.on_saved().connect([this](const std::filesystem::path& path) { on_saved(path); });
@@ -318,11 +319,14 @@ ui::EditorWidget& EditorApp::open_view(Buffer& b, std::optional<std::size_t> ind
     git_apply_changes(b);  // новый вид того же файла — сразу с отметками
     lsp_attach(b);
     lsp_apply_diagnostics(b);
+    if (first_view) plugin_event("document_opened", &b);
     return *view;
 }
 
 // Сохранён файл: settings.json и т. п. применяются сразу, дерево видит новые файлы.
 void EditorApp::on_saved(const std::filesystem::path& path) {
+    for (const auto& buffer : workspace_.buffers())
+        if (buffer->path() && *buffer->path() == path) plugin_event("document_saved", buffer.get());
     for (const auto& b : workspace_.buffers())
         if (b->path() && *b->path() == path)
             attach_syntax(*b);  // «Сохранить как» дало имя — язык мог появиться

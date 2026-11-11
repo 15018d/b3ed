@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+// Снимки → очередь плагинов → проверка поколения/версии → одна пакетная правка.
+#include "app/editor_app.hpp"
+#include "plugins/effects.hpp"
+#include "workspace/edit_batch.hpp"
+#include "core/utf8.hpp"
+#include <utility>
+
+namespace b3ed::app {
+namespace {
+json::Value selections(const ui::EditorWidget* view) {
+    json::Array array;
+    if (view) {
+        for (const auto& selection : view->controller().selections().all()) {
+            if (array.size() >= 1024) break;
+            json::Object item;
+            item.set("start", static_cast<std::int64_t>(selection.start()));
+            item.set("finish", static_cast<std::int64_t>(selection.end()));
+            array.emplace_back(std::move(item));
+        }
+    }
+    return array;
+}
+std::int64_t integer(const json::Value& context, std::string_view key) {
+    const auto* value = context.find(key);
+    return value ? value->as_integer().value_or(0) : 0;
+}
+}  // namespace
+plugins::Context EditorApp::plugin_context(Buffer* buffer) {
+    if (!buffer) buffer = active_buffer();
+    json::Object result;
+    if (!buffer) return {};
+    ui::EditorWidget* view = group_->active();
+    if (!view || buffer_of(view) != buffer) {
+        const auto candidates = views_of(*buffer);
+        view = candidates.empty() ? nullptr : candidates.front();
+    }
+    const auto& document = buffer->document();
+    result.set("buffer", static_cast<std::int64_t>(buffer->id()));
+    result.set("version", static_cast<std::int64_t>(document.version()));
+    result.set("view", view ? static_cast<std::int64_t>(navigation_views_[view]) : 0);
+    result.set("path", buffer->path() ? fs::to_utf8(*buffer->path()) : "");
+    result.set("language", language_id(*buffer));
+    result.set("selections", selections(view));
+    result.set("selections_truncated", view && view->controller().selections().size() > 1024);
+    const bool readable = document.text().size() <= (std::size_t{1} << 20U);
+    result.set("read_only", document.read_only() || !readable);
+    return {std::move(result), readable ? std::optional(document.snapshot()) : std::nullopt};
+}
+void EditorApp::reload_plugins() {
+    if (!plugins_) return;
+    plugin_reload_depth_ = plugin_depth_;
+    for (const auto& name : plugin_commands_) registry_.remove(name);
+    plugin_commands_.clear(); plugin_catalog_.reset();
+    std::vector<std::string> disabled;
+    const auto value = settings_->get("disabled_plugins");
+    if (value.as_array()) for (const auto& id : *value.as_array()) if (id.as_string()) disabled.push_back(*id.as_string());
+    const auto root = settings_->get_bool("plugins") && options_.settings_file
+        ? options_.settings_file->parent_path() / "plugins" : std::filesystem::path{};
+    plugin_generation_ = plugins_->reload(root, std::move(disabled));
+    force_redraw_ = true;
+}
+void EditorApp::plugin_log(std::string message, bool error) {
+    if (message.size() > 32768 || !utf8::is_valid(message)) message = "Plugin message is invalid or exceeds its size limit";
+    plugin_log_ += message + '\n';
+    constexpr std::size_t kLogLimit = std::size_t{256} * 1024;
+    if (plugin_log_.size() > kLogLimit) {
+        const auto end = plugin_log_.find('\n', plugin_log_.size() - kLogLimit);
+        plugin_log_.erase(0, end == std::string::npos ? plugin_log_.size() : end + 1);
+    }
+    if (error) { B3ED_WARN("plugins: {}", message); set_status(std::move(message), true); }
+    else { B3ED_INFO("plugins: {}", message); }
+}
+void EditorApp::show_plugin_log() {
+    for (const auto& buffer : workspace_.buffers()) {
+        if (buffer->scratch() && buffer->name() == "Plugin Log") {
+            auto& document = buffer->document();
+            document.set_read_only(false);
+            const auto changed = document.replace(0, document.text().size(), plugin_log_);
+            document.set_read_only(true);
+            if (!changed) set_status(changed.error().message, true);
+            activate_existing_view(*buffer);
+            return;
+        }
+    }
+    auto& buffer = workspace_.new_untitled(plugin_log_);
+    buffer.set_display_name("Plugin Log"); buffer.set_scratch(true); buffer.document().set_read_only(true);
+    open_view(buffer);
+}
+void EditorApp::plugin_event(std::string name, Buffer* buffer) {
+    if (!plugins_ || !plugin_catalog_ || plugin_catalog_->plugins.empty()) return;
+    if (std::ranges::none_of(plugin_catalog_->plugins, [&](const auto& plugin) {
+        return std::ranges::find(plugin.events, name) != plugin.events.end();
+    })) return;
+    if (const auto status = plugins_->event(std::move(name), plugin_context(buffer), plugin_depth_); !status)
+        plugin_log(status.error().message, true);
+}
+void EditorApp::poll_plugins() {
+    for (const auto& update : plugins_->take()) {
+        if (update.generation != plugin_generation_) continue;
+        if (update.catalog) {
+            plugin_catalog_ = update.catalog;
+            for (const auto& diagnostic : plugin_catalog_->diagnostics) plugin_log(diagnostic, true);
+            for (const auto& plugin : plugin_catalog_->plugins) {
+                for (const auto& command : plugin.commands) {
+                    const auto name = plugins::command_id(plugin, command.name);
+                    const auto status = registry_.add({name, plugin.name + ": " + command.title, false},
+                        [this, id = plugin.id, local = command.name](const json::Object& args) {
+                            return plugins_->command(id, local, plugin_context(), args, plugin_depth_);
+                        });
+                    if (status) plugin_commands_.push_back(name);
+                    else plugin_log(status.error().message, true);
+                }
+            }
+            const auto depth = std::exchange(plugin_depth_, plugin_reload_depth_);
+            plugin_event("startup", active_buffer());
+            for (const auto& buffer : workspace_.buffers()) plugin_event("document_opened", buffer.get());
+            plugin_depth_ = depth;
+            if (quick_->is_open() && quick_->name() == "command_palette") quick_->refresh();
+            plugin_log("Loaded " + std::to_string(plugin_catalog_->plugins.size()) + " plugin manifests");
+            force_redraw_ = true;
+            continue;
+        }
+        const auto* captured = update.context.find("text");
+        auto plan = plugins::plan_effects(update.result, captured && captured->as_string() ? std::string_view(*captured->as_string()) : std::string_view{});
+        if (!plan) { plugin_log(update.plugin + ": " + plan.error().message, true); continue; }
+        Buffer* buffer = workspace_.find(static_cast<std::uint64_t>(integer(update.context, "buffer")));
+        if (!plan->edits.empty() || !plan->commands.empty()) {
+            if (integer(update.context, "buffer") != 0 &&
+                (!buffer || buffer->document().version() != static_cast<std::uint64_t>(integer(update.context, "version")) ||
+                 !update.context.find("path") || *update.context.find("path") != json::Value(buffer->path() ? fs::to_utf8(*buffer->path()) : ""))) {
+                plugin_log(update.plugin + ": document changed; result discarded", true); continue;
+            }
+            bool known = true;
+            for (const auto& command : plan->commands) if (!registry_.find(command.name)) known = false;
+            if (!known) { plugin_log(update.plugin + ": unknown requested command", true); continue; }
+            if (!plan->commands.empty()) {
+                auto* view = group_->active();
+                const auto* original = update.context.find("selections");
+                const std::uint64_t current_view = view ? navigation_views_[view] : 0;
+                if (!std::cmp_equal(current_view, integer(update.context, "view")) ||
+                    (view && (!original || selections(view) != *original || view->controller().selections().size() > 1024))) {
+                    plugin_log(update.plugin + ": active view changed; commands discarded", true); continue;
+                }
+            }
+        }
+        if (!plan->edits.empty()) {
+            const auto* readonly = update.context.find("read_only");
+            if (!buffer || !captured || !readonly || readonly->as_bool() != false) {
+                plugin_log(update.plugin + ": document snapshot is not editable", true); continue;
+            }
+            SelectionSet before;
+            const auto views = views_of(*buffer);
+            if (!views.empty()) before = views.front()->controller().selections();
+            BufferEdit edit{buffer, static_cast<std::uint64_t>(integer(update.context, "version")), std::move(plan->edits), before};
+            const auto status = apply_edit_batch(std::span(&edit, 1));
+            if (!status) { plugin_log(update.plugin + ": " + status.error().message, true); continue; }
+        }
+        for (const auto& message : plan->logs) plugin_log(update.plugin + ": " + message);
+        if (!plan->status.empty()) set_status(update.plugin + ": " + plan->status, false);
+        const auto depth = std::exchange(plugin_depth_, update.depth + 1);
+        for (const auto& command : plan->commands) {
+            if (update.generation != plugin_generation_) break;
+            execute(command.name, command.args);
+        }
+        plugin_depth_ = depth;
+        force_redraw_ = true;
+    }
+}
+}  // namespace b3ed::app

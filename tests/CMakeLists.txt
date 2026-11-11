@@ -27,6 +27,7 @@ add_executable(b3ed_tests
   lsp/locations_test.cpp
   lsp/workspace_edit_test.cpp
   packages/registry_test.cpp
+  plugins/plugins_test.cpp
   platform/file_watcher_test.cpp
   platform/fs_test.cpp
   platform/process_test.cpp
@@ -44,7 +45,7 @@ add_executable(b3ed_tests
   workspace/git_test.cpp
   workspace/navigation_history_test.cpp
 )
-target_link_libraries(b3ed_tests PRIVATE b3ed_terminal b3ed_core b3ed_platform b3ed_workspace b3ed_config b3ed_syntax b3ed_lsp doctest::doctest)
+target_link_libraries(b3ed_tests PRIVATE b3ed_terminal b3ed_core b3ed_platform b3ed_workspace b3ed_config b3ed_syntax b3ed_lsp b3ed_plugins doctest::doctest)
 b3ed_set_warnings(b3ed_tests)
 b3ed_link_sanitizer_support(b3ed_tests)
 add_test(NAME b3ed_tests COMMAND b3ed_tests)

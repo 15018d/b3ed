@@ -1,0 +1,11 @@
+{
+    "api_version": 1,
+    "id": "text_tools",
+    "name": "Text Tools",
+    "entry": "main.lua",
+    "commands": [
+        { "name": "uppercase", "title": "Uppercase Selections" },
+        { "name": "surround", "title": "Surround Selections" }
+    ],
+    "events": ["document_saved"]
+}

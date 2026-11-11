@@ -8,6 +8,7 @@
 
 #include "config/settings.hpp"
 #include "core/log.hpp"
+#include "plugins/runtime.hpp"
 
 #ifdef B3ED_HAS_GUI
 #include "app/gui_app.hpp"
@@ -44,6 +45,7 @@ void print(std::FILE* f, std::string_view s) { std::fwrite(s.data(), 1, s.size()
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--plugin-host") return b3ed::plugins::run_host();
     b3ed::log::apply_level_from_env();
     const std::span<char*> args(argv, static_cast<std::size_t>(argc));
 #ifdef B3ED_HAS_GUI

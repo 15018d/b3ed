@@ -308,7 +308,7 @@ Status Keymap::load_json(std::string_view text, std::string_view source, const c
             if (key != "keys" && key != "command" && key != "args" && key != "context")
                 diagnostics.push_back(std::format(R"({}: unknown field "{}")", where(), key));
         }
-        if (registry && !command->empty() && !registry->find(*command)) {
+        if (registry && !command->empty() && !registry->find(*command) && !commands::dynamic_command(*command)) {
             const std::string hint = registry->suggest(*command);
             diagnostics.push_back(hint.empty()
                                       ? std::format(R"({}: unknown command "{}")", where(), *command)
