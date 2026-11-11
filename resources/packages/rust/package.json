@@ -1,0 +1,36 @@
+{
+    "schema_version": 1,
+    "id": "b3ed.rust",
+    "name": "Rust",
+    "languages": [
+        {
+            "id": "rust",
+            "name": "Rust",
+            "scope": "source.rust",
+            "extensions": [
+                "rs"
+            ],
+            "filenames": [],
+            "interpreters": [],
+            "grammar": "rust",
+            "highlights": [
+                "queries/rust.scm"
+            ]
+        }
+    ],
+    "language_servers": [
+        {
+            "name": "rust-analyzer",
+            "languages": [
+                "rust"
+            ],
+            "command": [
+                "rust-analyzer"
+            ],
+            "root_markers": [
+                "Cargo.toml",
+                ".git"
+            ]
+        }
+    ]
+}

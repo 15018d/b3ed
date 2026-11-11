@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Подсветка синтаксиса: языки (грамматики tree-sitter + запросы) и фоновый разбор.
 # Без UI: раскраска отдаётся через core/text_style (TextStyler).
-add_library(b3ed_syntax STATIC highlighter.cpp language.cpp)
-target_link_libraries(b3ed_syntax PUBLIC b3ed_core b3ed_platform b3ed_workspace
+add_library(b3ed_syntax STATIC highlighter.cpp language.cpp builtin_resources.cpp)
+target_link_libraries(b3ed_syntax PUBLIC b3ed_core b3ed_platform b3ed_workspace b3ed_packages
   PRIVATE tree_sitter tree_sitter_c tree_sitter_cpp tree_sitter_python tree_sitter_javascript
           tree_sitter_json tree_sitter_rust tree_sitter_bash tree_sitter_go
           tree_sitter_typescript tree_sitter_tsx)

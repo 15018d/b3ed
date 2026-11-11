@@ -10,6 +10,7 @@
 // отрицания) tree-sitter оставляет приложению — вычисляются здесь.
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -26,17 +27,32 @@ struct TSLanguage;
 struct TSQuery;
 struct TSQueryMatch;
 
+namespace b3ed::packages { class Registry; }
+
 namespace b3ed::syntax {
 
+using GrammarFactory = const TSLanguage* (*)();
+struct GrammarResource {
+    GrammarFactory factory = nullptr;
+    // Владелец нативного модуля, если он не встроен. Живёт дольше скомпилированных запросов.
+    std::shared_ptr<const void> owner;
+};
+struct LanguageResources {
+    std::function<Result<GrammarResource>(std::string_view package, std::string_view resource)> grammar;
+    std::function<Result<std::string>(std::string_view package, std::string_view resource)> query;
+};
+
 struct LanguageSpec {
-    std::string_view id;    // "cpp" — для настроек и команды Set Syntax
-    std::string_view name;  // "C++" — для людей
-    std::string_view scope;  // "source.c++" — область, как в Sublime (контекст "selector")
-    std::vector<std::string_view> extensions;  // без точки, нижний регистр
-    std::vector<std::string_view> filenames;   // точные имена (".bashrc", "PKGBUILD")
-    std::vector<std::string_view> interpreters;  // для shebang: "python3", "bash"
-    const TSLanguage* (*grammar)() = nullptr;
-    std::vector<std::string_view> highlight_queries;  // склеиваются по порядку; позже — главнее
+    std::string package;
+    std::string id;    // "cpp" — для настроек и команды Set Syntax
+    std::string name;  // "C++" — для людей
+    std::string scope;  // "source.c++" — область, как в Sublime (контекст "selector")
+    std::vector<std::string> extensions;
+    std::vector<std::string> filenames;
+    std::vector<std::string> interpreters;
+    GrammarFactory grammar = nullptr;
+    std::vector<std::string> highlight_queries;  // позже — главнее
+    std::shared_ptr<const void> grammar_owner;
 };
 
 class Language {
@@ -48,7 +64,7 @@ public:
     Language& operator=(Language&&) = delete;
     ~Language();
 
-    const LanguageSpec& spec() const noexcept { return *spec_; }
+    const LanguageSpec& spec() const noexcept { return spec_; }
     const TSLanguage* grammar() const noexcept { return grammar_; }
     const TSQuery* query() const noexcept { return query_; }  // nullptr — запрос не скомпилировался
     const std::string& error() const noexcept { return error_; }
@@ -69,7 +85,7 @@ private:
     };
     void parse_predicates();
 
-    const LanguageSpec* spec_;
+    LanguageSpec spec_;
     const TSLanguage* grammar_;
     TSQuery* query_ = nullptr;
     std::string error_;
@@ -81,22 +97,24 @@ private:
 class Languages {
 public:
     static Languages& builtin();
+    // Разрешает ресурсы целого снимка. Ошибка не публикует частичный каталог.
+    static Result<std::unique_ptr<Languages>> create(const packages::Registry& registry, const LanguageResources& resources);
 
     const std::vector<LanguageSpec>& specs() const noexcept { return specs_; }
     // Скомпилированный язык (лениво, потокобезопасно); nullptr — нет такого.
     // Компиляция запроса — десятки миллисекунд (C++): при запуске её начинают заранее в
     // фоне (prewarm), пока создаётся окно, — к открытию файла она уже готова.
-    const Language* get(std::string_view id);
+    std::shared_ptr<const Language> get(std::string_view id);
     // Язык файла: ассоциации пользователя (шаблон имени → id), точное имя, расширение,
     // shebang первой строки. nullopt — обычный текст.
     std::optional<std::string_view> detect(const std::filesystem::path& path, std::string_view first_line,
                                            const std::vector<std::pair<std::string, std::string>>& associations = {}) const;
 
 private:
-    Languages();
+    explicit Languages(std::vector<LanguageSpec> specs);
     std::vector<LanguageSpec> specs_;
     std::mutex mutex_;
-    std::vector<std::pair<std::string_view, std::unique_ptr<Language>>> compiled_;
+    std::vector<std::pair<std::string_view, std::shared_ptr<const Language>>> compiled_;
 };
 
 }  // namespace b3ed::syntax

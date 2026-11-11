@@ -1,0 +1,49 @@
+{
+    "schema_version": 1,
+    "id": "b3ed.python",
+    "name": "Python",
+    "languages": [
+        {
+            "id": "python",
+            "name": "Python",
+            "scope": "source.python",
+            "extensions": [
+                "py",
+                "pyw",
+                "pyi"
+            ],
+            "filenames": [
+                "SConstruct",
+                "SConscript"
+            ],
+            "interpreters": [
+                "python",
+                "python3",
+                "python2"
+            ],
+            "grammar": "python",
+            "highlights": [
+                "queries/python.scm"
+            ]
+        }
+    ],
+    "language_servers": [
+        {
+            "name": "pyright",
+            "languages": [
+                "python"
+            ],
+            "command": [
+                "pyright-langserver",
+                "--stdio"
+            ],
+            "root_markers": [
+                "pyproject.toml",
+                "setup.py",
+                "setup.cfg",
+                "requirements.txt",
+                ".git"
+            ]
+        }
+    ]
+}

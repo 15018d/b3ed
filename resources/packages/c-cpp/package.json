@@ -1,0 +1,65 @@
+{
+    "schema_version": 1,
+    "id": "b3ed.c-cpp",
+    "name": "C and C++",
+    "languages": [
+        {
+            "id": "c",
+            "name": "C",
+            "scope": "source.c",
+            "extensions": [
+                "c",
+                "h"
+            ],
+            "filenames": [],
+            "interpreters": [],
+            "grammar": "c",
+            "highlights": [
+                "queries/c.scm"
+            ]
+        },
+        {
+            "id": "cpp",
+            "name": "C++",
+            "scope": "source.c++",
+            "extensions": [
+                "cc",
+                "cpp",
+                "cxx",
+                "c++",
+                "hh",
+                "hpp",
+                "hxx",
+                "h++",
+                "ipp",
+                "tpp",
+                "inl"
+            ],
+            "filenames": [],
+            "interpreters": [],
+            "grammar": "cpp",
+            "highlights": [
+                "queries/c.scm",
+                "queries/cpp.scm"
+            ]
+        }
+    ],
+    "language_servers": [
+        {
+            "name": "clangd",
+            "languages": [
+                "c",
+                "cpp"
+            ],
+            "command": [
+                "clangd"
+            ],
+            "root_markers": [
+                "compile_commands.json",
+                "compile_flags.txt",
+                ".clangd",
+                ".git"
+            ]
+        }
+    ]
+}

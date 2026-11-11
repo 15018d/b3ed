@@ -13,34 +13,9 @@
 #include "platform/fs.hpp"
 #include "workspace/file_filter.hpp"
 
-// Грамматики (C ABI tree-sitter).
-extern "C" {
-const TSLanguage* tree_sitter_c();
-const TSLanguage* tree_sitter_cpp();
-const TSLanguage* tree_sitter_python();
-const TSLanguage* tree_sitter_javascript();
-const TSLanguage* tree_sitter_json();
-const TSLanguage* tree_sitter_rust();
-const TSLanguage* tree_sitter_bash();
-const TSLanguage* tree_sitter_go();
-const TSLanguage* tree_sitter_typescript();
-const TSLanguage* tree_sitter_tsx();
-}
-
-// Запросы подсветки из репозиториев грамматик (встраиваются при сборке).
-namespace b3ed::embedded {
-extern const std::string_view query_c_highlights;
-extern const std::string_view query_cpp_highlights;
-extern const std::string_view query_python_highlights;
-extern const std::string_view query_javascript_highlights;
-extern const std::string_view query_javascript_jsx;
-extern const std::string_view query_javascript_params;
-extern const std::string_view query_json_highlights;
-extern const std::string_view query_rust_highlights;
-extern const std::string_view query_bash_highlights;
-extern const std::string_view query_go_highlights;
-extern const std::string_view query_typescript_highlights;
-}  // namespace b3ed::embedded
+#include "packages/registry.hpp"
+#include "syntax/builtin_resources.hpp"
+#include "core/utf8.hpp"
 
 namespace b3ed::syntax {
 namespace {
@@ -62,7 +37,7 @@ std::string lower(std::string_view s) {
 
 // ------------------------------------------------------------------ Language
 
-Language::Language(const LanguageSpec& spec) : spec_(&spec), grammar_(spec.grammar()) {
+Language::Language(const LanguageSpec& spec) : spec_(spec), grammar_(spec.grammar()) {
     // Файлы запросов — один источник: номера шаблонов идут по порядку, позже — главнее.
     std::string source;
     for (const std::string_view q : spec.highlight_queries) {
@@ -131,7 +106,7 @@ void Language::parse_predicates() {
                     if (rx) {
                         pr.regex = std::make_shared<Regex>(std::move(*rx));
                     } else {
-                        B3ED_WARN("{}: bad #match? regex: {}", spec_->id, rx.error().message);
+                        B3ED_WARN("{}: bad #match? regex: {}", spec_.id, rx.error().message);
                         known = false;
                     }
                 } else if (op == "any-of?") {
@@ -179,45 +154,66 @@ bool Language::predicates_hold(const TSQueryMatch& match, const TextSnapshot& te
 
 // ----------------------------------------------------------------- Languages
 
-Languages::Languages() {
-    using namespace b3ed::embedded;
-    specs_ = {
-        {"c", "C", "source.c", {"c", "h"}, {}, {}, tree_sitter_c, {query_c_highlights}},
-        // C++ дополняет запросы C (как в tree-sitter.json грамматики): сначала C, потом свои.
-        {"cpp", "C++", "source.c++", {"cc", "cpp", "cxx", "c++", "hh", "hpp", "hxx", "h++", "ipp", "tpp", "inl"}, {}, {},
-         tree_sitter_cpp, {query_c_highlights, query_cpp_highlights}},
-        {"python", "Python", "source.python", {"py", "pyw", "pyi"}, {"SConstruct", "SConscript"}, {"python", "python3", "python2"},
-         tree_sitter_python, {query_python_highlights}},
-        {"javascript", "JavaScript", "source.js", {"js", "mjs", "cjs", "jsx"}, {}, {"node", "nodejs"}, tree_sitter_javascript,
-         {query_javascript_highlights, query_javascript_jsx, query_javascript_params}},
-        // Базовые захваты JS идут первыми, уточнения типов и параметров TS — последними.
-        {"typescript", "TypeScript", "source.ts", {"ts", "mts", "cts"}, {}, {}, tree_sitter_typescript,
-         {query_javascript_highlights, query_typescript_highlights},},
-        {"tsx", "TypeScript (TSX)", "source.tsx", {"tsx"}, {}, {}, tree_sitter_tsx,
-         {query_javascript_highlights, query_javascript_jsx, query_typescript_highlights},},
-        {"json", "JSON", "source.json", {"json", "jsonc", "json5", "geojson"}, {".clang-format-ignore"}, {}, tree_sitter_json,
-         {query_json_highlights}},
-        {"rust", "Rust", "source.rust", {"rs"}, {}, {}, tree_sitter_rust, {query_rust_highlights}},
-        {"bash", "Shell (Bash)", "source.shell.bash", {"sh", "bash", "zsh", "ksh", "ebuild", "eclass"},
-         {".bashrc", ".bash_profile", ".bash_aliases", ".bash_logout", ".profile", ".zshrc", ".zprofile", "PKGBUILD", "APKBUILD"},
-         {"bash", "sh", "zsh", "ksh", "dash"}, tree_sitter_bash, {query_bash_highlights}},
-        {"go", "Go", "source.go", {"go"}, {}, {}, tree_sitter_go, {query_go_highlights}},
-    };
+Languages::Languages(std::vector<LanguageSpec> specs) : specs_(std::move(specs)) {}
+
+Result<std::unique_ptr<Languages>> Languages::create(const packages::Registry& registry, const LanguageResources& resources) {
+    if (!resources.grammar || !resources.query) return Error{0, "Language resource provider is incomplete"};
+    std::vector<LanguageSpec> specs;
+    std::size_t total_bytes = 0;
+    for (const auto& package : registry.packages()) {
+        for (const auto& definition : package->languages) {
+            auto grammar = resources.grammar(package->id, definition.grammar);
+            if (!grammar) return grammar.error();
+            const auto* handle = grammar->factory ? grammar->factory() : nullptr;
+            if (!handle) return Error{0, "Grammar resource has no language: " + definition.id};
+            const auto abi = ts_language_abi_version(handle);
+            if (abi < TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION || abi > TREE_SITTER_LANGUAGE_VERSION)
+                return Error{0, "Incompatible grammar ABI: " + definition.id};
+            LanguageSpec spec;
+            spec.package = package->id;
+            spec.id = definition.id;
+            spec.name = definition.name;
+            spec.scope = definition.scope;
+            spec.extensions = definition.extensions;
+            spec.filenames = definition.filenames;
+            spec.interpreters = definition.interpreters;
+            spec.grammar = grammar->factory;
+            spec.grammar_owner = std::move(grammar->owner);
+            std::size_t language_bytes = 0;
+            for (const auto& resource : definition.highlights) {
+                auto query = resources.query(package->id, resource);
+                if (!query) return query.error();
+                if (query->empty() || query->size() > std::size_t{256} * 1024 || !utf8::is_valid(*query))
+                    return Error{0, "Query must be non-empty UTF-8 and no larger than 256 KiB: " + resource};
+                language_bytes += query->size();
+                total_bytes += query->size();
+                if (language_bytes > std::size_t{512} * 1024 || total_bytes > (std::size_t{4} << 20U))
+                    return Error{0, "Language queries exceed 512 KiB per language or 4 MiB per catalog"};
+                spec.highlight_queries.push_back(std::move(*query));
+            }
+            specs.push_back(std::move(spec));
+        }
+    }
+    return std::unique_ptr<Languages>(new Languages(std::move(specs)));
 }
 
 Languages& Languages::builtin() {
-    static Languages instance;
-    return instance;
+    static const std::unique_ptr<Languages> instance = [] {
+        auto result = create(packages::builtin_registry(), builtin_language_resources());
+        B3ED_VERIFY(result);
+        return std::move(*result);
+    }();
+    return *instance;
 }
 
-const Language* Languages::get(std::string_view id) {
+std::shared_ptr<const Language> Languages::get(std::string_view id) {
     const std::scoped_lock lock(mutex_);
     for (const auto& [cid, lang] : compiled_)
-        if (cid == id) return lang.get();
+        if (cid == id) return lang;
     const auto spec = std::ranges::find(specs_, id, &LanguageSpec::id);
     if (spec == specs_.end()) return nullptr;
-    compiled_.emplace_back(spec->id, std::make_unique<Language>(*spec));
-    return compiled_.back().second.get();
+    compiled_.emplace_back(spec->id, std::make_shared<Language>(*spec));
+    return compiled_.back().second;
 }
 
 std::optional<std::string_view> Languages::detect(const std::filesystem::path& path, std::string_view first_line,

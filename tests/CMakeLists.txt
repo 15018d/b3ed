@@ -26,6 +26,7 @@ add_executable(b3ed_tests
   lsp/lsp_test.cpp
   lsp/locations_test.cpp
   lsp/workspace_edit_test.cpp
+  packages/registry_test.cpp
   platform/file_watcher_test.cpp
   platform/fs_test.cpp
   platform/process_test.cpp

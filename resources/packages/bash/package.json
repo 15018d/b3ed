@@ -1,0 +1,60 @@
+{
+    "schema_version": 1,
+    "id": "b3ed.bash",
+    "name": "Shell",
+    "languages": [
+        {
+            "id": "bash",
+            "name": "Shell (Bash)",
+            "scope": "source.shell.bash",
+            "extensions": [
+                "sh",
+                "bash",
+                "zsh",
+                "ksh",
+                "ebuild",
+                "eclass"
+            ],
+            "filenames": [
+                ".bashrc",
+                ".bash_profile",
+                ".bash_aliases",
+                ".bash_logout",
+                ".profile",
+                ".zshrc",
+                ".zprofile",
+                "PKGBUILD",
+                "APKBUILD"
+            ],
+            "interpreters": [
+                "bash",
+                "sh",
+                "zsh",
+                "ksh",
+                "dash"
+            ],
+            "grammar": "bash",
+            "highlights": [
+                "queries/bash.scm"
+            ]
+        }
+    ],
+    "language_servers": [
+        {
+            "name": "bash-language-server",
+            "languages": [
+                "bash"
+            ],
+            "command": [
+                "bash-language-server",
+                "start"
+            ],
+            "root_markers": [
+                ".git"
+            ],
+            "language_ids": {
+                "bash": "shellscript"
+            }
+        }
+    ]
+}

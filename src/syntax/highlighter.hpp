@@ -63,7 +63,7 @@ private:
 
 class Highlighter final : public TextStyler {
 public:
-    Highlighter(SyntaxService& service, const Language& language, std::shared_ptr<Document> doc);
+    Highlighter(SyntaxService& service, std::shared_ptr<const Language> language, std::shared_ptr<Document> doc);
     Highlighter(const Highlighter&) = delete;
     Highlighter& operator=(const Highlighter&) = delete;
     Highlighter(Highlighter&&) = delete;
@@ -88,7 +88,7 @@ private:
     void enqueue(const TextSnapshot& text);
 
     SyntaxService* service_;
-    const Language* language_;
+    std::shared_ptr<const Language> language_;
     std::shared_ptr<Document> doc_;
     std::shared_ptr<SyntaxService::Job> job_;
     TSTree* tree_ = nullptr;  // дерево UI: последний разбор + правки после него

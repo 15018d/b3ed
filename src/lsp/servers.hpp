@@ -19,26 +19,21 @@
 #include <string_view>
 #include <vector>
 
-#include "core/json.hpp"
+#include "packages/manifest.hpp"
+
+namespace b3ed::packages { class Registry; }
 
 namespace b3ed::lsp {
 
-// NOLINTBEGIN(readability-redundant-member-init): явные «= {}» нужны GCC для designated init
-struct ServerSpec {
-    std::string name = {};                    // "clangd"
-    std::vector<std::string> languages = {};  // id языков b3ed ("c", "cpp")
-    std::vector<std::string> command = {};    // argv
-    std::vector<std::string> root_markers = {};  // файлы, рядом с которыми — корень проекта
-    json::Value initialization_options = {};
-    // Id языка для LSP (languageId), если отличается от нашего: "cpp" → "cpp", "bash" → "shellscript".
-    std::vector<std::pair<std::string, std::string>> language_ids = {};
-};
-// NOLINTEND(readability-redundant-member-init)
+// Описание из пакета; пользовательский lsp_servers переопределяет эти же поля.
+using ServerSpec = packages::LanguageServer;
 
 const std::vector<ServerSpec>& builtin_servers();
 
 // Встроенные + пользовательские (настройка "lsp_servers"); ошибки описания — в diagnostics.
 std::vector<ServerSpec> configured_servers(const json::Value& user_config, std::vector<std::string>& diagnostics);
+std::vector<ServerSpec> configured_servers(const packages::Registry& registry, const json::Value& user_config,
+                                          std::vector<std::string>& diagnostics);
 
 // Сервер для языка (первый подходящий из списка) — nullptr, если такого нет.
 const ServerSpec* server_for(const std::vector<ServerSpec>& servers, std::string_view language);

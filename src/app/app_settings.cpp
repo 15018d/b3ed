@@ -33,7 +33,7 @@ std::optional<std::string_view> EditorApp::detect_language(const Buffer& b) cons
         if (it->second == "plain") return std::nullopt;
         const auto& specs = syntax::Languages::builtin().specs();
         const auto spec = std::ranges::find(specs, it->second, &syntax::LanguageSpec::id);
-        return spec != specs.end() ? std::optional(spec->id) : std::nullopt;
+        return spec != specs.end() ? std::optional<std::string_view>(spec->id) : std::nullopt;
     }
     if (b.scratch()) return std::nullopt;
     std::vector<std::pair<std::string, std::string>> associations;
@@ -58,9 +58,9 @@ void EditorApp::attach_syntax(Buffer& b) {
             highlighters_.erase(it);
         }
         if (id) {
-            if (const syntax::Language* lang = syntax::Languages::builtin().get(*id);
+            if (const auto lang = syntax::Languages::builtin().get(*id);
                 lang && lang->query()) {
-                auto h = std::make_unique<syntax::Highlighter>(*syntax_, *lang, b.document_ptr());
+                auto h = std::make_unique<syntax::Highlighter>(*syntax_, lang, b.document_ptr());
                 // Обычный файл — сразу в цвете, огромный не ждём; при восстановлении сессии
                 // ждём только видимые вкладки (restore_session).
                 if (syntax_wait_) (void)h->wait_ready(std::chrono::milliseconds(30));
@@ -94,7 +94,7 @@ void EditorApp::open_set_syntax() {
         std::vector<ui::QuickItem> items;
         const auto current = highlighters_.find(id);
         const std::string_view active =
-            current != highlighters_.end() ? current->second->language().spec().id : "plain";
+            current != highlighters_.end() ? std::string_view(current->second->language().spec().id) : "plain";
         items.push_back(
             {.id = "plain", .label = "Plain Text", .hint = active == "plain" ? "current" : ""});
         for (const syntax::LanguageSpec& s : syntax::Languages::builtin().specs())

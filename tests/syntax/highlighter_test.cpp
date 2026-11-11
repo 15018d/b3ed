@@ -12,6 +12,8 @@
 
 #include "core/document.hpp"
 #include "syntax/highlighter.hpp"
+#include "syntax/builtin_resources.hpp"
+#include "packages/registry.hpp"
 
 using namespace b3ed;
 using namespace b3ed::syntax;
@@ -55,12 +57,135 @@ std::size_t pos(const Document& doc, std::string_view needle) { return doc.text(
 TEST_CASE("syntax: every built-in highlights query compiles") {
     for (const LanguageSpec& spec : Languages::builtin().specs()) {
         CAPTURE(spec.id);
-        const Language* lang = Languages::builtin().get(spec.id);
+        const auto lang = Languages::builtin().get(spec.id);
         REQUIRE(lang);
         CHECK(lang->error().empty());
         CHECK(lang->query() != nullptr);
     }
     CHECK(Languages::builtin().get("cobol") == nullptr);
+}
+
+TEST_CASE("syntax: package catalogs own metadata, queries and grammar lifetimes") {
+    const auto builtin = builtin_language_resources();
+    const auto native = builtin.grammar("b3ed.c-cpp", "c");
+    REQUIRE(native);
+    auto lifetime = std::make_shared<int>(42);
+    const std::weak_ptr<int> observed = lifetime;
+    std::unique_ptr<Languages> catalog;
+    {
+        packages::Registry registry;
+        REQUIRE(registry.add(R"({"schema_version":1,"id":"example.c","name":"Example C",
+            "languages":[{"id":"demo","name":"Demo C","scope":"source.demo","grammar":"native",
+                "extensions":["demo"],"highlights":["queries/base.scm","queries/special.scm"]}]})"));
+        LanguageResources resources;
+        resources.grammar = [factory = native->factory, lifetime](std::string_view, std::string_view) -> Result<GrammarResource> {
+            return GrammarResource{factory, lifetime};
+        };
+        resources.query = [](std::string_view, std::string_view resource) -> Result<std::string> {
+            if (resource == "queries/base.scm") return std::string("(identifier) @variable\n(number_literal) @number");
+            return std::string("((identifier) @constant (#eq? @constant \"special\"))");
+        };
+        auto result = Languages::create(registry, resources);
+        REQUIRE(result);
+        catalog = std::move(*result);
+    }
+    lifetime.reset();
+    CHECK_FALSE(observed.expired());
+    CHECK(catalog->detect("test.demo", "") == "demo");
+    auto language = catalog->get("demo");
+    REQUIRE(language);
+    CHECK(language->error().empty());
+    CHECK(language->spec().package == "example.c");
+    catalog.reset();
+    CHECK_FALSE(observed.expired());
+    {
+        Waiter waiter;
+        SyntaxService service([&] { waiter.notify(); });
+        auto doc = std::make_shared<Document>("int special = 42;", LineEnding::LF);
+        Highlighter highlighter(service, language, doc);
+        REQUIRE(waiter.until_ready(highlighter));
+        CHECK(style_at(highlighter, *doc, pos(*doc, "special")) == Style::kConstant);
+        CHECK(style_at(highlighter, *doc, pos(*doc, "42")) == Style::kNumber);
+    }
+    language.reset();
+    CHECK(observed.expired());
+}
+
+TEST_CASE("syntax: package resource failures never return a partial catalog") {
+    const auto& registry = packages::builtin_registry();
+    auto resources = builtin_language_resources();
+    resources.query = [](std::string_view, std::string_view) -> Result<std::string> { return Error{0, "Missing query"}; };
+    CHECK_FALSE(Languages::create(registry, resources));
+    resources = builtin_language_resources();
+    resources.grammar = [](std::string_view, std::string_view) -> Result<GrammarResource> { return GrammarResource{}; };
+    CHECK_FALSE(Languages::create(registry, resources));
+    for (const auto& text : {std::string{}, std::string(256 * 1024 + 1, 'x'), std::string("\xFF")}) {
+        resources = builtin_language_resources();
+        resources.query = [&](std::string_view, std::string_view) -> Result<std::string> { return text; };
+        CHECK_FALSE(Languages::create(registry, resources));
+    }
+    CHECK_FALSE(Languages::create(registry, {}));
+    CHECK(Languages::builtin().get("cpp"));
+}
+
+TEST_CASE("syntax: closing package documents mid-parse retains the compiled language") {
+    const auto native = builtin_language_resources().grammar("b3ed.c-cpp", "c");
+    REQUIRE(native);
+    packages::Registry registry;
+    REQUIRE(registry.add(R"({"schema_version":1,"id":"example.c","name":"Example C",
+        "languages":[{"id":"demo","name":"Demo","scope":"source.demo","grammar":"c","highlights":["q"]}]})"));
+    std::vector<std::weak_ptr<const Language>> retired;
+    {
+        SyntaxService service([] {});
+        for (int index = 0; index < 20; ++index) {
+            auto resources = builtin_language_resources();
+            resources.grammar = [factory = native->factory](std::string_view, std::string_view) -> Result<GrammarResource> {
+                return GrammarResource{factory, std::make_shared<int>(42)};
+            };
+            resources.query = [](std::string_view, std::string_view) -> Result<std::string> { return std::string("(identifier) @variable"); };
+            auto catalog = Languages::create(registry, resources);
+            REQUIRE(catalog);
+            auto language = (*catalog)->get("demo");
+            retired.push_back(language);
+            auto doc = std::make_shared<Document>(std::string(10000, ' ') + "int value;", LineEnding::LF);
+            Highlighter highlighter(service, language, doc);
+            REQUIRE(doc->insert(0, "// edit\n"));
+            language.reset();
+            catalog->reset();
+            CHECK_FALSE(retired.back().expired());
+        }
+    }
+    for (const auto& language : retired) CHECK(language.expired());
+}
+
+TEST_CASE("syntax: package query budgets apply to individual languages and complete catalogs") {
+    const auto native = builtin_language_resources().grammar("b3ed.c-cpp", "c");
+    REQUIRE(native);
+    const auto large_query = std::string(256 * 1024, ' ');
+    LanguageResources resources;
+    resources.grammar = [factory = native->factory](std::string_view, std::string_view) -> Result<GrammarResource> {
+        return GrammarResource{factory, {}};
+    };
+    resources.query = [&](std::string_view, std::string_view) -> Result<std::string> { return large_query; };
+    CHECK_FALSE(Languages::create(packages::builtin_registry(), resources));
+    packages::Registry registry;
+    json::Array definitions;
+    for (int index = 0; index < 17; ++index) {
+        json::Object definition;
+        definition.set("id", "language" + std::to_string(index));
+        definition.set("name", "Language");
+        definition.set("scope", "source.demo");
+        definition.set("grammar", "c");
+        definition.set("highlights", json::Array{"q"});
+        definitions.emplace_back(std::move(definition));
+    }
+    json::Object manifest;
+    manifest.set("schema_version", 1);
+    manifest.set("id", "example.budget");
+    manifest.set("name", "Budget");
+    manifest.set("languages", std::move(definitions));
+    REQUIRE(registry.add(json::write(manifest)));
+    CHECK_FALSE(Languages::create(registry, resources));
 }
 
 TEST_CASE("syntax: language detection") {
@@ -86,8 +211,8 @@ TEST_CASE("syntax: TypeScript file families and TSX use separate grammars") {
     CHECK(languages.detect("view.jsx", "") == "javascript");
     CHECK(languages.detect("view.tsx", "", {{"*.tsx", "typescript"}}) == "typescript");
     CHECK_FALSE(languages.detect("main.ts", "", {{"*.ts", "plain"}}));
-    const auto* ts = Languages::builtin().get("typescript");
-    const auto* tsx = Languages::builtin().get("tsx");
+    const auto ts = Languages::builtin().get("typescript");
+    const auto tsx = Languages::builtin().get("tsx");
     REQUIRE(ts);
     REQUIRE(tsx);
     CHECK(ts->grammar() != tsx->grammar());
@@ -105,9 +230,9 @@ TEST_CASE("syntax: TypeScript types, parameters and incremental edits") {
         "  return person.name + \"hello\"; // greeting\n"
         "}\nconst count = <number>input;\n"
         "const config = {name: \"Ada\"} satisfies Person;\n", LineEnding::LF);
-    const auto* language = Languages::builtin().get("typescript");
+    auto language = Languages::builtin().get("typescript");
     REQUIRE(language);
-    Highlighter highlighter(service, *language, doc);
+    Highlighter highlighter(service, language, doc);
     REQUIRE(waiter.until_ready(highlighter));
     for (const auto token : {"interface", "readonly", "type", "return", "satisfies"})
         CHECK(style_at(highlighter, *doc, pos(*doc, token)) == Style::kKeyword);
@@ -139,9 +264,9 @@ TEST_CASE("syntax: TSX combines JSX markup, expressions and type annotations") {
         "const View = (props: Props) => <section className=\"card\">\n"
         "  <span>{props.title + 42}</span><input disabled />\n"
         "</section>;\n", LineEnding::LF);
-    const auto* language = Languages::builtin().get("tsx");
+    auto language = Languages::builtin().get("tsx");
     REQUIRE(language);
-    Highlighter highlighter(service, *language, doc);
+    Highlighter highlighter(service, language, doc);
     REQUIRE(waiter.until_ready(highlighter));
     CHECK(style_at(highlighter, *doc, pos(*doc, "interface")) == Style::kKeyword);
     CHECK(style_at(highlighter, *doc, pos(*doc, "Props")) == Style::kType);
@@ -164,9 +289,9 @@ TEST_CASE("syntax: C++ highlighting, nested captures, predicates, edits before r
     SyntaxService service([&] { waiter.notify(); });
     auto doc = std::make_shared<Document>("int main() {\n  return MAX_SIZE + 42; // done\n}\nconst char* s = \"a\\n\";\n",
                                           LineEnding::LF);
-    const Language* cpp = Languages::builtin().get("cpp");
+    const auto cpp = Languages::builtin().get("cpp");
     REQUIRE(cpp);
-    Highlighter h(service, *cpp, doc);
+    Highlighter h(service, cpp, doc);
     REQUIRE(h.wait_ready(std::chrono::seconds(5)));  // маленький файл — разбор за миллисекунды
     CHECK(h.ready());
     const std::uint64_t rev = h.revision();
@@ -201,7 +326,7 @@ TEST_CASE("syntax: styles for a sub-range and other languages") {
     Waiter waiter;
     SyntaxService service([&] { waiter.notify(); });
     auto doc = std::make_shared<Document>("def f(x):\n    return \"s\\n\"  # c\n", LineEnding::LF);
-    Highlighter h(service, *Languages::builtin().get("python"), doc);
+    Highlighter h(service, Languages::builtin().get("python"), doc);
     REQUIRE(waiter.until_ready(h));
     std::vector<StyleSpan> spans;
     const std::size_t line2 = doc->text().line_start(1);
@@ -221,11 +346,11 @@ TEST_CASE("syntax: closing a document mid-parse and rapid edits are safe") {
     std::string big;
     for (int i = 0; i < 20000; ++i) big += "int f" + std::to_string(i) + "(int a) { return a * 2; }\n";
     auto doc = std::make_shared<Document>(big, LineEnding::LF);
-    const Language* c = Languages::builtin().get("c");
+    const auto c = Languages::builtin().get("c");
     {
-        Highlighter h(service, *c, doc);  // разбор начался — и документ закрыли
+        Highlighter h(service, c, doc);  // разбор начался — и документ закрыли
     }
-    Highlighter h(service, *c, doc);
+    Highlighter h(service, c, doc);
     for (int i = 0; i < 50; ++i) REQUIRE(doc->insert(0, "x"));  // правки во время разбора отменяют его
     REQUIRE(doc->erase(0, 50));
     REQUIRE(waiter.until_ready(h));

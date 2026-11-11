@@ -43,7 +43,7 @@ struct Candidate {
 // --------------------------------------------------------------------- Job
 
 struct SyntaxService::Job {
-    const Language* language;
+    std::shared_ptr<const Language> language;
     std::mutex mutex;
     // Ожидает разбора (под mutex):
     std::vector<TSInputEdit> edits;
@@ -61,7 +61,7 @@ struct SyntaxService::Job {
     TSParser* parser = nullptr;
     TSTree* tree = nullptr;
 
-    explicit Job(const Language* lang) : language(lang) {}
+    explicit Job(std::shared_ptr<const Language> lang) : language(std::move(lang)) {}
     Job(const Job&) = delete;
     Job& operator=(const Job&) = delete;
     Job(Job&&) = delete;
@@ -152,9 +152,10 @@ void SyntaxService::run(const std::stop_token& stop) {
 
 // ------------------------------------------------------------- Highlighter
 
-Highlighter::Highlighter(SyntaxService& service, const Language& language, std::shared_ptr<Document> doc)
-    : service_(&service), language_(&language), doc_(std::move(doc)),
-      job_(std::make_shared<SyntaxService::Job>(&language)), cursor_(ts_query_cursor_new()) {
+Highlighter::Highlighter(SyntaxService& service, std::shared_ptr<const Language> language, std::shared_ptr<Document> doc)
+    : service_(&service), language_(std::move(language)), doc_(std::move(doc)),
+      job_(std::make_shared<SyntaxService::Job>(language_)), cursor_(ts_query_cursor_new()) {
+    B3ED_VERIFY(language_);
     doc_changed_ = doc_->on_change().connect([this](const DocumentChange& c) { on_change(c); });
     enqueue(doc_->text());
 }

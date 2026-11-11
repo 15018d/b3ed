@@ -1,0 +1,41 @@
+{
+    "schema_version": 1,
+    "id": "b3ed.json",
+    "name": "JSON",
+    "languages": [
+        {
+            "id": "json",
+            "name": "JSON",
+            "scope": "source.json",
+            "extensions": [
+                "json",
+                "jsonc",
+                "json5",
+                "geojson"
+            ],
+            "filenames": [
+                ".clang-format-ignore"
+            ],
+            "interpreters": [],
+            "grammar": "json",
+            "highlights": [
+                "queries/json.scm"
+            ]
+        }
+    ],
+    "language_servers": [
+        {
+            "name": "vscode-json-language-server",
+            "languages": [
+                "json"
+            ],
+            "command": [
+                "vscode-json-language-server",
+                "--stdio"
+            ],
+            "root_markers": [
+                ".git"
+            ]
+        }
+    ]
+}

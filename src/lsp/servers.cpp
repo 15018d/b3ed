@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <format>
 
+#include "packages/registry.hpp"
+
 namespace b3ed::lsp {
 namespace {
 
@@ -22,40 +24,27 @@ bool within(const std::filesystem::path& p, const std::filesystem::path& dir) {
     return !rel.empty() && *rel.begin() != "..";
 }
 
+std::vector<ServerSpec> package_servers(const packages::Registry& registry) {
+    std::vector<ServerSpec> result;
+    for (const auto& package : registry.packages())
+        result.insert(result.end(), package->language_servers.begin(), package->language_servers.end());
+    return result;
+}
+
 }  // namespace
 
 const std::vector<ServerSpec>& builtin_servers() {
-    static const std::vector<ServerSpec> servers = {
-        {.name = "clangd",
-         .languages = {"c", "cpp"},
-         .command = {"clangd"},
-         .root_markers = {"compile_commands.json", "compile_flags.txt", ".clangd", ".git"}},
-        {.name = "pyright",
-         .languages = {"python"},
-         .command = {"pyright-langserver", "--stdio"},
-         .root_markers = {"pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", ".git"}},
-        {.name = "rust-analyzer", .languages = {"rust"}, .command = {"rust-analyzer"}, .root_markers = {"Cargo.toml", ".git"}},
-        {.name = "gopls", .languages = {"go"}, .command = {"gopls"}, .root_markers = {"go.mod", "go.work", ".git"}},
-        {.name = "bash-language-server",
-         .languages = {"bash"},
-         .command = {"bash-language-server", "start"},
-         .root_markers = {".git"},
-         .language_ids = {{"bash", "shellscript"}}},
-        {.name = "typescript-language-server",
-         .languages = {"javascript", "typescript", "tsx"},
-         .command = {"typescript-language-server", "--stdio"},
-         .root_markers = {"package.json", "tsconfig.json", "jsconfig.json", ".git"},
-         .language_ids = {{"tsx", "typescriptreact"}},},
-        {.name = "vscode-json-language-server",
-         .languages = {"json"},
-         .command = {"vscode-json-language-server", "--stdio"},
-         .root_markers = {".git"}},
-    };
+    static const std::vector<ServerSpec> servers = package_servers(packages::builtin_registry());
     return servers;
 }
 
 std::vector<ServerSpec> configured_servers(const json::Value& user_config, std::vector<std::string>& diagnostics) {
-    std::vector<ServerSpec> servers = builtin_servers();
+    return configured_servers(packages::builtin_registry(), user_config, diagnostics);
+}
+
+std::vector<ServerSpec> configured_servers(const packages::Registry& registry, const json::Value& user_config,
+                                          std::vector<std::string>& diagnostics) {
+    std::vector<ServerSpec> servers = package_servers(registry);
     const json::Object* config = user_config.as_object();
     if (!config) return servers;
     for (const auto& [name, value] : *config) {
