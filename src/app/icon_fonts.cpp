@@ -11,6 +11,7 @@
 #include "core/utf8.hpp"
 #include "platform/fs.hpp"
 #include "ui/icon_glyph.hpp"
+#include "plugins/manifest.hpp"
 
 namespace b3ed::app {
 namespace {
@@ -43,7 +44,8 @@ bool overridden_path(const json::Value& overrides, std::string_view id) {
 }  // namespace
 Status prepare_icon_fonts(ui::IconTheme& theme, const std::filesystem::path& theme_directory,
                           const std::filesystem::path& user_directory, const json::Value& overrides,
-                          float size_px, const std::function<bool()>& cancelled) {
+                          float size_px, const std::function<bool()>& cancelled,
+                          const std::filesystem::path& resource_root) {
     if (!std::isfinite(size_px) || size_px <= 0 || size_px > 2048)
         return Error{0, "Invalid icon raster size"};
     size_px = std::max(1.0F, std::round(size_px));
@@ -56,7 +58,14 @@ Status prepare_icon_fonts(ui::IconTheme& theme, const std::filesystem::path& the
         const auto relative = fs::from_utf8(spec.path);
         const auto& directory = overridden_path(overrides, id) ? user_directory : theme_directory;
         if (!relative.is_absolute() && directory.empty()) return Error{0, "Relative icon font needs a theme directory"};
-        const auto path = relative.is_absolute() ? relative : directory / relative;
+        auto path = relative.is_absolute() ? relative : directory / relative;
+        if (!resource_root.empty() && !overridden_path(overrides, id)) {
+            if (relative.is_absolute()) return Error{0, "Plugin icon fonts must use relative resource paths"};
+            const auto portable = path.lexically_relative(resource_root).generic_u8string();
+            const auto checked = plugins::resource_path(resource_root, std::string(portable.begin(), portable.end()));
+            if (!checked) return checked.error();
+            path = *checked;
+        }
         auto bytes = read_font(path);
         if (!bytes) return bytes.error();
         font_bytes += bytes->size();

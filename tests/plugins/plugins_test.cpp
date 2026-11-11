@@ -77,6 +77,51 @@ TEST_CASE("plugins: manifests are strict and versioned") {
     }
     CHECK_FALSE(plugins::parse_manifest(std::string(65537, ' ')));
 }
+TEST_CASE("plugins: declarative contributions do not require a Lua entry") {
+    const auto pure = plugins::parse_manifest(R"({"api_version":1,"id":"assets","name":"Assets",
+        "contributes":{"color_themes":[{"id":"ocean","name":"Ocean","path":"themes/ocean.json"}]}})");
+    REQUIRE(pure); CHECK(pure->entry.empty()); REQUIRE(pure->contributions.size() == 1);
+    CHECK(pure->contributions[0].kind == ResourceKind::ColorTheme);
+    for (const auto field : {R"("commands":[{"name":"run","title":"Run"}])", R"("events":["startup"])",
+        R"("contributes":{"unknown":[]})", R"("contributes":{"icon_themes":[{"id":"bad","name":"Bad","path":"../icons.json"}]})",
+        R"("contributes":{"icon_themes":[{"id":"bad","name":"Bad","path":"icons.json","extra":true}]})",
+        R"("contributes":{"color_themes":[{"id":"same","name":"A","path":"a.json"},{"id":"same","name":"B","path":"b.json"}]})"}) {
+        CHECK_FALSE(plugins::parse_manifest(std::string(R"({"api_version":1,"id":"assets","name":"Assets",)") + field + "}"));
+    }
+}
+TEST_CASE("plugins: resource catalogs are bounded immutable snapshots scoped to enabled owners") {
+    const test::TempDir dir;
+    const auto root = dir.path() / "assets";
+    file(root, "plugin.json", R"({"api_version":1,"id":"assets","name":"Assets",
+        "contributes":{"color_themes":[{"id":"ocean","name":"Ocean","path":"ocean.json"}],
+                       "icon_themes":[{"id":"icons","name":"Icons","path":"missing.json"}]}})");
+    file(root, "ocean.json", R"({"base":"light"})");
+    const auto first = discover(dir.path(), {});
+    REQUIRE(first.resources.size() == 1); CHECK_FALSE(first.diagnostics.empty());
+    const auto* resource = first.resource("plugin:assets/ocean", ResourceKind::ColorTheme); REQUIRE(resource);
+    CHECK(resource->label == "Assets: Ocean");
+    CHECK_FALSE(first.resource("plugin:assets/ocean", ResourceKind::IconTheme));
+    file(root, "ocean.json", R"({"base":"dark"})");
+    CHECK(resource->text == R"({"base":"light"})");
+    CHECK(discover(dir.path(), {"assets"}).resources.empty());
+    CHECK(discover(dir.path(), {}).resources[0].text == R"({"base":"dark"})");
+}
+TEST_CASE("plugins: contribution source budget limits total retained JSON") {
+    const test::TempDir dir;
+    json::Array themes;
+    const auto text = std::string(R"({"value":")") + std::string(250000, 'x') + R"("})";
+    for (int i = 0; i < 18; ++i) {
+        const auto id = "theme" + std::to_string(i);
+        json::Object entry; entry.set("id", id); entry.set("name", id); entry.set("path", id + ".json");
+        themes.emplace_back(std::move(entry));
+        file(dir.path() / "assets", id + ".json", text);
+    }
+    json::Object contributes; contributes.set("color_themes", std::move(themes));
+    json::Object root; root.set("api_version", 1); root.set("id", "assets"); root.set("name", "Assets"); root.set("contributes", std::move(contributes));
+    file(dir.path() / "assets", "plugin.json", json::write(root));
+    const auto catalog = discover(dir.path(), {});
+    CHECK(catalog.resources.size() == 16); CHECK(catalog.diagnostics.size() == 2);
+}
 TEST_CASE("plugins: resource reads reject escapes and enforce limits") {
     const test::TempDir dir;
     file(dir.path(), "main.lua", "return true");
@@ -277,6 +322,21 @@ TEST_CASE("plugins: failed dependencies prevent activation of consumers") {
     CHECK(ready[0].plugin == "consumer");
     CHECK(ready[0].result.find("ok")->as_bool() == false);
     CHECK(ready[0].result.find("error")->as_string()->find("dependency failed") != std::string::npos);
+}
+TEST_CASE("plugins: code can depend on declarative packages without starting a data host") {
+    const test::TempDir dir;
+    file(dir.path() / "a", "plugin.json", R"({"api_version":1,"id":"assets","name":"Assets"})");
+    auto dependent = json::parse(manifest_text("consumer")); REQUIRE(dependent);
+    dependent->as_object()->set("dependencies", json::Array{"assets"});
+    file(dir.path() / "b", "plugin.json", json::write(*dependent)); file(dir.path() / "b", "main.lua", kScript);
+    Loader loader; loader.service.reload(dir.path(), {}); REQUIRE(loader.wait().size() == 1);
+    REQUIRE(loader.service.command("consumer", "hello", {}, json::Object{}));
+    const auto ready = loader.wait(2); REQUIRE(ready.size() == 2);
+    CHECK(ready[0].plugin == "consumer"); CHECK(ready[1].plugin == "consumer");
+    CHECK(ready[1].result.find("ok")->as_bool() == true);
+    REQUIRE(loader.service.command("assets", "missing", {}, json::Object{}));
+    const auto invalid = loader.wait(); REQUIRE(invalid.size() == 1);
+    CHECK(invalid[0].result.find("ok")->as_bool() == false);
 }
 TEST_CASE("plugins: worker reads immutable snapshots and bounds document payloads") {
     const test::TempDir dir;

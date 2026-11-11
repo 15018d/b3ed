@@ -1,0 +1,9 @@
+{
+    "api_version": 1,
+    "id": "ocean",
+    "name": "Ocean",
+    "contributes": {
+        "color_themes": [{"id": "night", "name": "Night", "path": "night.json"}],
+        "icon_themes": [{"id": "files", "name": "File Icons", "path": "icons.json"}]
+    }
+}

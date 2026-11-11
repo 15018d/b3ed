@@ -54,6 +54,9 @@ void EditorApp::reload_plugins() {
     plugin_reload_depth_ = plugin_depth_;
     for (const auto& name : plugin_commands_) registry_.remove(name);
     plugin_commands_.clear(); plugin_catalog_.reset();
+    std::erase_if(theme_choices_, [](const auto& choice) { return choice.id.starts_with("plugin:"); });
+    std::erase_if(icon_theme_choices_, [](const auto& choice) { return choice.id.starts_with("plugin:"); });
+    if (quick_->is_open() && (quick_->name() == "color_theme" || quick_->name() == "icon_theme")) quick_->refresh();
     std::vector<std::string> disabled;
     const auto value = settings_->get("disabled_plugins");
     if (value.as_array()) for (const auto& id : *value.as_array()) if (id.as_string()) disabled.push_back(*id.as_string());
@@ -102,6 +105,7 @@ void EditorApp::poll_plugins() {
         if (update.generation != plugin_generation_) continue;
         if (update.catalog) {
             plugin_catalog_ = update.catalog;
+            reload_themes();
             for (const auto& diagnostic : plugin_catalog_->diagnostics) plugin_log(diagnostic, true);
             for (const auto& plugin : plugin_catalog_->plugins) {
                 for (const auto& command : plugin.commands) {

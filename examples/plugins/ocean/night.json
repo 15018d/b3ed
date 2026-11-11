@@ -1,0 +1,19 @@
+{
+    "name": "Ocean Night",
+    "base": "dark",
+    "colors": {
+        "background": "#14202B",
+        "gutter_background": "#14202B",
+        "sidebar_background": "#101923",
+        "text": "#D1DEE8",
+        "current_line": "#1C2C3B",
+        "selection": "#254F6B",
+        "caret": "#73DCCA"
+    },
+    "syntax": {
+        "keyword": "#F2AA6B",
+        "string": "#73DCCA",
+        "comment": "#6D8295"
+    },
+    "terminal": {"background": "#101923", "foreground": "#D1DEE8"}
+}

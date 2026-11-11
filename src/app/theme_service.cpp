@@ -23,13 +23,23 @@ std::optional<std::filesystem::path> theme_path(std::string_view id,
 }
 }
 std::optional<std::filesystem::path> color_theme_path(std::string_view id,
-                                                    const std::filesystem::path& config_dir) {
+                                                    const std::filesystem::path& config_dir,
+                                                    const plugins::Catalog* plugins) {
     if (id == "dark" || id == "light") return std::nullopt;
+    if (id.starts_with("plugin:")) {
+        const auto* resource = plugins ? plugins->resource(id, plugins::ResourceKind::ColorTheme) : nullptr;
+        return resource ? std::optional(resource->path) : std::nullopt;
+    }
     return theme_path(id, config_dir);
 }
 std::optional<std::filesystem::path> icon_theme_path(std::string_view id,
-                                                   const std::filesystem::path& config_dir) {
+                                                   const std::filesystem::path& config_dir,
+                                                   const plugins::Catalog* plugins) {
     if (id == "builtin" || id == "none") return std::nullopt;
+    if (id.starts_with("plugin:")) {
+        const auto* resource = plugins ? plugins->resource(id, plugins::ResourceKind::IconTheme) : nullptr;
+        return resource ? std::optional(resource->path) : std::nullopt;
+    }
     return theme_path(id, config_dir);
 }
 namespace {
@@ -45,8 +55,17 @@ Result<std::string> read_theme(const std::filesystem::path& path, const std::str
     text.resize(static_cast<std::size_t>(stream.gcount()));
     return text;
 }
-Result<ui::ColorTheme> load_theme(const std::string& id, const std::filesystem::path& directory) {
+Result<ui::ColorTheme> load_theme(const std::string& id, const std::filesystem::path& directory,
+                                  const plugins::Catalog* catalog, std::vector<std::string>& warnings) {
     if (id == "dark" || id == "light") return ui::builtin_color_theme(id);
+    if (id.starts_with("plugin:")) {
+        const auto* resource = catalog ? catalog->resource(id, plugins::ResourceKind::ColorTheme) : nullptr;
+        if (!resource) {
+            if (catalog) warnings.push_back("Color theme is unavailable; using b3ed Dark: " + id);
+            return ui::builtin_color_theme("dark");
+        }
+        return ui::parse_color_theme(resource->text);
+    }
     const auto path = color_theme_path(id, directory);
     if (!path) return Error{0, "Invalid color_theme: expected dark, light or a UTF-8 JSON path"};
     const auto text = read_theme(*path, id);
@@ -57,14 +76,26 @@ Result<ui::ColorTheme> load_theme(const std::string& id, const std::filesystem::
 }
 Result<ui::IconTheme> load_icons(const std::string& id, const std::filesystem::path& directory,
                                  float size, const json::Value& overrides,
-                                 const std::function<bool()>& cancelled) {
+                                 const std::function<bool()>& cancelled, const plugins::Catalog* catalog) {
     ui::IconTheme theme = ui::builtin_icon_theme();
     if (id == "none") {
         theme.enabled = false;
         return theme;
     }
     auto resource_directory = directory;
-    if (id != "builtin") {
+    std::filesystem::path resource_root;
+    if (id.starts_with("plugin:")) {
+        const auto* resource = catalog ? catalog->resource(id, plugins::ResourceKind::IconTheme) : nullptr;
+        if (!resource) {
+            if (catalog) theme.warnings.push_back("Icon theme is unavailable; using b3ed File Icons: " + id);
+            return theme;  // overrides могут ссылаться на удалённые id: fallback должен быть применим
+        }
+        auto result = ui::parse_icon_theme(resource->text);
+        if (!result) return result.error();
+        theme = std::move(*result);
+        resource_directory = resource->path.parent_path();
+        resource_root = resource->root;
+    } else if (id != "builtin") {
         const auto path = icon_theme_path(id, directory);
         if (!path) return Error{0, "Invalid icon_theme: expected builtin, none or a UTF-8 JSON path"};
         const auto text = read_theme(*path, id);
@@ -76,12 +107,12 @@ Result<ui::IconTheme> load_icons(const std::string& id, const std::filesystem::p
     }
     auto merged = ui::override_icon_theme(theme, overrides);
     if (!merged) return merged.error();
-    const auto status = prepare_icon_fonts(*merged, resource_directory, directory, overrides, size, cancelled);
+    const auto status = prepare_icon_fonts(*merged, resource_directory, directory, overrides, size, cancelled, resource_root);
     if (!status) return status.error();
     return std::move(*merged);
 }
 std::vector<ThemeChoice> choices(const std::filesystem::path& directory,
-                                const std::stop_token& stop, bool icons) {
+                                const std::stop_token& stop, bool icons, const plugins::Catalog* catalog) {
     std::vector<ThemeChoice> result;
     if (icons) {
         result.push_back({"builtin", "b3ed File Icons"});
@@ -91,9 +122,14 @@ std::vector<ThemeChoice> choices(const std::filesystem::path& directory,
         result.push_back({"light", "b3ed Light"});
     }
     const std::string folder = icons ? "icon_themes" : "themes";
-    if (directory.empty()) return result;
+    if (catalog) {
+        const auto kind = icons ? plugins::ResourceKind::IconTheme : plugins::ResourceKind::ColorTheme;
+        for (const auto& resource : catalog->resources)
+            if (resource.kind == kind) result.push_back({resource.id, resource.label});
+    }
     std::error_code error;
-    std::filesystem::directory_iterator it(directory / folder, error);
+    const auto local = directory.empty() ? std::filesystem::directory_iterator{} : std::filesystem::directory_iterator(directory / folder, error);
+    auto it = local;
     for (std::size_t count = 0; !error && it != std::filesystem::directory_iterator{} && count < 512;
          it.increment(error), ++count) {
         if (stop.stop_requested()) break;
@@ -115,10 +151,10 @@ ThemeService::~ThemeService() {
     condition_.notify_all();
 }
 std::uint64_t ThemeService::submit(std::string id, std::filesystem::path config_dir, std::string icons_id,
-                                   float icon_size, json::Value icon_overrides) {
+                                   float icon_size, json::Value icon_overrides, std::shared_ptr<const plugins::Catalog> plugins) {
     const std::scoped_lock lock(mutex_);
     const auto sequence = ++sequence_;
-    pending_ = Job{sequence, std::move(id), std::move(config_dir), std::move(icons_id), icon_size, std::move(icon_overrides)};
+    pending_ = Job{sequence, std::move(id), std::move(config_dir), std::move(icons_id), icon_size, std::move(icon_overrides), std::move(plugins)};
     ready_.reset();
     condition_.notify_all();
     return sequence;
@@ -136,16 +172,20 @@ void ThemeService::run(const std::stop_token& stop) {
             job = std::exchange(pending_, std::nullopt);
         }
         if (!job) continue;
-        auto result = load_theme(job->id, job->config_dir);
+        std::vector<std::string> warnings;
+        auto result = load_theme(job->id, job->config_dir, job->plugins.get(), warnings);
         if (stop.stop_requested() || sequence_ != job->sequence) continue;
         auto icons = load_icons(job->icons_id, job->config_dir, job->icon_size, job->icon_overrides,
-            [&] { return stop.stop_requested() || sequence_ != job->sequence; });
-        auto catalog = choices(job->config_dir, stop, false);
-        auto icon_catalog = choices(job->config_dir, stop, true);
+            [&] { return stop.stop_requested() || sequence_ != job->sequence; }, job->plugins.get());
+        auto catalog = choices(job->config_dir, stop, false, job->plugins.get());
+        auto icon_catalog = choices(job->config_dir, stop, true, job->plugins.get());
         {
             const std::scoped_lock lock(mutex_);
             if (stop.stop_requested() || sequence_ != job->sequence) continue;
-            ready_ = Ready{job->sequence, std::move(result), std::move(catalog), std::move(icons), std::move(icon_catalog)};
+            const bool uses_plugins = job->id.starts_with("plugin:") || job->icons_id.starts_with("plugin:") ||
+                (job->plugins && !job->plugins->resources.empty());
+            ready_ = Ready{job->sequence, std::move(result), std::move(catalog), std::move(icons), std::move(icon_catalog),
+                std::move(warnings), job->plugins, uses_plugins,};
         }
         if (wake_) wake_();
     }

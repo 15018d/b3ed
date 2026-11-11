@@ -185,6 +185,7 @@ void Service::run(const std::stop_token& stop) {
                 if (!status) return status;
             }
             session = std::make_unique<Session>();
+            if (manifest.entry.empty()) { session->active = true; return {}; }  // без процесса, с кешем зависимостей
             auto executable = executable_.empty() ? fs::executable_path() : Result<std::filesystem::path>(executable_);
             if (!executable) { session->disable(); return executable.error(); }
             auto started = session->start(*executable);
@@ -206,6 +207,10 @@ void Service::run(const std::stop_token& stop) {
             if (!selected || cancelled()) continue;
             Update update; update.generation = job.generation; update.plugin = manifest.id;
             update.context = context; update.depth = job.depth;
+            if (job.method == "command" && std::ranges::find(manifest.commands, job.name, &Command::name) == manifest.commands.end()) {
+                update.result = error_result("Unknown declared plugin command");
+                publish(std::move(update)); continue;
+            }
             const auto active = ensure(manifest);
             if (!active) { update.result = error_result(active.error().message); }
             else {

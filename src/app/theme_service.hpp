@@ -9,12 +9,14 @@
 #include <filesystem>
 #include <functional>
 #include <mutex>
+#include <memory>
 #include <optional>
 #include <thread>
 #include <vector>
 
 #include "ui/color_theme.hpp"
 #include "ui/file_icons.hpp"
+#include "plugins/manifest.hpp"
 
 namespace b3ed::app {
 struct ThemeChoice {
@@ -22,9 +24,11 @@ struct ThemeChoice {
     std::string label;
 };
 std::optional<std::filesystem::path> color_theme_path(std::string_view id,
-                                                    const std::filesystem::path& config_dir);
+                                                    const std::filesystem::path& config_dir,
+                                                    const plugins::Catalog* plugins = nullptr);
 std::optional<std::filesystem::path> icon_theme_path(std::string_view id,
-                                                   const std::filesystem::path& config_dir);
+                                                   const std::filesystem::path& config_dir,
+                                                   const plugins::Catalog* plugins = nullptr);
 class ThemeService {
 public:
     struct Ready {
@@ -33,6 +37,9 @@ public:
         std::vector<ThemeChoice> choices;
         Result<ui::IconTheme> icons;
         std::vector<ThemeChoice> icon_choices;
+        std::vector<std::string> warnings;
+        std::shared_ptr<const plugins::Catalog> plugins;
+        bool uses_plugins;
     };
     explicit ThemeService(std::function<void()> wake);
     ~ThemeService();
@@ -41,7 +48,8 @@ public:
     ThemeService(ThemeService&&) = delete;
     ThemeService& operator=(ThemeService&&) = delete;
     std::uint64_t submit(std::string id, std::filesystem::path config_dir, std::string icons_id = "builtin",
-                         float icon_size = 15.0F, json::Value icon_overrides = json::Object{});
+                         float icon_size = 15.0F, json::Value icon_overrides = json::Object{},
+                         std::shared_ptr<const plugins::Catalog> plugins = {});
     std::optional<Ready> take();
 private:
     struct Job {
@@ -51,6 +59,7 @@ private:
         std::string icons_id;
         float icon_size;
         json::Value icon_overrides;
+        std::shared_ptr<const plugins::Catalog> plugins;
     };
     void run(const std::stop_token& stop);
     std::function<void()> wake_;

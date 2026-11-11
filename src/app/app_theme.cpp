@@ -9,13 +9,15 @@ void EditorApp::reload_themes() {
     themes_->submit(settings_->get_string("color_theme"),
                     options_.settings_file ? options_.settings_file->parent_path() : std::filesystem::path{},
                     settings_->get_string("icon_theme"), std::round(fonts_.size_px()),
-                    settings_->get("icon_theme_overrides"));
+                    settings_->get("icon_theme_overrides"), plugin_catalog_);
 }
 void EditorApp::poll_themes() {
     auto ready = themes_->take();
     if (!ready) return;
+    if (ready->uses_plugins && ready->plugins != plugin_catalog_) return;
     theme_choices_ = std::move(ready->choices);
     icon_theme_choices_ = std::move(ready->icon_choices);
+    for (const auto& warning : ready->warnings) report_problem(warning);
     if (overlay_name() == "color_theme" || overlay_name() == "icon_theme") quick_->refresh();
     if (!ready->theme) {
         report_problem(ready->theme.error().message);
@@ -62,9 +64,12 @@ void EditorApp::open_color_theme() {
         open_text_view("Color Theme — " + id, ui::builtin_color_theme_text(id));
         return;
     }
-    open_config_file(color_theme_path(id,
-        options_.settings_file ? options_.settings_file->parent_path() : std::filesystem::path{}),
-        ui::builtin_color_theme_text("dark"));
+    const auto path = color_theme_path(id,
+        options_.settings_file ? options_.settings_file->parent_path() : std::filesystem::path{}, plugin_catalog_.get());
+    if (id.starts_with("plugin:")) {
+        if (path) open_file(*path);
+        else set_status("Plugin color theme is unavailable", true);
+    } else { open_config_file(path, ui::builtin_color_theme_text("dark")); }
 }
 void EditorApp::select_icon_theme() {
     reload_themes();
@@ -92,8 +97,11 @@ void EditorApp::open_icon_theme() {
         open_text_view("File Icon Theme — Builtin", ui::builtin_icon_theme_text());
         return;
     }
-    open_config_file(icon_theme_path(id,
-        options_.settings_file ? options_.settings_file->parent_path() : std::filesystem::path{}),
-        ui::builtin_icon_theme_text());
+    const auto path = icon_theme_path(id,
+        options_.settings_file ? options_.settings_file->parent_path() : std::filesystem::path{}, plugin_catalog_.get());
+    if (id.starts_with("plugin:")) {
+        if (path) open_file(*path);
+        else set_status("Plugin icon theme is unavailable", true);
+    } else { open_config_file(path, ui::builtin_icon_theme_text()); }
 }
 }  // namespace b3ed::app

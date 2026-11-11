@@ -4,6 +4,7 @@
 #pragma once
 // Скриптовые расширения — отдельный контракт от декларативных языковых пакетов.
 #include <filesystem>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -15,6 +16,21 @@ struct Command {
     std::string name;
     std::string title;
 };
+enum class ResourceKind : std::uint8_t { ColorTheme, IconTheme };
+struct Contribution {
+    ResourceKind kind;
+    std::string id;
+    std::string name;
+    std::string path;
+};
+struct Resource {
+    ResourceKind kind;
+    std::string id;
+    std::string label;
+    std::filesystem::path root;
+    std::filesystem::path path;
+    std::string text;
+};
 struct Manifest {
     std::string id;
     std::string name;
@@ -22,13 +38,18 @@ struct Manifest {
     std::vector<Command> commands;
     std::vector<std::string> events;
     std::vector<std::string> dependencies;
+    std::vector<Contribution> contributions;
     std::filesystem::path root;
     std::string source;
 };
 struct Catalog {
     std::vector<Manifest> plugins;  // зависимости раньше потребителей
     std::vector<std::string> diagnostics;
+    std::vector<Resource> resources;
+    const Resource* resource(std::string_view id, ResourceKind kind) const;
 };
+// Общий контроль путей для текстовых ресурсов и бинарных шрифтов; вызывать только в фоне.
+Result<std::filesystem::path> resource_path(const std::filesystem::path& root, std::string_view relative);
 Result<Manifest> parse_manifest(std::string_view text);
 Result<std::string> read_resource(const std::filesystem::path& root, std::string_view relative,
                                   std::size_t limit = std::size_t{256} * 1024);

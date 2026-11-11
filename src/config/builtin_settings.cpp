@@ -20,11 +20,11 @@ const SettingsSchema& builtin_schema() {
                .user_only = true,
         });
         s.add({.key = "color_theme", .default_value = "dark",
-               .description = "Color theme: dark, light, or a JSON path relative to your settings directory.\n"
+               .description = "Color theme: dark, light, plugin:<id>/<theme>, or a JSON path relative to your settings directory.\n"
                               "Custom themes in themes/*.json appear in Preferences > Color Theme. User settings only.",
                .user_only = true});
         s.add({.key = "icon_theme", .default_value = "builtin",
-               .description = "Project tree file icons: builtin, none, or a JSON path relative to your settings directory.\n"
+               .description = "Project tree file icons: builtin, none, plugin:<id>/<theme>, or a JSON path relative to your settings directory.\n"
                               "Custom themes in icon_themes/*.json appear in Preferences > File Icon Theme. User settings only.",
                .user_only = true});
         s.add({.key = "icon_theme_overrides", .default_value = json::Object{},

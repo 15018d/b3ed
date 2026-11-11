@@ -315,3 +315,92 @@ TEST_CASE("theme loader: invalid font face and rapid size changes are handled") 
     REQUIRE(ready->icons->icons.at("x").raster);
     CHECK(ready->icons->icons.at("x").raster->size_px == 24);
 }
+
+namespace {
+std::shared_ptr<const plugins::Catalog> asset_catalog(const std::filesystem::path& directory,
+                                                     std::string_view icons = R"({"extensions":{"cpp":"document"}})") {
+    const auto root = directory / "assets";
+    std::filesystem::create_directories(root);
+    std::ofstream(root / "plugin.json") << R"({"api_version":1,"id":"assets","name":"Assets",
+        "contributes":{"color_themes":[{"id":"ocean","name":"Ocean","path":"ocean.json"}],
+        "icon_themes":[{"id":"icons","name":"Icons","path":"icons.json"}]}})";
+    std::ofstream(root / "ocean.json") << R"({"base":"light","colors":{"background":"#123456"}})";
+    std::ofstream(root / "icons.json") << icons;
+    return std::make_shared<const plugins::Catalog>(plugins::discover(directory, {}));
+}
+}
+TEST_CASE("theme loader: plugin resources use stable ids and captured JSON") {
+    const test::TempDir dir;
+    const auto catalog = asset_catalog(dir.path());
+    std::ofstream(dir.path() / "assets/ocean.json") << R"({"base":"dark"})";
+    Loader loader;
+    loader.service.submit("plugin:assets/ocean", {}, "plugin:assets/icons", 15, json::Object{}, catalog);
+    const auto ready = loader.wait(); REQUIRE(ready); REQUIRE(ready->theme); REQUIRE(ready->icons);
+    CHECK(ready->uses_plugins); CHECK(ready->plugins == catalog);
+    CHECK(ready->theme->colors.background.r == doctest::Approx(18.0 / 255));
+    CHECK(ready->icons->icon_for("test.cpp", false, false)->symbol == BuiltinIcon::Document);
+    REQUIRE(ready->choices.size() == 3); CHECK(ready->choices.back().id == "plugin:assets/ocean");
+    CHECK(ready->choices.back().label == "Assets: Ocean");
+    CHECK(color_theme_path("plugin:assets/ocean", {}, catalog.get()) == dir.path() / "assets/ocean.json");
+    CHECK_FALSE(color_theme_path("plugin:assets/icons", {}, catalog.get()));
+    CHECK_FALSE(icon_theme_path("plugin:assets/icons", {}));
+}
+TEST_CASE("theme loader: removing an owner falls back even when overrides refer to its icons") {
+    const test::TempDir dir;
+    const auto catalog = asset_catalog(dir.path());
+    Loader loader;
+    loader.service.submit("plugin:assets/ocean", {}, "plugin:assets/icons", 15, json::Object{}, catalog);
+    REQUIRE(loader.wait());
+    const auto empty = std::make_shared<const plugins::Catalog>(plugins::discover(dir.path(), {"assets"}));
+    const auto overrides = json::parse(R"({"extensions":{"cpp":"removed-icon"}})"); REQUIRE(overrides);
+    loader.service.submit("plugin:assets/ocean", {}, "plugin:assets/icons", 15, *overrides, empty);
+    const auto ready = loader.wait(); REQUIRE(ready); REQUIRE(ready->theme); REQUIRE(ready->icons);
+    CHECK(ready->theme->colors.background.r == builtin_color_theme("dark").colors.background.r);
+    CHECK(ready->choices.size() == 2); CHECK(ready->icon_choices.size() == 2);
+    CHECK(ready->warnings.size() == 1); CHECK(ready->icons->warnings.size() == 1);
+    CHECK(ready->icons->icon_for("test.cpp", false, false)->symbol == BuiltinIcon::Source);
+}
+TEST_CASE("theme loader: plugin fonts stay inside their package while user overrides retain their origin") {
+    const test::TempDir dir;
+    symbol_font(dir.path() / "assets/fonts/symbols.ttf");
+    const auto catalog = asset_catalog(dir.path(), R"({"fonts":{"symbols":{"path":"fonts/symbols.ttf"}},
+        "icons":{"star":{"font":"symbols","glyph":"U+F005"}},"extensions":{"cpp":"star"}})");
+    Loader loader;
+    loader.service.submit("dark", dir.path(), "plugin:assets/icons", 15, json::Object{}, catalog);
+    auto ready = loader.wait(); REQUIRE(ready); REQUIRE(ready->icons);
+    REQUIRE(ready->icons->icons.at("star").raster);
+    const auto first = ready->icons->icons.at("star").raster;
+    symbol_font(dir.path() / "outside.ttf");
+    const auto escaped = asset_catalog(dir.path(), R"({"fonts":{"symbols":{"path":"../outside.ttf"}},
+        "icons":{"star":{"font":"symbols","glyph":"U+F005"}},"extensions":{"cpp":"star"}})");
+    loader.service.submit("dark", dir.path(), "plugin:assets/icons", 15, json::Object{}, escaped);
+    ready = loader.wait(); REQUIRE(ready); CHECK_FALSE(ready->icons); CHECK(first->bitmap.width > 0);
+    const auto overrides = json::parse(R"({"fonts":{"symbols":{"path":"outside.ttf"}}})"); REQUIRE(overrides);
+    loader.service.submit("dark", dir.path(), "plugin:assets/icons", 30, *overrides, escaped);
+    ready = loader.wait(); REQUIRE(ready); REQUIRE(ready->icons);
+    REQUIRE(ready->icons->icons.at("star").raster);
+    CHECK(ready->icons->icons.at("star").raster->size_px == 30);
+    std::error_code error;
+    std::filesystem::create_symlink(dir.path() / "outside.ttf", dir.path() / "assets/escape.ttf", error);
+    if (!error) {
+        const auto linked = asset_catalog(dir.path(), R"({"fonts":{"symbols":{"path":"escape.ttf"}},
+            "icons":{"star":{"font":"symbols","glyph":"U+F005"}}})");
+        loader.service.submit("dark", dir.path(), "plugin:assets/icons", 15, json::Object{}, linked);
+        ready = loader.wait(); REQUIRE(ready); CHECK_FALSE(ready->icons);
+    }
+}
+TEST_CASE("theme loader: newest plugin catalog wins and invalid color data does not block icons") {
+    const test::TempDir dir;
+    const auto catalog = asset_catalog(dir.path());
+    Loader loader;
+    for (int i = 0; i < 20; ++i) loader.service.submit("plugin:assets/ocean", {}, "plugin:assets/icons", 15, json::Object{}, catalog);
+    const auto empty = std::make_shared<const plugins::Catalog>();
+    const auto sequence = loader.service.submit("plugin:assets/ocean", {}, "none", 15, json::Object{}, empty);
+    auto ready = loader.wait(); REQUIRE(ready); CHECK(ready->sequence == sequence); REQUIRE(ready->icons);
+    CHECK_FALSE(ready->icons->enabled); CHECK(ready->choices.size() == 2);
+    std::ofstream(dir.path() / "assets/ocean.json") << R"({"colors":{"background":"wrong"}})";
+    const auto broken = std::make_shared<const plugins::Catalog>(plugins::discover(dir.path(), {}));
+    loader.service.submit("plugin:assets/ocean", {}, "plugin:assets/icons", 15, json::Object{}, broken);
+    ready = loader.wait(); REQUIRE(ready); CHECK_FALSE(ready->theme); REQUIRE(ready->icons);
+    CHECK(ready->icons->icon_for("a.cpp", false, false)->symbol == BuiltinIcon::Document);
+}

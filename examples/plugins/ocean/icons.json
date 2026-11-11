@@ -1,0 +1,14 @@
+{
+    "name": "Ocean File Icons",
+    "base": "builtin",
+    "icons": {
+        "ocean-source": {"builtin": "source", "color": "#4DC3FF"},
+        "ocean-config": {"builtin": "config", "color": "#F2AA6B"},
+        "ocean-document": {"builtin": "document", "color": "#73DCCA"}
+    },
+    "extensions": {
+        "c": "ocean-source", "cpp": "ocean-source", "hpp": "ocean-source",
+        "py": "ocean-source", "lua": "ocean-source", "md": "ocean-document"
+    },
+    "file_names": {"CMakeLists.txt": "ocean-config", "plugin.json": "ocean-config"}
+}

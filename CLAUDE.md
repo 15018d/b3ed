@@ -72,6 +72,7 @@ bash tools/e2e/file_icons.sh                # значки дерева: пра�
 bash tools/e2e/icon_fonts.sh                # внешние шрифты: глифы, fallback, overrides, пути, zoom
 bash tools/e2e/typescript.sh                # TS/TSX: подсветка, настройки, Set Syntax, Save As, id в LSP
 bash tools/e2e/plugins.sh                   # Lua: модули, команды, события, undo, reload, таймауты и idle
+bash tools/e2e/plugin_resources.sh          # пакеты тем/иконок: выбор, шрифты, reload, disable, restart, без VM
 # Один сценарий: B3ED_E2E_FILTER=rename_foreign_unsaved bash tools/e2e/rename.sh
 tools/e2e/run.sh                            # e2e в изолированном Xvfb (~15 мин; можно в фоне)
 tools/e2e/run.sh build/tsan/src/app/b3ed    # e2e на TSan-сборке (дольше)

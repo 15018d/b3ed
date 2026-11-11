@@ -46,6 +46,24 @@ Result<std::vector<std::string>> names(const json::Value& root, std::string_view
     }
     return result;
 }
+Status contributions(const json::Value& value, std::string_view key, ResourceKind kind, std::vector<Contribution>& output) {
+    const auto* items = value.find(key);
+    if (!items) return {};
+    if (!items->as_array() || items->as_array()->size() > 32) return Error{0, "Expected up to 32 plugin resources"};
+    std::set<std::string> ids;
+    for (const auto& item : *items->as_array()) {
+        const auto* id = item.find("id");
+        const auto* name = item.find("name");
+        const auto* path = item.find("path");
+        if (!item.as_object() || item.as_object()->size() != 3 || !id || !id->as_string() || !name_ok(*id->as_string()) ||
+            !ids.insert(*id->as_string()).second || !name || !name->as_string() || !line_ok(*name->as_string()) ||
+            !path || !path->as_string() || !relative_ok(*path->as_string()) || !path->as_string()->ends_with(".json"))
+            return Error{0, "Plugin resource requires a unique id, name and relative JSON path"};
+        if (output.size() >= 32) return Error{0, "Plugin can declare at most 32 resources"};
+        output.push_back({kind, *id->as_string(), *name->as_string(), *path->as_string()});
+    }
+    return {};
+}
 }  // namespace
 Result<Manifest> parse_manifest(std::string_view text) {
     if (text.size() > std::size_t{64} * 1024 || !utf8::is_valid(text)) return Error{0, "Plugin manifest must be UTF-8 and at most 64 KiB"};
@@ -53,20 +71,24 @@ Result<Manifest> parse_manifest(std::string_view text) {
     if (!root) return root.error();
     if (!root->as_object()) return Error{0, "Plugin manifest must be an object"};
     for (const auto& [key, unused] : *root->as_object())
-        if (key != "api_version" && key != "id" && key != "name" && key != "entry" && key != "commands" && key != "events" && key != "dependencies")
+        if (key != "api_version" && key != "id" && key != "name" && key != "entry" && key != "commands" && key != "events" && key != "dependencies" && key != "contributes")
             return Error{0, "Unknown plugin manifest key: " + key};
     const auto* version = root->find("api_version");
     if (!version || !version->is_integer() || version->as_integer() != 1) return Error{0, "Plugin requires unsupported api_version (expected 1)"};
     Manifest result;
     result.source = std::string(text);
-    for (const auto* key : {"id", "name", "entry"}) {
+    for (const auto* key : {"id", "name"}) {
         const auto* value = root->find(key);
         if (!value || !value->as_string() || !line_ok(*value->as_string())) return Error{0, "Invalid plugin field: " + std::string(key)};
         if (key == std::string_view("id")) result.id = *value->as_string();
-        else if (key == std::string_view("name")) result.name = *value->as_string();
-        else result.entry = *value->as_string();
+        else result.name = *value->as_string();
     }
-    if (!name_ok(result.id) || !relative_ok(result.entry) || !result.entry.ends_with(".lua")) return Error{0, "Invalid plugin id or Lua entry path"};
+    if (!name_ok(result.id)) return Error{0, "Invalid plugin id"};
+    if (const auto* entry = root->find("entry")) {
+        if (!entry->as_string() || !relative_ok(*entry->as_string()) || !entry->as_string()->ends_with(".lua"))
+            return Error{0, "Invalid Lua entry path"};
+        result.entry = *entry->as_string();
+    }
     auto events = names(*root, "events");
     auto dependencies = names(*root, "dependencies");
     if (!events) return events.error();
@@ -89,9 +111,19 @@ Result<Manifest> parse_manifest(std::string_view text) {
             result.commands.push_back({*name->as_string(), *title->as_string()});
         }
     }
+    if (result.entry.empty() && (!result.commands.empty() || !result.events.empty())) return Error{0, "Lua commands and events require an entry"};
+    if (const auto* resources = root->find("contributes")) {
+        if (!resources->as_object()) return Error{0, "Plugin contributes must be an object"};
+        for (const auto& [key, unused] : *resources->as_object())
+            if (key != "color_themes" && key != "icon_themes") return Error{0, "Unknown plugin contribution: " + key};
+        for (const auto kind : {ResourceKind::ColorTheme, ResourceKind::IconTheme}) {
+            const auto status = contributions(*resources, kind == ResourceKind::ColorTheme ? "color_themes" : "icon_themes", kind, result.contributions);
+            if (!status) return status.error();
+        }
+    }
     return result;
 }
-Result<std::string> read_resource(const std::filesystem::path& root, std::string_view relative, std::size_t limit) {
+Result<std::filesystem::path> resource_path(const std::filesystem::path& root, std::string_view relative) {
     if (!relative_ok(relative)) return Error{0, "Invalid plugin resource path"};
     std::error_code error;
     const auto base = std::filesystem::canonical(root, error);
@@ -101,9 +133,15 @@ Result<std::string> read_resource(const std::filesystem::path& root, std::string
     const auto local = path.lexically_relative(base);
     if (local.empty() || local.is_absolute() || *local.begin() == ".." || !std::filesystem::is_regular_file(path, error))
         return Error{0, "Plugin resource is outside its directory or is not a regular file"};
-    const auto size = std::filesystem::file_size(path, error);
+    return path;
+}
+Result<std::string> read_resource(const std::filesystem::path& root, std::string_view relative, std::size_t limit) {
+    const auto path = resource_path(root, relative);
+    if (!path) return path.error();
+    std::error_code error;
+    const auto size = std::filesystem::file_size(*path, error);
     if (error || size > limit) return Error{0, "Plugin resource exceeds its size limit"};
-    std::ifstream input(path, std::ios::binary);
+    std::ifstream input(*path, std::ios::binary);
     if (!input) return Error{0, "Cannot read plugin resource"};
     std::string bytes(static_cast<std::size_t>(size), '\0');
     input.read(bytes.data(), static_cast<std::streamsize>(size));
@@ -113,6 +151,10 @@ Result<std::string> read_resource(const std::filesystem::path& root, std::string
     return bytes;
 }
 std::string command_id(const Manifest& manifest, std::string_view local) { return "plugin." + manifest.id + "." + std::string(local); }
+const Resource* Catalog::resource(std::string_view id, ResourceKind kind) const {
+    const auto found = std::ranges::find_if(resources, [&](const auto& item) { return item.id == id && item.kind == kind; });
+    return found == resources.end() ? nullptr : &*found;
+}
 
 Catalog discover(const std::filesystem::path& root, const std::vector<std::string>& disabled) {
     Catalog result;
@@ -167,6 +209,24 @@ Catalog discover(const std::filesystem::path& root, const std::vector<std::strin
         return true;
     };
     for (const auto& [id, unused] : found) (void)visit(id);
+    std::size_t resource_bytes = 0;
+    for (const auto& plugin : result.plugins) {
+        for (const auto& item : plugin.contributions) {
+            const auto id = "plugin:" + plugin.id + "/" + item.id;
+            const auto path = resource_path(plugin.root, item.path);
+            auto text = read_resource(plugin.root, item.path);
+            if (!path || !text) {
+                result.diagnostics.push_back(id + ": " + (text ? path.error().message : text.error().message)); continue;
+            }
+            const auto parsed = json::parse(*text, {.max_depth = 32});
+            if (!parsed || !parsed->as_object()) { result.diagnostics.push_back(id + ": resource must be a JSON object"); continue; }
+            if (result.resources.size() >= 256 || text->size() > (std::size_t{4} << 20U) - resource_bytes) {
+                result.diagnostics.push_back(id + ": plugin resource catalog exceeded its size limit"); continue;
+            }
+            resource_bytes += text->size();
+            result.resources.push_back({item.kind, id, plugin.name + ": " + item.name, plugin.root, *path, std::move(*text)});
+        }
+    }
     return result;
 }
 }  // namespace b3ed::plugins
