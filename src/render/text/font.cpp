@@ -142,15 +142,20 @@ void Font::shape(std::string_view utf8, std::vector<ShapedGlyph>& out, bool* rtl
     }
 }
 
-GlyphBitmap Font::rasterize(std::uint32_t glyph, int subpixel_bin) const {
+GlyphBitmap Font::rasterize(std::uint32_t glyph, int subpixel_bin, int maximum_dimension) const {
     FT_Face face = impl_->face;
     FT_Vector delta{static_cast<FT_Pos>(subpixel_bin * 64 / kSubpixelBins), 0};
     FT_Set_Transform(face, nullptr, &delta);
     GlyphBitmap out;
     if (FT_Load_Glyph(face, glyph, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) != 0) return out;
+    if (maximum_dimension > 0 &&
+        (from26_6(face->glyph->metrics.width) > static_cast<float>(maximum_dimension) ||
+         from26_6(face->glyph->metrics.height) > static_cast<float>(maximum_dimension))) return out;
     if (FT_Render_Glyph(face->glyph, FT_RENDER_MODE_NORMAL) != 0) return out;
 
     const FT_Bitmap& bm = face->glyph->bitmap;
+    if (maximum_dimension > 0 && (std::cmp_greater(bm.width, maximum_dimension) ||
+                                  std::cmp_greater(bm.rows, maximum_dimension))) return {};
     out.width = static_cast<int>(bm.width);
     out.height = static_cast<int>(bm.rows);
     out.left = face->glyph->bitmap_left;

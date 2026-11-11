@@ -53,6 +53,7 @@ if(B3ED_BUILD_GUI)
     render/font_test.cpp
     render/png_test.cpp
     ../src/app/theme_service.cpp
+    ../src/app/icon_fonts.cpp
     ui/color_theme_test.cpp
     ui/file_icons_test.cpp
     ui/completion_popup_test.cpp

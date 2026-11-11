@@ -9,7 +9,8 @@
 // растеризация — FreeType с лёгким (вертикальным) хинтингом: горизонтальные advance
 // у обоих совпадают, раскладка не «плывёт» относительно растра.
 //
-// Не потокобезопасен (FreeType): используется из UI-потока.
+// Экземпляр не потокобезопасен. Независимые экземпляры (со своими FT_Library)
+// могут использоваться разными потоками, в том числе для фоновой подготовки иконок.
 
 #include <cstdint>
 #include <filesystem>
@@ -77,7 +78,8 @@ public:
     void shape(std::string_view utf8, std::vector<ShapedGlyph>& out, bool* rtl = nullptr) const;
 
     // Растр глифа со сдвигом по X на bin / kSubpixelBins пикселя.
-    GlyphBitmap rasterize(std::uint32_t glyph, int subpixel_bin) const;
+    // maximum_dimension > 0 ограничивает размер маски до растеризации.
+    GlyphBitmap rasterize(std::uint32_t glyph, int subpixel_bin, int maximum_dimension = 0) const;
 
     struct Impl;
 

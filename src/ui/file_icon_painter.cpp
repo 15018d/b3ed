@@ -4,6 +4,9 @@
 #include "ui/file_icon_painter.hpp"
 
 #include <cmath>
+#include <algorithm>
+
+#include "ui/icon_glyph.hpp"
 
 #include "core/log.hpp"
 #include "ui/widget.hpp"
@@ -30,6 +33,19 @@ bool FileIconPainter::prepare(float size) {
     return true;
 }
 void FileIconPainter::paint(PaintContext& context, const FileIcon& icon, const render::Rect& area) {
+    if (icon.raster && icon.raster->bitmap.width > 0 && icon.raster->bitmap.height > 0 && icon.raster->size_px > 0) {
+        const auto& raster = *icon.raster;
+        const auto& bitmap = raster.bitmap;
+        const float size = std::max(1.0F, std::round(context.measurer.font().size()));
+        const float scale = std::min({size / raster.size_px, area.w / static_cast<float>(bitmap.width),
+                                      size / static_cast<float>(bitmap.height),});
+        const float width = static_cast<float>(bitmap.width) * scale;
+        const float height = static_cast<float>(bitmap.height) * scale;
+        context.glyphs.draw_bitmap(raster.resource, raster.glyph, bitmap,
+            {area.x + std::round((area.w - width) / 2), area.y + std::round((area.h - height) / 2), width, height},
+            file_icon_color(icon, context.theme));
+        return;
+    }
     if (!prepare(std::round(context.measurer.font().size())) || !font_) return;
     auto index = static_cast<std::size_t>(icon.symbol);
     if (index >= glyphs_.size() || glyphs_[index].empty() || glyphs_[index][0].glyph == 0) index = 0;

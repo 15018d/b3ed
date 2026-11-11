@@ -8,7 +8,8 @@ namespace b3ed::app {
 void EditorApp::reload_themes() {
     themes_->submit(settings_->get_string("color_theme"),
                     options_.settings_file ? options_.settings_file->parent_path() : std::filesystem::path{},
-                    settings_->get_string("icon_theme"));
+                    settings_->get_string("icon_theme"), std::round(fonts_.size_px()),
+                    settings_->get("icon_theme_overrides"));
 }
 void EditorApp::poll_themes() {
     auto ready = themes_->take();
@@ -26,6 +27,10 @@ void EditorApp::poll_themes() {
     if (!ready->icons) {
         report_problem(ready->icons.error().message);
     } else {
+        if (!ready->icons->warnings.empty()) {
+            const auto& warnings = ready->icons->warnings;
+            report_problem(warnings.front() + (warnings.size() > 1 ? std::format(" (+{} more)", warnings.size() - 1) : ""));
+        }
         icon_theme_ = std::move(*ready->icons);
         sidebar_key_ = {};
     }

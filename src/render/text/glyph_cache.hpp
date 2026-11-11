@@ -41,6 +41,11 @@ public:
     // Шейпинг + отрисовка (для простых надписей).
     void draw_text(const Font& font, std::string_view utf8, float x, float baseline, Color color);
 
+    // Маска, подготовленная в фоне: без FreeType/HarfBuzz в UI-потоке.
+    // resource имеет тот же уникальный источник id, что Font::id().
+    void draw_bitmap(std::uint32_t resource, std::uint32_t glyph, const GlyphBitmap& bitmap,
+                     const Rect& destination, Color color);
+
     std::size_t size() const noexcept { return entries_.size(); }
     std::size_t resets() const noexcept { return resets_; }
 
@@ -65,6 +70,7 @@ private:
     void reset();
 
     Renderer* renderer_;
+    const Entry& insert(const Key& key, const GlyphBitmap& bitmap);
     std::unordered_map<Key, Entry, KeyHash> entries_;
     int shelf_x_ = 0;
     int shelf_y_ = Renderer::kAtlasReservedRows;

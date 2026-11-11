@@ -2,6 +2,7 @@
 // Copyright (C) 2026 The b3ed Authors
 
 #include "app/theme_service.hpp"
+#include "app/icon_fonts.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -54,19 +55,30 @@ Result<ui::ColorTheme> load_theme(const std::string& id, const std::filesystem::
     if (!result) return Error{0, id + ": " + result.error().message};
     return result;
 }
-Result<ui::IconTheme> load_icons(const std::string& id, const std::filesystem::path& directory) {
-    if (id == "builtin" || id == "none") {
-        auto theme = ui::builtin_icon_theme();
-        theme.enabled = id != "none";
+Result<ui::IconTheme> load_icons(const std::string& id, const std::filesystem::path& directory,
+                                 float size, const json::Value& overrides,
+                                 const std::function<bool()>& cancelled) {
+    ui::IconTheme theme = ui::builtin_icon_theme();
+    if (id == "none") {
+        theme.enabled = false;
         return theme;
     }
-    const auto path = icon_theme_path(id, directory);
-    if (!path) return Error{0, "Invalid icon_theme: expected builtin, none or a UTF-8 JSON path"};
-    const auto text = read_theme(*path, id);
-    if (!text) return text.error();
-    auto result = ui::parse_icon_theme(*text);
-    if (!result) return Error{0, id + ": " + result.error().message};
-    return result;
+    auto resource_directory = directory;
+    if (id != "builtin") {
+        const auto path = icon_theme_path(id, directory);
+        if (!path) return Error{0, "Invalid icon_theme: expected builtin, none or a UTF-8 JSON path"};
+        const auto text = read_theme(*path, id);
+        if (!text) return text.error();
+        auto result = ui::parse_icon_theme(*text);
+        if (!result) return Error{0, id + ": " + result.error().message};
+        theme = std::move(*result);
+        resource_directory = path->parent_path();
+    }
+    auto merged = ui::override_icon_theme(theme, overrides);
+    if (!merged) return merged.error();
+    const auto status = prepare_icon_fonts(*merged, resource_directory, directory, overrides, size, cancelled);
+    if (!status) return status.error();
+    return std::move(*merged);
 }
 std::vector<ThemeChoice> choices(const std::filesystem::path& directory,
                                 const std::stop_token& stop, bool icons) {
@@ -102,10 +114,11 @@ ThemeService::~ThemeService() {
     worker_.request_stop();
     condition_.notify_all();
 }
-std::uint64_t ThemeService::submit(std::string id, std::filesystem::path config_dir, std::string icons_id) {
+std::uint64_t ThemeService::submit(std::string id, std::filesystem::path config_dir, std::string icons_id,
+                                   float icon_size, json::Value icon_overrides) {
     const std::scoped_lock lock(mutex_);
     const auto sequence = ++sequence_;
-    pending_ = Job{sequence, std::move(id), std::move(config_dir), std::move(icons_id)};
+    pending_ = Job{sequence, std::move(id), std::move(config_dir), std::move(icons_id), icon_size, std::move(icon_overrides)};
     ready_.reset();
     condition_.notify_all();
     return sequence;
@@ -125,7 +138,8 @@ void ThemeService::run(const std::stop_token& stop) {
         if (!job) continue;
         auto result = load_theme(job->id, job->config_dir);
         if (stop.stop_requested() || sequence_ != job->sequence) continue;
-        auto icons = load_icons(job->icons_id, job->config_dir);
+        auto icons = load_icons(job->icons_id, job->config_dir, job->icon_size, job->icon_overrides,
+            [&] { return stop.stop_requested() || sequence_ != job->sequence; });
         auto catalog = choices(job->config_dir, stop, false);
         auto icon_catalog = choices(job->config_dir, stop, true);
         {

@@ -10,6 +10,8 @@
 #include "tests/temp_dir.hpp"
 #include "platform/fs.hpp"
 #include "app/theme_service.hpp"
+#include "ui/file_icon_painter.hpp"
+#include "ui/icon_glyph.hpp"
 
 using namespace b3ed;
 using namespace b3ed::ui;
@@ -176,4 +178,140 @@ TEST_CASE("theme loader: latest combined color and icon request wins") {
     REQUIRE(ready->icons);
     CHECK(ready->theme->colors.background.r == 1);
     CHECK_FALSE(ready->icons->enabled);
+}
+
+namespace {
+void symbol_font(const std::filesystem::path& path) {
+    std::filesystem::create_directories(path.parent_path());
+    const auto data = builtin_icon_font_data();
+    std::ofstream(path, std::ios::binary).write(data.data(), static_cast<std::streamsize>(data.size()));
+}
+}
+TEST_CASE("theme loader: custom font glyphs are rasterized and shared in the background") {
+    const test::TempDir dir;
+    symbol_font(dir.path() / "icon_themes/fonts/symbols.ttf");
+    std::ofstream(dir.path() / "icon_themes/custom.json") << R"({
+        "fonts":{"symbols":{"path":"fonts/symbols.ttf"}},
+        "icons":{"star":{"font":"symbols","glyph":"U+F005","fallback":"source"},
+                 "same":{"font":"symbols","glyph":"\uf005","color":"#123456"}},
+        "file_names":{"special":"star"}})";
+    Loader loader;
+    loader.service.submit("light", dir.path(), "icon_themes/custom.json", 15);
+    auto ready = loader.wait();
+    REQUIRE(ready);
+    REQUIRE(ready->icons);
+    const auto first = ready->icons->icons.at("star").raster;
+    REQUIRE(first);
+    CHECK(first == ready->icons->icons.at("same").raster);
+    CHECK(first->size_px == 15);
+    CHECK(first->glyph == 0xF005);
+    CHECK(first->bitmap.width > 0);
+    CHECK(first->bitmap.height > 0);
+    const auto pixels = first->bitmap.pixels;
+    loader.service.submit("light", dir.path(), "icon_themes/custom.json", 30);
+    ready = loader.wait();
+    REQUIRE(ready);
+    REQUIRE(ready->icons);
+    const auto resized = ready->icons->icons.at("star").raster;
+    REQUIRE(resized);
+    CHECK(resized->size_px == 30);
+    CHECK(resized->resource != first->resource);
+    CHECK(resized->bitmap.height > first->bitmap.height);
+    CHECK(first->bitmap.pixels == pixels);
+}
+TEST_CASE("theme loader: overrides use settings-relative font paths and preserve inherited metadata") {
+    const test::TempDir dir;
+    symbol_font(dir.path() / "icon_themes/fonts/pack.ttf");
+    symbol_font(dir.path() / "override.ttf");
+    std::ofstream(dir.path() / "icon_themes/custom.json") << R"({
+        "fonts":{"symbols":{"path":"fonts/pack.ttf"}},
+        "icons":{"star":{"font":"symbols","glyph":"U+F005"}}})";
+    Loader loader;
+    const auto metadata_only = json::parse(R"({"fonts":{"symbols":{"face_index":0}}})");
+    REQUIRE(metadata_only);
+    loader.service.submit("dark", dir.path(), "icon_themes/custom.json", 15, *metadata_only);
+    auto ready = loader.wait();
+    REQUIRE(ready);
+    REQUIRE(ready->icons);
+    REQUIRE(ready->icons->icons.at("star").raster);
+    std::filesystem::remove(dir.path() / "icon_themes/fonts/pack.ttf");
+    const auto overrides = json::parse(R"({"fonts":{"symbols":{"path":"override.ttf"}},
+        "icons":{"star":{"glyph":"U+F004","color":"#123456"}}})");
+    REQUIRE(overrides);
+    loader.service.submit("dark", dir.path(), "icon_themes/custom.json", 15, *overrides);
+    ready = loader.wait();
+    REQUIRE(ready);
+    REQUIRE(ready->icons);
+    const auto& star = ready->icons->icons.at("star");
+    REQUIRE(star.raster);
+    CHECK(star.raster->glyph == 0xF004);
+    CHECK(star.rgb == 0x123456);
+}
+TEST_CASE("theme loader: absent glyphs keep the explicit fallback and deduplicate warnings") {
+    const test::TempDir dir;
+    symbol_font(dir.path() / "font.ttf");
+    const auto overrides = json::parse(R"({"fonts":{"x":{"path":"font.ttf"}},
+        "icons":{"a":{"font":"x","glyph":"U+10FFFF","fallback":"source"},
+                 "b":{"font":"x","glyph":"U+10FFFF"}}})");
+    REQUIRE(overrides);
+    Loader loader;
+    loader.service.submit("light", dir.path(), "builtin", 15, *overrides);
+    const auto ready = loader.wait();
+    REQUIRE(ready);
+    REQUIRE(ready->icons);
+    CHECK_FALSE(ready->icons->icons.at("a").raster);
+    CHECK(ready->icons->icons.at("a").symbol == BuiltinIcon::Source);
+    REQUIRE(ready->icons->warnings.size() == 1);
+    CHECK(ready->icons->warnings[0].find("U+10FFFF") != std::string::npos);
+}
+TEST_CASE("theme loader: broken, missing and oversized fonts reject the candidate atomically") {
+    const test::TempDir dir;
+    Loader loader;
+    for (const auto filename : {"missing.ttf", "bad.ttf", "huge.ttf"}) {
+        if (std::string_view(filename) == "bad.ttf") std::ofstream(dir.path() / filename) << "not a font";
+        if (std::string_view(filename) == "huge.ttf") {
+            std::ofstream file(dir.path() / filename, std::ios::binary);
+            file.seekp(8 * 1024 * 1024);
+            file.put('x');
+        }
+        const auto overrides = json::parse(std::string(R"({"fonts":{"x":{"path":")") + filename +
+            R"("}},"icons":{"x":{"font":"x","glyph":"U+F005"}}})");
+        REQUIRE(overrides);
+        loader.service.submit("light", dir.path(), "builtin", 15, *overrides);
+        const auto ready = loader.wait();
+        REQUIRE(ready);
+        REQUIRE(ready->theme);
+        CHECK_FALSE(ready->icons);
+    }
+    // None остаётся доступным даже при ошибочном пользовательском наборе.
+    json::Object invalid;
+    invalid.set("unknown", true);
+    loader.service.submit("light", dir.path(), "none", 15, invalid);
+    const auto disabled = loader.wait();
+    REQUIRE(disabled);
+    REQUIRE(disabled->icons);
+    CHECK_FALSE(disabled->icons->enabled);
+}
+TEST_CASE("theme loader: invalid font face and rapid size changes are handled") {
+    const test::TempDir dir;
+    symbol_font(dir.path() / "font.ttf");
+    const auto bad = json::parse(R"({"fonts":{"x":{"path":"font.ttf","face_index":255}},
+        "icons":{"x":{"font":"x","glyph":"U+F005"}}})");
+    REQUIRE(bad);
+    Loader loader;
+    loader.service.submit("dark", dir.path(), "builtin", 15, *bad);
+    auto ready = loader.wait();
+    REQUIRE(ready);
+    CHECK_FALSE(ready->icons);
+    const auto good = json::parse(R"({"fonts":{"x":{"path":"font.ttf"}},
+        "icons":{"x":{"font":"x","glyph":"U+F005"}}})");
+    REQUIRE(good);
+    for (int i = 0; i < 20; ++i) loader.service.submit("dark", dir.path(), "builtin", 12, *good);
+    const auto sequence = loader.service.submit("light", dir.path(), "builtin", 24, *good);
+    ready = loader.wait();
+    REQUIRE(ready);
+    CHECK(ready->sequence == sequence);
+    REQUIRE(ready->icons);
+    REQUIRE(ready->icons->icons.at("x").raster);
+    CHECK(ready->icons->icons.at("x").raster->size_px == 24);
 }

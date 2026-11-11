@@ -122,3 +122,72 @@ TEST_CASE("icons: embedded font covers every symbol at text sizes without system
     CHECK_FALSE(render::Font::from_bytes({}, 0, 16));
     CHECK_FALSE(render::Font::from_bytes("not a font", 0, 16));
 }
+
+TEST_CASE("icons: custom fonts and Unicode glyphs inherit fallback colors") {
+    const auto theme = parse_icon_theme(R"({"file_names":{"a.py":"python"},
+        "icons":{"python":{"font":"symbols","glyph":"U+F005","fallback":"source"}},
+        "fonts":{"symbols":{"path":"fonts/symbols.ttf","face_index":0}}})");
+    REQUIRE(theme);
+    const auto icon = theme->icon_for("a.py", false, false);
+    REQUIRE(icon);
+    CHECK(icon->font == "symbols");
+    CHECK(icon->glyph == 0xF005);
+    CHECK(icon->symbol == BuiltinIcon::Source);
+    CHECK(icon->role == IconColorRole::Source);
+    CHECK_FALSE(icon->raster);
+    CHECK(theme->fonts.at("symbols").path == "fonts/symbols.ttf");
+    const auto literal = parse_icon_theme(R"({"fonts":{"x":{"path":"symbols.ttf"}},
+        "icons":{"literal":{"font":"x","glyph":"\uf005"}}})");
+    REQUIRE(literal);
+    CHECK(literal->icons.at("literal").glyph == 0xF005);
+}
+TEST_CASE("icons: invalid font definitions and scalars reject the theme") {
+    for (const auto text : {R"({"fonts":[]})", R"({"fonts":{"x":{}}})",
+        R"({"fonts":{"x":{"path":""}}})", R"({"fonts":{"x":{"path":"a\u0000.ttf"}}})",
+        R"({"fonts":{"x":{"path":"x.ttf","face_index":-1}}})",
+        R"({"fonts":{"x":{"path":"x.ttf","face_index":256}}})",
+        R"({"fonts":{"x":{"path":"x.ttf","face_index":"0"}}})",
+        R"({"fonts":{"x":{"path":"x.ttf","unknown":1}}})",
+        R"({"icons":{"x":{"font":"missing","glyph":"U+F005"}}})",
+        R"({"icons":{"x":{"font":"a"}}})", R"({"icons":{"file":{"glyph":"A"}}})",
+        R"({"icons":{"file":{"builtin":"source","glyph":"A"}}})",
+        R"({"icons":{"file":{"fallback":"source"}}})"}) CHECK_FALSE(parse_icon_theme(text));
+    for (const auto glyph : {"U+D800", "U+110000", "U+0", "U+20", "U+7F", "U+80", "U+XYZ", "AB", ""}) {
+        const std::string text = std::string(R"({"fonts":{"x":{"path":"x.ttf"}},"icons":{"x":{"font":"x","glyph":")") +
+            glyph + R"("}}})";
+        CHECK_FALSE(parse_icon_theme(text));
+    }
+}
+TEST_CASE("icons: user overrides merge on top of a selected pack") {
+    const auto base = parse_icon_theme(R"({"fonts":{"custom":{"path":"original.ttf"}},
+        "icons":{"star":{"font":"custom","glyph":"U+F005","fallback":"source"}},
+        "file_names":{"main.cpp":"star"}})");
+    REQUIRE(base);
+    const auto overrides = json::parse(R"({"fonts":{"custom":{"path":"override.ttf"}},
+        "icons":{"star":{"glyph":"U+F004","color":"#123456"}},
+        "file_names":{"extra.cpp":"star"},"extensions":{"cpp":null}})");
+    REQUIRE(overrides);
+    const auto merged = override_icon_theme(*base, *overrides);
+    REQUIRE(merged);
+    CHECK(merged->fonts.at("custom").path == "override.ttf");
+    CHECK(merged->icons.at("star").font == "custom");
+    CHECK(merged->icons.at("star").glyph == 0xF004);
+    CHECK(merged->icon_for("main.cpp", false, false)->rgb == 0x123456);
+    CHECK(merged->icon_for("extra.cpp", false, false)->glyph == 0xF004);
+    CHECK(merged->icon_for("other.cpp", false, false)->symbol == BuiltinIcon::File);
+    CHECK(base->fonts.at("custom").path == "original.ttf");
+    CHECK(base->icons.at("star").glyph == 0xF005);
+    CHECK_FALSE(override_icon_theme(*base, json::Array{}));
+    json::Object invalid;
+    invalid.set("base", "builtin");
+    CHECK_FALSE(override_icon_theme(*base, invalid));
+}
+TEST_CASE("icons: bounded font rasterization rejects oversized masks") {
+    auto font = render::Font::from_bytes(std::string(builtin_icon_font_data()), 0, 128);
+    REQUIRE(font);
+    std::vector<render::ShapedGlyph> glyphs;
+    font->shape(builtin_icon_glyph(BuiltinIcon::File), glyphs);
+    REQUIRE(glyphs.size() == 1);
+    CHECK(font->rasterize(glyphs[0].glyph, 0, 16).width == 0);
+    CHECK(font->rasterize(glyphs[0].glyph, 0, 256).width > 0);
+}

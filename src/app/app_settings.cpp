@@ -124,7 +124,7 @@ void EditorApp::apply_settings(const std::vector<std::string>& keys) {
     const auto changed = [&](std::string_view k) {
         return std::ranges::find(keys, k) != keys.end();
     };
-    if (changed("color_theme") || changed("icon_theme")) reload_themes();
+    if (changed("color_theme") || changed("icon_theme") || changed("icon_theme_overrides")) reload_themes();
     if (changed("font_face") || changed("font_size")) {
         reload_font();
         layout();

@@ -36,22 +36,103 @@ bool valid_name(std::string_view name, std::size_t limit) {
     return !name.empty() && name.size() <= limit && name.find_first_of("/\\") == std::string_view::npos &&
         std::ranges::none_of(name, [](unsigned char c) { return c < 32 || c == 127; });
 }
+Result<char32_t> codepoint(std::string_view text) {
+    char32_t value = 0;
+    if (text.starts_with("U+") || text.starts_with("u+")) {
+        if (text.size() < 3 || text.size() > 8) return Error{0, "glyph: expected U+hex or one Unicode scalar"};
+        std::uint32_t parsed_value = 0;
+        const auto parsed = std::from_chars(text.data() + 2, text.data() + text.size(), parsed_value, 16);
+        if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size())
+            return Error{0, "glyph: invalid hexadecimal codepoint"};
+        value = static_cast<char32_t>(parsed_value);
+    } else {
+        if (text.empty()) return Error{0, "glyph must not be empty"};
+        const auto decoded = utf8::decode(text, 0);
+        if (decoded.len != text.size()) return Error{0, "glyph must contain one Unicode scalar"};
+        value = decoded.cp;
+    }
+    if (value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF) || value < 0x21 ||
+        (value >= 0x7F && value <= 0x9F)) return Error{0, "glyph must be a printable Unicode scalar"};
+    return value;
+}
+Status font_definitions(IconTheme& theme, const json::Value& value) {
+    const auto* fonts = value.as_object();
+    if (!fonts || fonts->size() > 8) return Error{0, "fonts must be an object with up to 8 font definitions"};
+    for (const auto& [id, entry] : *fonts) {
+        if (!valid_name(id, 128)) return Error{0, "Invalid font id: " + id};
+        const auto* object = entry.as_object();
+        if (!object) return Error{0, "Font definition must be an object: " + id};
+        IconFontSpec spec;
+        if (const auto old = theme.fonts.find(id); old != theme.fonts.end()) spec = old->second;
+        for (const auto& [key, item] : *object) {
+            if (key == "path") {
+                const auto* path = item.as_string();
+                if (!path || path->empty() || path->size() > 4096 ||
+                    std::ranges::any_of(*path, [](unsigned char c) { return c < 32 || c == 127; }))
+                    return Error{0, "Font path must be a non-empty UTF-8 file path: " + id};
+                spec.path = *path;
+            } else if (key == "face_index") {
+                const auto index = item.as_integer();
+                if (!index || *index < 0 || *index > 255) return Error{0, "face_index must be an integer from 0 to 255"};
+                spec.face_index = static_cast<int>(*index);
+            } else {
+                return Error{0, "Unknown font definition key: " + key};
+            }
+        }
+        if (spec.path.empty()) return Error{0, "Font needs a path: " + id};
+        theme.fonts[id] = std::move(spec);
+    }
+    if (theme.fonts.size() > 8) return Error{0, "The combined icon theme may use at most 8 fonts"};
+    return {};
+}
 Status definition(IconTheme& theme, const std::string& id, const json::Value& value) {
     if (!valid_name(id, 128)) return Error{0, "Invalid icon id: " + id};
     const auto* object = value.as_object();
     if (!object) return Error{0, "Icon definition must be an object: " + id};
     for (const auto& [key, unused] : *object)
-        if (key != "builtin" && key != "color") return Error{0, "Unknown icon definition key: " + key};
+        if (key != "builtin" && key != "color" && key != "font" && key != "glyph" && key != "fallback")
+            return Error{0, "Unknown icon definition key: " + key};
     FileIcon icon;
-    if (const auto old = theme.icons.find(id); old != theme.icons.end()) icon = old->second;
-    else if (!object->find("builtin")) return Error{0, "New icon needs a builtin symbol: " + id};
-    if (const auto* builtin = object->find("builtin")) {
-        if (!builtin->as_string()) return Error{0, "builtin must be a symbol name: " + id};
-        const auto* symbol = std::ranges::find(kBuiltinIconNames, *builtin->as_string());
-        if (symbol == kBuiltinIconNames.end()) return Error{0, "Unknown builtin icon: " + *builtin->as_string()};
+    const auto old = theme.icons.find(id);
+    if (old != theme.icons.end()) icon = old->second;
+    else if (!object->find("builtin") && !object->find("font"))
+        return Error{0, "New icon needs a builtin symbol or font and glyph: " + id};
+    const auto set_symbol = [&](const json::Value& field, bool reset) -> Status {
+        if (!field.as_string()) return Error{0, "Expected a builtin symbol name: " + id};
+        const auto* symbol = std::ranges::find(kBuiltinIconNames, *field.as_string());
+        if (symbol == kBuiltinIconNames.end()) return Error{0, "Unknown builtin icon: " + *field.as_string()};
         const auto index = static_cast<std::size_t>(symbol - kBuiltinIconNames.begin());
-        icon = {static_cast<BuiltinIcon>(index), kRoles[index], std::nullopt};
+        if (reset) {
+            icon = {static_cast<BuiltinIcon>(index), kRoles[index], std::nullopt};
+        } else {
+            icon.symbol = static_cast<BuiltinIcon>(index);
+            icon.role = kRoles[index];
+        }
+        return {};
+    };
+    if (const auto* builtin = object->find("builtin")) {
+        if (object->find("font") || object->find("glyph") || object->find("fallback"))
+            return Error{0, "builtin cannot be combined with font, glyph or fallback: " + id};
+        const auto status = set_symbol(*builtin, true);
+        if (!status) return status;
     }
+    if (const auto* font = object->find("font")) {
+        if (!font->as_string() || !valid_name(*font->as_string(), 128)) return Error{0, "Invalid font reference: " + id};
+        icon.font = *font->as_string();
+    }
+    if (const auto* glyph = object->find("glyph")) {
+        if (!glyph->as_string()) return Error{0, "glyph must be a Unicode string: " + id};
+        const auto parsed = codepoint(*glyph->as_string());
+        if (!parsed) return parsed.error();
+        icon.glyph = *parsed;
+    }
+    if (const auto* fallback = object->find("fallback")) {
+        if (icon.font.empty()) return Error{0, "fallback requires a custom font glyph: " + id};
+        const auto status = set_symbol(*fallback, false);
+        if (!status) return status;
+    }
+    if ((!icon.font.empty() && icon.glyph == 0) || (icon.font.empty() && icon.glyph != 0))
+        return Error{0, "Custom icon needs both font and glyph: " + id};
     if (const auto* color = object->find("color")) {
         const auto* name = color->as_string();
         if (!name) return Error{0, "Icon color must be a role or #RRGGBB: " + id};
@@ -93,8 +174,10 @@ Status rules(std::map<std::string, std::string, std::less<>>& target, const json
     return {};
 }
 Result<IconTheme> apply(IconTheme theme, const json::Object& root) {
+    theme.warnings.clear();
+    for (auto& [unused, icon] : theme.icons) icon.raster.reset();
     for (const auto& [key, value] : root)
-        if (key != "base" && key != "name" && key != "icons" && key != "file_names" &&
+        if (key != "base" && key != "name" && key != "icons" && key != "fonts" && key != "file_names" &&
             key != "extensions" && key != "folder_names" && key != "file" && key != "folder" && key != "folder_expanded")
             return Error{0, "Unknown icon theme section: " + key};
     if (const auto* base = root.find("base"); base && (!base->as_string() || *base->as_string() != "builtin"))
@@ -103,6 +186,10 @@ Result<IconTheme> apply(IconTheme theme, const json::Object& root) {
         if (!name->as_string() || !valid_name(*name->as_string(), 128))
             return Error{0, "Icon theme name must be a non-empty single-line string"};
         theme.name = *name->as_string();
+    }
+    if (const auto* fonts = root.find("fonts")) {
+        const auto status = font_definitions(theme, *fonts);
+        if (!status) return status.error();
     }
     if (const auto* icons = root.find("icons")) {
         const auto* entries = icons->as_object();
@@ -129,6 +216,9 @@ Result<IconTheme> apply(IconTheme theme, const json::Object& root) {
         else if (key == std::string_view("folder")) theme.folder = *value->as_string();
         else theme.folder_expanded = *value->as_string();
     }
+    for (const auto& [id, icon] : theme.icons)
+        if (!icon.font.empty() && !theme.fonts.contains(icon.font))
+            return Error{0, "Unknown icon font: " + icon.font + " (" + id + ")"};
     for (const auto* map : {&theme.file_names, &theme.extensions, &theme.folder_names})
         for (const auto& [unused, id] : *map)
             if (!theme.icons.contains(id)) return Error{0, "Unknown icon reference: " + id};
@@ -156,6 +246,15 @@ Result<IconTheme> parse_icon_theme(std::string_view text) {
     if (!root) return root.error();
     if (!root->as_object()) return Error{0, "Icon theme must be an object"};
     return apply(builtin_icon_theme(), *root->as_object());
+}
+Result<IconTheme> override_icon_theme(const IconTheme& base, const json::Value& overrides) {
+    const auto* root = overrides.as_object();
+    if (!root) return Error{0, "icon_theme_overrides must be an object"};
+    if (root->find("base") || root->find("name")) return Error{0, "icon_theme_overrides cannot change base or name"};
+    const auto text = json::write(overrides, {.indent = 0});
+    if (text.size() > std::size_t{256} * 1024 || !utf8::is_valid(text))
+        return Error{0, "icon_theme_overrides must be UTF-8 and no larger than 256 KiB"};
+    return apply(base, *root);
 }
 std::optional<FileIcon> IconTheme::icon_for(std::string_view filename, bool directory, bool expanded) const {
     if (!enabled) return std::nullopt;

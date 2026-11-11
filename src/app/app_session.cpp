@@ -299,6 +299,7 @@ void EditorApp::reload_font() {
     quick_->input().controller().invalidate_layout();
     layout_->menu_bar().layout();
     force_redraw_ = true;
+    reload_themes();
 }
 
 void EditorApp::set_status(std::string text, bool error) {

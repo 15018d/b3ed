@@ -40,7 +40,8 @@ public:
     ThemeService& operator=(const ThemeService&) = delete;
     ThemeService(ThemeService&&) = delete;
     ThemeService& operator=(ThemeService&&) = delete;
-    std::uint64_t submit(std::string id, std::filesystem::path config_dir, std::string icons_id = "builtin");
+    std::uint64_t submit(std::string id, std::filesystem::path config_dir, std::string icons_id = "builtin",
+                         float icon_size = 15.0F, json::Value icon_overrides = json::Object{});
     std::optional<Ready> take();
 private:
     struct Job {
@@ -48,6 +49,8 @@ private:
         std::string id;
         std::filesystem::path config_dir;
         std::string icons_id;
+        float icon_size;
+        json::Value icon_overrides;
     };
     void run(const std::stop_token& stop);
     std::function<void()> wake_;

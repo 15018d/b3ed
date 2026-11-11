@@ -279,3 +279,12 @@ TEST_CASE("settings: file icon theme is a user preference") {
     CHECK(settings.get_string("icon_theme") == "none");
     CHECK(has_diag(settings, R"("icon_theme" can only be set in your user settings.json)"));
 }
+
+TEST_CASE("settings: icon theme overrides remain user-only") {
+    Settings settings(builtin_schema());
+    REQUIRE(settings.set_layer_text(Layer::kUser, R"({"icon_theme_overrides":{"file":"source"}})", "user"));
+    REQUIRE(settings.set_layer_text(Layer::kProject, R"({"icon_theme_overrides":{"file":"image"}})", "project"));
+    REQUIRE(settings.get("icon_theme_overrides").as_object());
+    CHECK(*settings.get("icon_theme_overrides").as_object()->find("file")->as_string() == "source");
+    CHECK(has_diag(settings, R"("icon_theme_overrides" can only be set in your user settings.json)"));
+}

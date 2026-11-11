@@ -37,19 +37,32 @@ const GlyphCache::Entry& GlyphCache::get(const Font& font, std::uint32_t glyph, 
     const Key key{font.id(), glyph, static_cast<std::uint32_t>(subpixel_bin)};
     if (const auto it = entries_.find(key); it != entries_.end()) return it->second;
 
-    const GlyphBitmap bm = font.rasterize(glyph, subpixel_bin);
-    Entry e{{}, bm.left, bm.top};
-    if (bm.width > 0) {
-        if (!place(bm.width, bm.height, e.rect)) {
+    return insert(key, font.rasterize(glyph, subpixel_bin));
+}
+
+const GlyphCache::Entry& GlyphCache::insert(const Key& key, const GlyphBitmap& bitmap) {
+    Entry e{};
+    e.left = bitmap.left;
+    e.top = bitmap.top;
+    if (bitmap.width > 0) {
+        if (!place(bitmap.width, bitmap.height, e.rect)) {
             // Атлас полон: сбрасываем кеш. Глифы текущего кадра, уже отправленные в
             // пакет, ссылаются на старые места — поэтому сначала дорисуем их.
             renderer_->flush();
             reset();
-            if (!place(bm.width, bm.height, e.rect)) e.rect = {};  // глиф больше атласа
+            if (!place(bitmap.width, bitmap.height, e.rect)) e.rect = {};  // глиф больше атласа
         }
-        if (e.rect.w > 0) renderer_->upload_mask(e.rect, bm.pixels);
+        if (e.rect.w > 0) renderer_->upload_mask(e.rect, bitmap.pixels);
     }
     return entries_.emplace(key, e).first->second;
+}
+
+void GlyphCache::draw_bitmap(std::uint32_t resource, std::uint32_t glyph, const GlyphBitmap& bitmap,
+                              const Rect& destination, Color color) {
+    const Key key{resource, glyph, 0};
+    const auto it = entries_.find(key);
+    const Entry& entry = it != entries_.end() ? it->second : insert(key, bitmap);
+    if (entry.rect.w > 0) renderer_->draw_mask(destination, entry.rect, color);
 }
 
 void GlyphCache::draw_glyph(const Font& font, std::uint32_t glyph, float x, float baseline, float y_offset,

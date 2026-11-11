@@ -19,6 +19,10 @@ const SettingsSchema& builtin_schema() {
                .description = "Project tree file icons: builtin, none, or a JSON path relative to your settings directory.\n"
                               "Custom themes in icon_themes/*.json appear in Preferences > File Icon Theme. User settings only.",
                .user_only = true});
+        s.add({.key = "icon_theme_overrides", .default_value = json::Object{},
+               .description = "User overrides on top of the selected icon theme: fonts, icons and file/folder rules.\n"
+                              "Font paths in overrides are relative to your settings directory. Ignored when icon_theme is none.",
+               .user_only = true});
         // ---- шрифт и отображение
         s.add({.key = "font_face",
                .default_value = "monospace",
