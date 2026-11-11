@@ -165,8 +165,13 @@ Preferences > Color Theme File открывает выбранный JSON. Дл�
 ### Подсветка синтаксиса
 
 tree-sitter, разбор в фоне (ввод не ждёт даже в огромных файлах): C, C++, Python, JavaScript,
-JSON, Rust, Bash, Go. Язык — по расширению, имени файла или shebang; View > Set Syntax —
+TypeScript, TSX, JSON, Rust, Bash, Go. Язык — по расширению, имени файла или shebang; View > Set Syntax —
 вручную; свои сопоставления — `"file_associations": { "*.h": "cpp" }`.
+
+TypeScript распознаёт `.ts`, `.mts`, `.cts` и объявления вроде `types.d.ts`.
+У `.tsx` отдельная грамматика: типы TypeScript, JSX-теги, атрибуты и выражения внутри JSX.
+Id для языковых настроек — `typescript` и `tsx` (например, `"[tsx]": { "tab_size": 2 }`),
+области для контекста `selector` — `source.ts` и `source.tsx`.
 
 ### Поиск
 
@@ -213,7 +218,9 @@ JSON, Rust, Bash, Go. Язык — по расширению, имени фай�
 
 Если языковой сервер установлен (есть в PATH), b3ed запускает его сам для файлов его языка:
 clangd (C/C++), pyright (Python), rust-analyzer, gopls, bash-language-server,
-typescript-language-server (JavaScript), vscode-json-language-server.
+typescript-language-server (JavaScript, TypeScript, TSX), vscode-json-language-server.
+TypeScript и TSX одного проекта используют общий сервер; для TSX отправляется
+протокольный `languageId: "typescriptreact"`. Устанавливать сервер и TypeScript нужно отдельно.
 
 - ошибки и предупреждения — волнистым подчёркиванием, счётчик — в строке состояния, сообщение
   под кареткой — там же; F8 / Shift+F8 — следующая/предыдущая проблема;

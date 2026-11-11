@@ -77,6 +77,88 @@ TEST_CASE("syntax: language detection") {
     CHECK_FALSE(l.detect("x.c", "", {{"*.c", "plain"}}));     // явное «без подсветки»
 }
 
+TEST_CASE("syntax: TypeScript file families and TSX use separate grammars") {
+    const auto& languages = Languages::builtin();
+    for (const auto path : {"main.ts", "module.mts", "module.cts", "types.d.ts", "types.d.mts", "SRC/MAIN.TS"})
+        CHECK(languages.detect(path, "") == "typescript");
+    CHECK(languages.detect("view.tsx", "") == "tsx");
+    CHECK(languages.detect("VIEW.TSX", "") == "tsx");
+    CHECK(languages.detect("view.jsx", "") == "javascript");
+    CHECK(languages.detect("view.tsx", "", {{"*.tsx", "typescript"}}) == "typescript");
+    CHECK_FALSE(languages.detect("main.ts", "", {{"*.ts", "plain"}}));
+    const auto* ts = Languages::builtin().get("typescript");
+    const auto* tsx = Languages::builtin().get("tsx");
+    REQUIRE(ts);
+    REQUIRE(tsx);
+    CHECK(ts->grammar() != tsx->grammar());
+    CHECK(ts->spec().scope == "source.ts");
+    CHECK(tsx->spec().scope == "source.tsx");
+}
+
+TEST_CASE("syntax: TypeScript types, parameters and incremental edits") {
+    Waiter waiter;
+    SyntaxService service([&] { waiter.notify(); });
+    auto doc = std::make_shared<Document>(
+        "interface Person { readonly name: string; }\n"
+        "type Maybe<T> = T | undefined;\n"
+        "function greet(person: Person, suffix?: string): string {\n"
+        "  return person.name + \"hello\"; // greeting\n"
+        "}\nconst count = <number>input;\n"
+        "const config = {name: \"Ada\"} satisfies Person;\n", LineEnding::LF);
+    const auto* language = Languages::builtin().get("typescript");
+    REQUIRE(language);
+    Highlighter highlighter(service, *language, doc);
+    REQUIRE(waiter.until_ready(highlighter));
+    for (const auto token : {"interface", "readonly", "type", "return", "satisfies"})
+        CHECK(style_at(highlighter, *doc, pos(*doc, token)) == Style::kKeyword);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "Person")) == Style::kType);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "string")) == Style::kTypeBuiltin);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "<number>") + 1) == Style::kTypeBuiltin);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "greet")) == Style::kFunction);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "person:")) == Style::kParameter);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "suffix?")) == Style::kParameter);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "\"hello\"")) == Style::kString);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "// greeting")) == Style::kComment);
+
+    const auto start = pos(*doc, "<number>");
+    REQUIRE(doc->erase(start, 8));
+    REQUIRE(doc->insert(start, "\"edited\" + "));
+    REQUIRE(waiter.until_ready(highlighter));
+    CHECK(style_at(highlighter, *doc, start) == Style::kString);
+    REQUIRE(doc->undo());
+    REQUIRE(doc->undo());
+    REQUIRE(waiter.until_ready(highlighter));
+    CHECK(style_at(highlighter, *doc, start + 1) == Style::kTypeBuiltin);
+}
+
+TEST_CASE("syntax: TSX combines JSX markup, expressions and type annotations") {
+    Waiter waiter;
+    SyntaxService service([&] { waiter.notify(); });
+    auto doc = std::make_shared<Document>(
+        "interface Props { title: string; }\n"
+        "const View = (props: Props) => <section className=\"card\">\n"
+        "  <span>{props.title + 42}</span><input disabled />\n"
+        "</section>;\n", LineEnding::LF);
+    const auto* language = Languages::builtin().get("tsx");
+    REQUIRE(language);
+    Highlighter highlighter(service, *language, doc);
+    REQUIRE(waiter.until_ready(highlighter));
+    CHECK(style_at(highlighter, *doc, pos(*doc, "interface")) == Style::kKeyword);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "Props")) == Style::kType);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "string")) == Style::kTypeBuiltin);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "props:")) == Style::kParameter);
+    for (const auto token : {"section", "span", "input"})
+        CHECK(style_at(highlighter, *doc, pos(*doc, token)) == Style::kTag);
+    for (const auto token : {"className", "disabled"})
+        CHECK(style_at(highlighter, *doc, pos(*doc, token)) == Style::kAttribute);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "\"card\"")) == Style::kString);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "42")) == Style::kNumber);
+    REQUIRE(doc->insert(pos(*doc, "42"), "7 + "));
+    REQUIRE(waiter.until_ready(highlighter));
+    CHECK(style_at(highlighter, *doc, pos(*doc, "7 + ")) == Style::kNumber);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "</section>") + 2) == Style::kTag);
+}
+
 TEST_CASE("syntax: C++ highlighting, nested captures, predicates, edits before reparse") {
     Waiter waiter;
     SyntaxService service([&] { waiter.notify(); });

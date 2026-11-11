@@ -121,6 +121,29 @@ TEST_CASE("lsp: server configuration") {
     CHECK(find_root(*server_for(servers, "zig"), file, std::nullopt) == file.parent_path());
 }
 
+TEST_CASE("lsp: TypeScript and TSX share a server with distinct protocol language ids") {
+    std::vector<std::string> diagnostics;
+    const auto config = json::parse(R"({"typescript-language-server":{"command":["custom-ts-server","--stdio"]}})");
+    REQUIRE(config);
+    const auto servers = configured_servers(*config, diagnostics);
+    CHECK(diagnostics.empty());
+    const auto* ts = server_for(servers, "typescript");
+    const auto* tsx = server_for(servers, "tsx");
+    REQUIRE(ts);
+    REQUIRE(tsx);
+    CHECK(ts == tsx);
+    CHECK(ts == server_for(servers, "javascript"));
+    CHECK(ts->command == std::vector<std::string>{"custom-ts-server", "--stdio"});
+    CHECK(lsp_language_id(*ts, "typescript") == "typescript");
+    CHECK(lsp_language_id(*tsx, "tsx") == "typescriptreact");
+    CHECK(lsp_language_id(*ts, "javascript") == "javascript");
+    const auto disabled = json::parse(R"({"typescript-language-server":false})");
+    REQUIRE(disabled);
+    const auto remaining = configured_servers(*disabled, diagnostics);
+    CHECK_FALSE(server_for(remaining, "typescript"));
+    CHECK_FALSE(server_for(remaining, "tsx"));
+}
+
 namespace {
 
 // Поддельный сервер в памяти: отвечает синхронно, прямо из send().

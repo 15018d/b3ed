@@ -453,5 +453,6 @@ bash "$HERE/terminal.sh" "$B3ED" || failed=1
 bash "$HERE/themes.sh" "$B3ED" || failed=1
 bash "$HERE/file_icons.sh" "$B3ED" || failed=1
 bash "$HERE/icon_fonts.sh" "$B3ED" || failed=1
+bash "$HERE/typescript.sh" "$B3ED" || failed=1
 
 exit $failed

@@ -147,7 +147,7 @@ const SettingsSchema& builtin_schema() {
         s.add({.key = "file_associations",
                .default_value = json::Object{},
                .description = "File name patterns to languages, e.g. { \"*.h\": \"cpp\", \"*.conf\": \"bash\" }.\n"
-                              "Language ids: c, cpp, python, javascript, json, rust, bash, go; \"plain\" — no highlighting."});
+                              "Language ids: c, cpp, python, javascript, typescript, tsx, json, rust, bash, go; \"plain\" — no highlighting.",});
 
         // ---- проект и интерфейс
         s.add({.key = "folder_exclude_patterns",

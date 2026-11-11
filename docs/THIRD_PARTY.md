@@ -11,7 +11,8 @@ GUI — [cmake/DependenciesGui.cmake](../cmake/DependenciesGui.cmake) (толь�
 | [SDL3](https://github.com/libsdl-org/SDL) | 3.4.18 | Zlib | `b3ed_window`: окно, ввод, OpenGL-контекст | архив + SHA-256; подпись GPG проверена |
 | [FreeType](https://freetype.org) | 2.15.0 | FTL (BSD-подобная) / GPLv2 | `b3ed_render`: растеризация глифов | архив + SHA-256; подпись GPG проверена |
 | [HarfBuzz](https://github.com/harfbuzz/harfbuzz) | 14.6.0 | MIT | `b3ed_render`: шейпинг текста | архив + SHA-256 (релизы не подписываются) |
-| [tree-sitter](https://github.com/tree-sitter/tree-sitter) (рантайм) | 0.25.10 | MIT | `b3ed_syntax`: разбор для подсветки | архив тега + SHA-256 |
+| [tree-sitter](https://github.com/tree-sitter/tree-sitter) (рантайм) | 0.25.10 + локальный ref_count-патч | MIT | `b3ed_syntax`: разбор для подсветки | архив тега + SHA-256, исправленная копия при конфигурации |
+| [tree-sitter TypeScript/TSX](https://github.com/tree-sitter/tree-sitter-typescript/releases/tag/v0.23.2) | 0.23.2 | MIT | `b3ed_syntax`: парсеры TS и TSX, запросы типов поверх JS/JSX | один архив тега + SHA-256; GPG-подпись коммита проверена |
 | Грамматики tree-sitter: [C](https://github.com/tree-sitter/tree-sitter-c) 0.24.1, [C++](https://github.com/tree-sitter/tree-sitter-cpp) 0.23.4, [Python](https://github.com/tree-sitter/tree-sitter-python) 0.23.6, [JavaScript](https://github.com/tree-sitter/tree-sitter-javascript) 0.23.1, [JSON](https://github.com/tree-sitter/tree-sitter-json) 0.24.8, [Rust](https://github.com/tree-sitter/tree-sitter-rust) 0.24.0, [Bash](https://github.com/tree-sitter/tree-sitter-bash) 0.23.3, [Go](https://github.com/tree-sitter/tree-sitter-go) 0.23.4 | см. слева | MIT | `b3ed_syntax`: парсеры и запросы `queries/highlights.scm` | архивы тегов + SHA-256 |
 | [libvterm](https://www.leonerd.org.uk/code/libvterm/) | 0.3.3 + локальный bounds-патч | MIT | `b3ed_terminal`: VT-парсер и экран | официальный архив + SHA-256, исправленная копия parser.c при конфигурации |
 | [Font Awesome Free Solid](https://github.com/FortAwesome/Font-Awesome/tree/6.7.2) | 6.7.2 | SIL OFL 1.1 (TTF) | `b3ed_ui`: встроенные значки дерева, общий атлас глифов | оригинальный TTF в `resources/fonts`, SHA-256 при конфигурации |
@@ -34,12 +35,32 @@ tree-sitter, libvterm (`docs/LIBVTERM-LICENSE.txt`), грамматик и Font 
 | freetype-2.15.0 | Werner Lemberg, `E306 7470 7856 409F F194 8010 BE6C 3AAC 63AD 8E3F` | этим ключом подписаны все релизы с 2.12.1 (2022); до этого — его же ключом `58E0 C111…` |
 | harfbuzz-14.6.0 | — | проект не подписывает релизы; только TLS GitHub + фиксированный SHA-256 |
 | tree-sitter и грамматики | — | релизы не подписываются; архивы тегов GitHub (стабильны) + фиксированный SHA-256 |
+| tree-sitter-typescript 0.23.2 | Amaan Qureshi, `FCC1 3F47 A690 0D64 239F F13B E678 90AD C422 7273` | подпись коммита `f975a621f4e7f532fe322e13c4f79495e0a7b2e7`, на который указывает тег, проверена GPG; ключ опубликован в [профиле сопровождающего](https://github.com/amaanq.gpg) |
+
+У архива TypeScript/TSX нет отдельной подписи: SHA-256 закрепляет скачанный архив,
+GPG-проверка относится к коммиту тега, а не к байтам архива.
 
 ## Как обновить зависимость
 
 1. Скачать новый архив релиза и проверить его подпись ключом из `SECURITY.md` проекта.
 2. Обновить `URL` и `URL_HASH` в `cmake/Dependencies.cmake` (`sha256sum <архив>`).
 3. Обновить таблицу выше.
+
+## tree-sitter: счётчики общих поддеревьев
+
+Рантайм 0.25.10 меняет `ref_count` атомарно, но проверки читают его как `volatile`,
+а `ts_subtree_clone` копирует счётчик общим `memcpy`. При изменении, клонировании
+и удалении копий дерева в разных потоках это даёт гонки данных. Копии деревьев
+используются согласно [контракту API](https://tree-sitter.github.io/tree-sitter/using-parsers/3-advanced-parsing.html#concurrency);
+гонку выявил TSan в новом тесте TypeScript с быстрыми правками и undo.
+
+[cmake/PatchTreeSitter.cmake](../cmake/PatchTreeSitter.cmake) собирает отдельную копию
+рантайма: сравнения счётчика используют атомарную загрузку, клонирование копирует
+байты до/после счётчика, а новый счётчик, как и раньше, устанавливается в 1.
+Представление структур, API и версия грамматик сохраняются. Это позволяет разбирать
+копии в фоне без общей блокировки парсера и UI. Исходники FetchContent не изменяются;
+при изменении ожидаемых участков конфигурация останавливается для пересмотра патча.
+Проверяются юнит-тесты и повторные прогоны подсветки под TSan.
 
 ## libvterm: ограничения парсера
 

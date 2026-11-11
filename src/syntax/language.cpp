@@ -23,6 +23,8 @@ const TSLanguage* tree_sitter_json();
 const TSLanguage* tree_sitter_rust();
 const TSLanguage* tree_sitter_bash();
 const TSLanguage* tree_sitter_go();
+const TSLanguage* tree_sitter_typescript();
+const TSLanguage* tree_sitter_tsx();
 }
 
 // Запросы подсветки из репозиториев грамматик (встраиваются при сборке).
@@ -37,6 +39,7 @@ extern const std::string_view query_json_highlights;
 extern const std::string_view query_rust_highlights;
 extern const std::string_view query_bash_highlights;
 extern const std::string_view query_go_highlights;
+extern const std::string_view query_typescript_highlights;
 }  // namespace b3ed::embedded
 
 namespace b3ed::syntax {
@@ -187,6 +190,11 @@ Languages::Languages() {
          tree_sitter_python, {query_python_highlights}},
         {"javascript", "JavaScript", "source.js", {"js", "mjs", "cjs", "jsx"}, {}, {"node", "nodejs"}, tree_sitter_javascript,
          {query_javascript_highlights, query_javascript_jsx, query_javascript_params}},
+        // Базовые захваты JS идут первыми, уточнения типов и параметров TS — последними.
+        {"typescript", "TypeScript", "source.ts", {"ts", "mts", "cts"}, {}, {}, tree_sitter_typescript,
+         {query_javascript_highlights, query_typescript_highlights},},
+        {"tsx", "TypeScript (TSX)", "source.tsx", {"tsx"}, {}, {}, tree_sitter_tsx,
+         {query_javascript_highlights, query_javascript_jsx, query_typescript_highlights},},
         {"json", "JSON", "source.json", {"json", "jsonc", "json5", "geojson"}, {".clang-format-ignore"}, {}, tree_sitter_json,
          {query_json_highlights}},
         {"rust", "Rust", "source.rust", {"rs"}, {}, {}, tree_sitter_rust, {query_rust_highlights}},
