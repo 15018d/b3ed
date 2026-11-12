@@ -11,10 +11,17 @@
 #include <mutex>
 #include <thread>
 #include <optional>
+#include <map>
+#include <chrono>
 #include "core/piece_tree.hpp"
 #include "plugins/manifest.hpp"
 
 namespace b3ed::plugins {
+class HostSession;
+struct CancellationState {
+    std::atomic<bool> cancelled{false};
+    std::int64_t version = 0;
+};
 struct Context {
     json::Value metadata = json::Object{};
     std::optional<TextSnapshot> text;
@@ -29,6 +36,9 @@ struct Update {
     int depth = 0;
     bool stopped = false;
     std::string focus;
+    std::shared_ptr<CancellationState> document;
+    std::shared_ptr<CancellationState> task;
+    bool automatic = false;
 };
 class Service {
 public:
@@ -40,14 +50,18 @@ public:
     Service& operator=(Service&&) = delete;
     std::uint64_t reload(std::filesystem::path root, std::vector<std::string> disabled);
     Status command(std::string plugin, std::string name, Context context, json::Value args, int depth = 0);
-    Status event(std::string name, Context context, int depth = 0);
+    Status event(std::string name, Context context, int depth = 0, json::Value args = json::Object{});
+    void invalidate_document(std::uint64_t buffer, std::int64_t version = -1);
+    void cancel_tasks();
     // Ответы UI имеют отдельную очередь: обычные команды не могут вытеснить освобождение callback.
     Status reply(std::string plugin, std::uint64_t generation, std::int64_t token,
-                 json::Value context, json::Value result, int depth, bool invoke = true, std::string focus = {});
+                 json::Value context, json::Value result, int depth, bool invoke = true, std::string focus = {},
+                 std::shared_ptr<CancellationState> document = {});
     std::deque<Update> take();
 private:
     struct Job {
         std::uint64_t generation = 0;
+        std::uint64_t task_generation = 0;
         std::string method;
         std::string plugin;
         std::string name;
@@ -57,10 +71,26 @@ private:
         std::int64_t token = 0;
         std::filesystem::path root;
         std::vector<std::string> disabled;
+        std::shared_ptr<CancellationState> document;
+        std::shared_ptr<CancellationState> task;
+        std::chrono::steady_clock::time_point started;
+        std::size_t steps = 0;
+        std::string task_error;
     };
+    struct Change { Job job; std::chrono::steady_clock::time_point due; };
     Status submit(Job job);
     void publish(Update update);
     void run(const std::stop_token& stop);
+    bool next_job(const std::stop_token& stop, Job& job);
+    void process(Job job, const std::stop_token& stop);
+    void process_callback(Job job, const std::stop_token& stop);
+    void process_tasks(const Job& source, const json::Value& result, const std::stop_token& stop);
+    Status ensure(const Manifest& manifest, std::uint64_t generation, const std::stop_token& stop);
+    std::shared_ptr<CancellationState> document_locked(const json::Value& context);
+    void invalidate_locked(std::uint64_t buffer, std::int64_t version);
+    void signal_locked();
+    static bool cancelled(const Job& job);
+    static Update update_for(const Job& job, std::string plugin);
     std::function<void()> wake_;
     std::filesystem::path executable_;
     std::atomic<std::uint64_t> generation_{0};
@@ -69,6 +99,15 @@ private:
     std::deque<Job> pending_;
     std::deque<Job> replies_;
     std::deque<Update> ready_;
+    std::deque<Job> closed_;
+    std::deque<Job> tasks_;
+    std::map<std::uint64_t, Change> changes_;
+    std::map<std::uint64_t, std::shared_ptr<CancellationState>> documents_;
+    std::shared_ptr<CancellationState> active_task_;
+    std::uint64_t wake_serial_ = 0;
+    std::uint64_t task_generation_ = 0;
+    std::shared_ptr<const Catalog> catalog_;
+    std::map<std::string, std::unique_ptr<HostSession>, std::less<>> sessions_;
     std::jthread worker_;
 };
 }  // namespace b3ed::plugins

@@ -262,6 +262,8 @@ private:
     void show_plugin_log();
     plugins::Context plugin_context(Buffer* buffer = nullptr);
     void plugin_event(std::string name, Buffer* buffer);
+    void plugin_document_changed(std::uint64_t buffer, const DocumentChange& change);
+    void poll_plugin_changes();
     struct PluginPick;
     std::string plugin_focus_context() const;
     std::string plugin_widget_focus_context(ui::Widget* focus) const;
@@ -704,6 +706,15 @@ private:
     std::shared_ptr<PluginPick> plugin_pick_;
     plugins::PanelStore plugin_panels_;
     plugins::DecorationStore plugin_decorations_;
+    struct PluginChange {
+        std::uint64_t previous = 0;
+        std::uint64_t version = 0;
+        std::int64_t count = 0;
+        std::string cause;
+        int depth = 0;
+    };
+    std::map<std::uint64_t, PluginChange> plugin_changes_;
+    std::map<std::uint64_t, Connection> plugin_changed_connections_;
     std::optional<plugins::PanelStore::Key> active_plugin_panel_;
     std::optional<plugins::PanelStore::Key> displayed_plugin_panel_;
     std::string plugin_log_;

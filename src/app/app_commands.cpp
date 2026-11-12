@@ -147,6 +147,7 @@ void EditorApp::register_view_commands() {
 
 void EditorApp::register_preference_commands() {
     add_command("plugins.reload", [this] { reload_plugins(); });
+    add_command("plugins.cancel_tasks", [this] { if (plugins_) plugins_->cancel_tasks(); plugin_changes_.clear(); set_status("Plugin tasks cancelled", false); });
     add_command("plugins.show_log", [this] { show_plugin_log(); });
     add_command("plugins.show_panel", [this] { select_plugin_panel(); });
     add_command("plugins.hide_panel", [this] { hide_plugin_panel(); });

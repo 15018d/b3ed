@@ -47,6 +47,7 @@ plugins::Context EditorApp::plugin_context(Buffer* buffer) {
     result.set("selections_truncated", view && view->controller().selections().size() > 1024);
     const bool readable = document.text().size() <= (std::size_t{1} << 20U);
     result.set("read_only", document.read_only() || !readable);
+    result.set("closed", false);
     return {std::move(result), readable ? std::optional(document.snapshot()) : std::nullopt, plugin_focus_context()};
 }
 void EditorApp::reload_plugins() {
@@ -54,6 +55,7 @@ void EditorApp::reload_plugins() {
     cancel_plugin_pick("reload", false);
     clear_plugin_panels();
     plugin_decorations_.clear();
+    plugin_changes_.clear();
     plugin_reload_depth_ = plugin_depth_;
     for (const auto& name : plugin_commands_) registry_.remove(name);
     plugin_commands_.clear(); plugin_catalog_.reset();
@@ -96,17 +98,51 @@ void EditorApp::show_plugin_log() {
     open_view(buffer);
 }
 void EditorApp::plugin_event(std::string name, Buffer* buffer) {
+    if (name == "document_closed" && buffer && plugins_) {
+        plugins_->invalidate_document(buffer->id()); plugin_changes_.erase(buffer->id());
+    }
     if (!plugins_ || !plugin_catalog_ || plugin_startup_pending_ || plugin_catalog_->plugins.empty()) return;
     if (std::ranges::none_of(plugin_catalog_->plugins, [&](const auto& plugin) {
         return std::ranges::find(plugin.events, name) != plugin.events.end();
     })) return;
-    if (const auto status = plugins_->event(std::move(name), plugin_context(buffer), plugin_depth_); !status)
+    auto context = plugin_context(buffer);
+    if (name == "document_closed" && context.metadata.as_object()) {
+        context.text.reset(); context.metadata.as_object()->set("closed", true); context.metadata.as_object()->set("read_only", true);
+    }
+    if (const auto status = plugins_->event(std::move(name), std::move(context), plugin_depth_); !status)
         plugin_log(status.error().message, true);
+}
+void EditorApp::plugin_document_changed(std::uint64_t buffer, const DocumentChange& change) {
+    if (!plugins_ || !plugin_catalog_ || plugin_catalog_->plugins.empty()) return;
+    plugins_->invalidate_document(buffer, static_cast<std::int64_t>(change.version));
+    if (plugin_startup_pending_ || std::ranges::none_of(plugin_catalog_->plugins, [](const auto& plugin) {
+        return std::ranges::find(plugin.events, "document_changed") != plugin.events.end();
+    })) return;
+    const char* cause = "edit";
+    if (change.cause == ChangeCause::Undo) cause = "undo";
+    if (change.cause == ChangeCause::Redo) cause = "redo";
+    auto [entry, inserted] = plugin_changes_.try_emplace(buffer);
+    auto& pending = entry->second;
+    if (inserted) { pending.previous = change.version - 1; pending.cause = cause; }
+    else if (pending.cause != cause) { pending.cause = "mixed"; }
+    pending.version = change.version; pending.count = std::min(pending.count + 1, std::int64_t{1000000000}); pending.depth = plugin_depth_;
+}
+void EditorApp::poll_plugin_changes() {
+    const auto changes = std::exchange(plugin_changes_, {});
+    for (const auto& [id, change] : changes) {
+        auto* buffer = workspace_.find(id);
+        if (!buffer || !plugins_ || plugin_startup_pending_) continue;
+        json::Object args; args.set("previous_version", static_cast<std::int64_t>(change.previous));
+        args.set("version", static_cast<std::int64_t>(change.version)); args.set("cause", change.cause); args.set("count", change.count);
+        const auto status = plugins_->event("document_changed", plugin_context(buffer), change.depth, std::move(args));
+        if (!status) plugin_log(status.error().message, true);
+    }
 }
 void EditorApp::poll_plugins() {
     poll_plugin_pick();
     for (const auto& update : plugins_->take()) {
         if (update.generation != plugin_generation_) continue;
+        if (update.automatic && !update.stopped && ((update.document && update.document->cancelled) || (update.task && update.task->cancelled))) continue;
         if (update.stopped) {
             cancel_plugin_pick("stopped", false, false, update.plugin);
             clear_plugin_panels(update.plugin);
@@ -147,6 +183,7 @@ void EditorApp::poll_plugins() {
             plugin_log(update.plugin + ": " + plan.error().message, true); continue;
         }
         auto& pick = plan->quick_pick;
+        // Запуски и отмена tasks уже обработаны сервисом; UI применяет остальные эффекты.
         if (!plan->decorations.empty()) {
             apply_plugin_decorations(update, plan->decorations);
             for (const auto& message : plan->logs) plugin_log(update.plugin + ": " + message);
@@ -199,7 +236,9 @@ void EditorApp::poll_plugins() {
             const auto views = views_of(*buffer);
             if (!views.empty()) before = views.front()->controller().selections();
             BufferEdit edit{buffer, static_cast<std::uint64_t>(integer(update.context, "version")), std::move(plan->edits), before};
+            const auto old_depth = std::exchange(plugin_depth_, update.depth + 1);
             const auto status = apply_edit_batch(std::span(&edit, 1));
+            plugin_depth_ = old_depth;
             if (!status) { plugin_log(update.plugin + ": " + status.error().message, true); continue; }
         }
         for (const auto& message : plan->logs) plugin_log(update.plugin + ": " + message);

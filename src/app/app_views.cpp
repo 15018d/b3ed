@@ -314,6 +314,9 @@ ui::EditorWidget& EditorApp::open_view(Buffer& b, std::optional<std::size_t> ind
             [this, id = b.id()](const DocumentChange& change) {
                 navigation_history_.rebase(id, change.changes, change.after);
             });
+    if (!plugin_changed_connections_.contains(b.id()))
+        plugin_changed_connections_[b.id()] = b.document().on_change().connect(
+            [this, id = b.id()](const DocumentChange& change) { plugin_document_changed(id, change); });
     buffer_of_[view] = &b;  // до add: группа сразу спросит заголовок вкладки
     group_->add(std::move(editor), index);
     attach_syntax(b);
@@ -410,11 +413,13 @@ void EditorApp::close_view(ui::EditorWidget& view, bool force) {
     if (last_view && !force &&
         !may_discard({b}, std::format("close:{}", b->id()), "app.close_file"))
         return;
+    if (last_view) plugin_event("document_closed", b);
     remove_view(view);
     if (last_view) {
         navigation_history_.set_path(b->id(), b->path());
         navigation_connections_.erase(b->id());
         saved_connections_.erase(b->id());
+        plugin_changed_connections_.erase(b->id());
         highlighters_.erase(b->id());
         syntax_override_.erase(b->id());
         languages_.erase(b->id());

@@ -76,7 +76,7 @@ std::string_view EditorApp::plugin_ui_context_error(const plugins::Update& sourc
 void EditorApp::reply_plugin_pick(const plugins::Update& source, std::int64_t token, json::Value answer, bool user, bool invoke) {
     if (source.generation != plugin_generation_) return;
     const auto status = plugins_->reply(source.plugin, source.generation, token, source.context,
-        std::move(answer), user ? 0 : source.depth + 1, invoke, source.focus);
+        std::move(answer), user ? 0 : source.depth + 1, invoke, source.focus, source.document);
     if (!status) plugin_log(source.plugin + ": " + status.error().message, true);
 }
 void EditorApp::reject_plugin_pick(const plugins::Update& source, std::int64_t token, std::string reason, bool invoke) {

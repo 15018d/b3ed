@@ -94,7 +94,8 @@ Result<Manifest> parse_manifest(std::string_view text) {
     if (!events) return events.error();
     if (!dependencies) return dependencies.error();
     for (const auto& event : *events)
-        if (event != "startup" && event != "document_opened" && event != "document_saved") return Error{0, "Unsupported plugin event: " + event};
+        if (event != "startup" && event != "document_opened" && event != "document_saved" &&
+            event != "document_changed" && event != "document_closed") return Error{0, "Unsupported plugin event: " + event};
     if (std::ranges::find(*dependencies, result.id) != dependencies->end()) return Error{0, "Plugin cannot depend on itself"};
     result.events = std::move(*events);
     result.dependencies = std::move(*dependencies);

@@ -149,6 +149,7 @@
     ] },
     { "id": "preferences", "caption": "Preferences", "children": [
         { "command": "plugins.reload" },
+        { "command": "plugins.cancel_tasks" },
         { "command": "plugins.show_log" },
         { "command": "plugins.show_panel" },
         { "command": "plugins.hide_panel" },

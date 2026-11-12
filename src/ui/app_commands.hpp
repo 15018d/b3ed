@@ -8,6 +8,7 @@
 
 #define B3ED_APP_COMMANDS(X)                                                                       \
     X(PluginsReload, "plugins.reload", "Plugins: Reload")                                         \
+    X(PluginsCancelTasks, "plugins.cancel_tasks", "Plugins: Cancel Tasks")                         \
     X(PluginsLog, "plugins.show_log", "Plugins: Show Log")                                        \
     X(PluginsShowPanel, "plugins.show_panel", "Plugins: Show Panel...")                            \
     X(PluginsHidePanel, "plugins.hide_panel", "Plugins: Hide Panel")                               \

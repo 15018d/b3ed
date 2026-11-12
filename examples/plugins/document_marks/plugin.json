@@ -3,6 +3,7 @@
     "id": "document_marks",
     "name": "Document Marks",
     "entry": "main.lua",
+    "events": ["document_opened", "document_changed", "document_closed"],
     "commands": [
         {"name": "mark", "title": "Highlight TODO and FIXME"},
         {"name": "clear", "title": "Clear Marks"}

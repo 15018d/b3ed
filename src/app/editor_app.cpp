@@ -291,6 +291,7 @@ void EditorApp::after_events() {
     update_sidebar();
     update_watches();
     update_title();
+    poll_plugin_changes();
     const ui::EditorController* active = active_editor();
     if (auto* w = dynamic_cast<ui::EditorWidget*>(host_->focus())) {
         const render::Rect c = w->caret_rect();

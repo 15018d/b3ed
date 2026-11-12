@@ -9,6 +9,7 @@
 #include "platform/fs.hpp"
 #include "platform/process.hpp"
 #include "core/utf8.hpp"
+#include "plugins/effects.hpp"
 
 namespace b3ed::plugins {
 namespace {
@@ -22,7 +23,8 @@ struct Channel {
     bool done = false;
     bool exited = false;
 };
-class Session {
+}  // namespace
+class HostSession {
 public:
     Status start(const std::filesystem::path& executable) {
         channel_ = std::make_shared<Channel>();
@@ -96,6 +98,7 @@ private:
     std::shared_ptr<Channel> channel_;
     std::unique_ptr<platform::Process> process_;
 };
+namespace {
 json::Value error_result(std::string message) {
     json::Object result; result.set("ok", false); result.set("error", std::move(message)); return result;
 }
@@ -103,164 +106,319 @@ std::string result_error(const json::Value& result) {
     const auto* error = result.find("error");
     return error && error->as_string() ? *error->as_string() : "Plugin failed";
 }
+std::int64_t integer(const json::Value& value, std::string_view key) {
+    const auto* item = value.find(key); return item ? item->as_integer().value_or(0) : 0;
+}
+bool invalid(const std::shared_ptr<CancellationState>& state) { return state && state->cancelled; }
+bool discard(const Update& update) { return update.automatic && !update.stopped && (invalid(update.document) || invalid(update.task)); }
 }  // namespace
 Service::Service(std::function<void()> wake, std::filesystem::path executable)
     : wake_(std::move(wake)), executable_(std::move(executable)), worker_([this](const std::stop_token& stop) { run(stop); }) {}
 Service::~Service() { worker_.request_stop(); condition_.notify_all(); }
+void Service::signal_locked() { ++wake_serial_; condition_.notify_all(); }
+bool Service::cancelled(const Job& job) { return invalid(job.document) || invalid(job.task); }
+Update Service::update_for(const Job& job, std::string plugin) {
+    Update update; update.generation = job.generation; update.plugin = std::move(plugin);
+    update.context = job.context.metadata; update.depth = job.depth; update.focus = job.context.focus;
+    update.document = job.document; update.task = job.task;
+    update.automatic = job.method == "task_step" || job.method == "task_drop" ||
+        (job.method == "event" && job.name != "startup" && job.name != "document_closed");
+    return update;
+}
+std::shared_ptr<CancellationState> Service::document_locked(const json::Value& context) {
+    const auto id = integer(context, "buffer");
+    if (id <= 0) return {};
+    auto& current = documents_[static_cast<std::uint64_t>(id)];
+    const auto version = integer(context, "version");
+    if (!current) { current = std::make_shared<CancellationState>(); current->version = version; }
+    if (current->version == version) return current;
+    auto stale = std::make_shared<CancellationState>(); stale->version = version; stale->cancelled = true; return stale;
+}
+void Service::invalidate_locked(std::uint64_t buffer, std::int64_t version) {
+    const auto found = documents_.find(buffer);
+    if (found != documents_.end()) { found->second->cancelled = true; documents_.erase(found); }
+    if (version < 0) changes_.erase(buffer);
+    if (version >= 0) {
+        auto state = std::make_shared<CancellationState>(); state->version = version;
+        documents_[buffer] = std::move(state);
+    }
+}
+void Service::invalidate_document(std::uint64_t buffer, std::int64_t version) {
+    const std::scoped_lock lock(mutex_); invalidate_locked(buffer, version); signal_locked();
+}
+void Service::cancel_tasks() {
+    const std::scoped_lock lock(mutex_);
+    ++task_generation_;
+    for (const auto& job : tasks_) if (job.task) job.task->cancelled = true;
+    if (active_task_) active_task_->cancelled = true;
+    // Завершённый callback мог ждать доставки в UI.
+    for (const auto& update : ready_) if (update.task) update.task->cancelled = true;
+    signal_locked();
+}
 std::uint64_t Service::reload(std::filesystem::path root, std::vector<std::string> disabled) {
     const std::scoped_lock lock(mutex_);
     const auto generation = ++generation_;
-    pending_.clear(); replies_.clear(); ready_.clear();
+    for (auto& [unused, state] : documents_) state->cancelled = true;
+    documents_.clear(); pending_.clear(); replies_.clear(); closed_.clear(); changes_.clear(); tasks_.clear(); ready_.clear();
+    if (active_task_) active_task_->cancelled = true;
     Job job; job.generation = generation; job.method = "reload"; job.root = std::move(root); job.disabled = std::move(disabled);
-    pending_.push_back(std::move(job)); condition_.notify_all();
-    return generation;
+    pending_.push_back(std::move(job)); signal_locked(); return generation;
 }
 Status Service::submit(Job job) {
     const std::scoped_lock lock(mutex_);
     if (job.depth > 8) return Error{0, "Plugin command/event chain is too deep"};
     if (pending_.size() >= 16) return Error{0, "Plugin job queue is full"};
-    job.generation = generation_;
-    pending_.push_back(std::move(job)); condition_.notify_one(); return {};
+    job.generation = generation_; job.task_generation = task_generation_; job.document = document_locked(job.context.metadata);
+    pending_.push_back(std::move(job)); signal_locked(); return {};
 }
 Status Service::command(std::string plugin, std::string name, Context context, json::Value args, int depth) {
     Job job; job.method = "command"; job.plugin = std::move(plugin); job.name = std::move(name);
-    job.context = std::move(context); job.args = std::move(args); job.depth = depth;
-    return submit(std::move(job));
+    job.context = std::move(context); job.args = std::move(args); job.depth = depth; return submit(std::move(job));
 }
-Status Service::event(std::string name, Context context, int depth) {
-    Job job; job.method = "event"; job.name = std::move(name); job.context = std::move(context); job.depth = depth;
-    return submit(std::move(job));
+Status Service::event(std::string name, Context context, int depth, json::Value args) {
+    Job job; job.method = "event"; job.name = std::move(name); job.context = std::move(context); job.depth = depth; job.args = std::move(args);
+    if (job.name != "document_changed" && job.name != "document_closed") return submit(std::move(job));
+    const std::scoped_lock lock(mutex_);
+    if (depth > 8) return Error{0, "Plugin command/event chain is too deep"};
+    const auto id = integer(job.context.metadata, "buffer");
+    if (id <= 0) return Error{0, "Document events require a source buffer"};
+    job.generation = generation_;
+    job.task_generation = task_generation_;
+    if (job.name == "document_closed") {
+        invalidate_locked(static_cast<std::uint64_t>(id), -1);
+        if (closed_.size() >= 128) return Error{0, "Plugin document close queue is full"};
+        if (job.context.metadata.as_object()) {
+            job.context.metadata.as_object()->erase("text");
+            job.context.metadata.as_object()->set("closed", true); job.context.metadata.as_object()->set("read_only", true);
+        }
+        job.context.text.reset(); closed_.push_back(std::move(job));
+    } else {
+        const auto buffer = static_cast<std::uint64_t>(id);
+        const auto state = documents_.find(buffer);
+        if (state == documents_.end() || state->second->version != integer(job.context.metadata, "version"))
+            invalidate_locked(buffer, integer(job.context.metadata, "version"));
+        const auto previous = changes_.find(buffer);
+        if (previous == changes_.end() && changes_.size() >= 64) return Error{0, "Plugin document change queue is full"};
+        if (previous != changes_.end() && job.args.as_object()) {
+            job.args.as_object()->set("previous_version", integer(previous->second.job.args, "previous_version"));
+            job.args.as_object()->set("count", std::min(std::int64_t{1000000000}, integer(previous->second.job.args, "count") + integer(job.args, "count")));
+            const auto* cause = job.args.find("cause"); const auto* old_cause = previous->second.job.args.find("cause");
+            if (cause && old_cause && *cause != *old_cause) job.args.as_object()->set("cause", "mixed");
+        }
+        job.document = document_locked(job.context.metadata);
+        changes_[buffer] = Change{std::move(job), std::chrono::steady_clock::now() + 75ms};
+    }
+    signal_locked(); return {};
 }
 Status Service::reply(std::string plugin, std::uint64_t generation, std::int64_t token,
-                      json::Value context, json::Value result, int depth, bool invoke, std::string focus) {
+                      json::Value context, json::Value result, int depth, bool invoke, std::string focus,
+                      std::shared_ptr<CancellationState> document) {
     const std::scoped_lock lock(mutex_);
     if (generation != generation_) return {};
     if (token <= 0) return Error{0, "Invalid plugin UI callback id"};
     if (replies_.size() >= 128) return Error{0, "Plugin UI reply queue is full"};
     Job job; job.generation = generation; job.plugin = std::move(plugin); job.token = token;
     job.method = invoke && depth <= 8 ? "ui_reply" : "ui_drop";
-    job.context.metadata = std::move(context); job.args = std::move(result); job.depth = depth;
-    job.context.focus = std::move(focus);
-    replies_.push_back(std::move(job)); condition_.notify_all();
+    job.context.metadata = std::move(context); job.args = std::move(result); job.depth = depth; job.context.focus = std::move(focus);
+    job.task_generation = task_generation_;
+    job.document = document ? std::move(document) : document_locked(job.context.metadata);
+    replies_.push_back(std::move(job)); signal_locked();
     if (depth > 8) return Error{0, "Plugin UI callback chain is too deep"};
     return {};
 }
 std::deque<Update> Service::take() {
     const std::scoped_lock lock(mutex_);
-    auto ready = std::exchange(ready_, {}); condition_.notify_all(); return ready;
+    auto ready = std::exchange(ready_, {});
+    std::erase_if(ready, discard); signal_locked(); return ready;
 }
 void Service::publish(Update update) {
     {
         std::unique_lock lock(mutex_);
-        if (!condition_.wait(lock, worker_.get_stop_token(), [&] { return ready_.size() < 64 || update.generation != generation_; })) return;
-        if (update.generation != generation_) return;
+        if (!condition_.wait(lock, worker_.get_stop_token(), [&] { return ready_.size() < 64 || update.generation != generation_ || discard(update); })) return;
+        if (update.generation != generation_ || discard(update)) return;
         ready_.push_back(std::move(update));
     }
     if (wake_) wake_();
 }
-void Service::run(const std::stop_token& stop) {
-    std::shared_ptr<const Catalog> catalog;
-    std::map<std::string, std::unique_ptr<Session>, std::less<>> sessions;
-    for (;;) {
-        Job job;
-        {
-            std::unique_lock lock(mutex_);
-            if (!condition_.wait(lock, stop, [&] { return !pending_.empty() || !replies_.empty(); })) return;
-            auto& queue = replies_.empty() ? pending_ : replies_;
-            job = std::move(queue.front()); queue.pop_front();
+bool Service::next_job(const std::stop_token& stop, Job& job) {
+    std::unique_lock lock(mutex_);
+    while (!stop.stop_requested()) {
+        const auto now = std::chrono::steady_clock::now();
+        const auto change = std::ranges::min_element(changes_, {}, [](const auto& entry) { return entry.second.due; });
+        const auto drop = std::ranges::find_if(tasks_, [&](const auto& task) { return cancelled(task) || now - task.started >= 30s || task.steps >= 4096; });
+        std::deque<Job>* queue = nullptr;
+        if (!replies_.empty()) { queue = &replies_; }
+        else if (!closed_.empty()) { queue = &closed_; }
+        else if (drop != tasks_.end()) {
+            job = std::move(*drop); tasks_.erase(drop); job.method = "task_drop";
+            if (!cancelled(job)) job.task_error = "Plugin task exceeded its scheduling budget";
+            return true;
+        } else if (!pending_.empty()) { queue = &pending_; }
+        else if (change != changes_.end() && change->second.due <= now) {
+            job = std::move(change->second.job); changes_.erase(change); return true;
+        } else if (!tasks_.empty()) { queue = &tasks_; }
+        if (queue) {
+            job = std::move(queue->front()); queue->pop_front(); active_task_ = job.task; return true;
         }
-        const auto cancelled = [&] { return stop.stop_requested() || generation_ != job.generation; };
-        if (cancelled()) continue;
-        if (job.method == "reload") {
-            sessions.clear();
-            catalog = std::make_shared<const Catalog>(discover(job.root, job.disabled));
-            Update update; update.generation = job.generation; update.catalog = catalog;
-            publish(std::move(update)); continue;
-        }
-        if (!catalog) continue;
-        if (job.method == "ui_reply" || job.method == "ui_drop") {
-            // Никогда не активировать новый хост ради старого callback.
-            const auto session = sessions.find(job.plugin);
-            if (session == sessions.end() || !session->second || !session->second->active || session->second->disabled) continue;
-            json::Object request; request.set("method", job.method); request.set("token", job.token);
-            request.set("context", job.context.metadata); request.set("args", job.args);
-            auto result = session->second->call(std::move(request), false, cancelled);
-            Update update; update.generation = job.generation; update.plugin = job.plugin;
-            update.context = std::move(job.context.metadata); update.depth = job.depth;
-            update.focus = std::move(job.context.focus);
-            if (!result) { session->second->disable(); update.result = error_result(result.error().message); }
-            else {
-                if (const auto* fatal = result->find("fatal"); fatal && fatal->as_bool() == true) session->second->disable();
-                update.result = std::move(*result);
-            }
-            update.stopped = session->second->disabled;
-            publish(std::move(update)); continue;
-        }
-        auto context = std::move(job.context.metadata);
-        if (job.context.text) {
-            // Снимок захвачен в UI за O(1); обход дерева и проверка текста — только здесь.
-            constexpr std::size_t kTextLimit = std::size_t{1} << 20U;
-            if (job.context.text->size() <= kTextLimit && context.as_object()) {
-                auto text = job.context.text->text();
-                if (utf8::is_valid(text)) context.as_object()->set("text", std::move(text));
-                else context.as_object()->set("read_only", true);
-            } else if (context.as_object()) { context.as_object()->set("read_only", true); }
-        }
-        std::function<Status(const Manifest&)> ensure = [&](const Manifest& manifest) -> Status {
-            if (cancelled()) return Error{0, "Plugin request cancelled"};
-            auto& session = sessions[manifest.id];
-            if (session && session->active) return {};
-            if (session && session->disabled) return Error{0, manifest.id + " is disabled until reload"};
-            for (const auto& dependency : manifest.dependencies) {
-                const auto item = std::ranges::find(catalog->plugins, dependency, &Manifest::id);
-                if (item == catalog->plugins.end()) return Error{0, "Missing plugin dependency"};
-                const auto status = ensure(*item);
-                if (!status) return status;
-            }
-            session = std::make_unique<Session>();
-            if (manifest.entry.empty()) { session->active = true; return {}; }  // без процесса, с кешем зависимостей
-            auto executable = executable_.empty() ? fs::executable_path() : Result<std::filesystem::path>(executable_);
-            if (!executable) { session->disable(); return executable.error(); }
-            auto started = session->start(*executable);
-            if (!started) { session->disable(); return started; }
-            json::Object request;
-            request.set("method", "activate"); request.set("manifest", manifest.source); request.set("root", fs::to_utf8(manifest.root));
-            auto result = session->call(std::move(request), true, cancelled);
-            if (!result || result->find("ok")->as_bool() != true) {
-                const auto message = result ? result_error(*result) : result.error().message;
-                session->disable(); return Error{0, message};
-            }
-            session->active = true;
-            Update update; update.generation = job.generation; update.plugin = manifest.id; update.result = std::move(*result);
-            publish(std::move(update)); return {};
-        };
-        for (const auto& manifest : catalog->plugins) {
-            const bool selected = job.method == "command" ? manifest.id == job.plugin
-                : std::ranges::find(manifest.events, job.name) != manifest.events.end();
-            if (!selected || cancelled()) continue;
-            Update update; update.generation = job.generation; update.plugin = manifest.id;
-            update.context = context; update.depth = job.depth;
-            update.focus = job.context.focus;
-            if (job.method == "command" && std::ranges::find(manifest.commands, job.name, &Command::name) == manifest.commands.end()) {
-                update.result = error_result("Unknown declared plugin command");
-                publish(std::move(update)); continue;
-            }
-            const auto active = ensure(manifest);
-            if (!active) { update.result = error_result(active.error().message); update.stopped = true; }
-            else {
-                json::Object request;
-                request.set("method", job.method); request.set("name", job.name); request.set("context", context); request.set("args", job.args);
-                auto result = sessions[manifest.id]->call(std::move(request), false, cancelled);
-                if (!result) { sessions[manifest.id]->disable(); update.result = error_result(result.error().message); }
-                else {
-                    const auto* fatal = result->find("fatal");
-                    if (fatal && fatal->as_bool() == true) sessions[manifest.id]->disable();
-                    update.result = std::move(*result);
-                }
-                update.stopped = sessions[manifest.id]->disabled;
-            }
-            publish(std::move(update));
+        const auto serial = wake_serial_;
+        if (change == changes_.end()) { condition_.wait(lock, stop, [&] { return wake_serial_ != serial; }); }
+        else {
+            const auto due = change->second.due;
+            condition_.wait_until(lock, stop, due, [&] { return wake_serial_ != serial; });
         }
     }
+    return false;
+}
+Status Service::ensure(const Manifest& manifest, std::uint64_t generation, const std::stop_token& stop) {
+    const auto obsolete = [&] { return stop.stop_requested() || generation_ != generation; };
+    if (obsolete()) return Error{0, "Plugin request cancelled"};
+    auto& session = sessions_[manifest.id];
+    if (session && session->active) return {};
+    if (session && session->disabled) return Error{0, manifest.id + " is disabled until reload"};
+    for (const auto& dependency : manifest.dependencies) {
+        const auto item = std::ranges::find(catalog_->plugins, dependency, &Manifest::id);
+        if (item == catalog_->plugins.end()) return Error{0, "Missing plugin dependency"};
+        const auto status = ensure(*item, generation, stop); if (!status) return status;
+    }
+    session = std::make_unique<HostSession>();
+    if (manifest.entry.empty()) { session->active = true; return {}; }
+    auto executable = executable_.empty() ? fs::executable_path() : Result<std::filesystem::path>(executable_);
+    if (!executable) { session->disable(); return executable.error(); }
+    auto started = session->start(*executable);
+    if (!started) { session->disable(); return started; }
+    json::Object request; request.set("method", "activate"); request.set("manifest", manifest.source); request.set("root", fs::to_utf8(manifest.root));
+    auto result = session->call(std::move(request), true, obsolete);
+    if (!result || result->find("ok")->as_bool() != true) {
+        const auto message = result ? result_error(*result) : result.error().message;
+        session->disable(); return Error{0, message};
+    }
+    session->active = true;
+    Update update; update.generation = generation; update.plugin = manifest.id; update.result = std::move(*result);
+    publish(std::move(update)); return {};
+}
+void Service::process_tasks(const Job& source, const json::Value& result, const std::stop_token& stop) {
+    const auto* text = source.context.metadata.find("text");
+    auto plan = plan_effects(result, text && text->as_string() ? std::string_view(*text->as_string()) : std::string_view{});
+    if (!plan || plan->tasks.empty()) return;
+    for (const auto& operation : plan->tasks) {
+        Job task = source; task.method = "task_step"; task.name = operation.id; task.token = operation.token;
+        task.depth = source.depth + 1; task.steps = 0; task.started = std::chrono::steady_clock::now();
+        task.context.text.reset(); task.task = std::make_shared<CancellationState>();
+        task.args = json::Object{};
+        bool admitted = false;
+        bool scheduling_cancelled = false;
+        {
+            const std::scoped_lock lock(mutex_);
+            std::erase_if(tasks_, [&](const auto& old) { return old.plugin == source.plugin && old.name == operation.id &&
+                integer(old.context.metadata, "buffer") == integer(source.context.metadata, "buffer"); });
+            const auto* closed = source.context.metadata.find("closed");
+            scheduling_cancelled = cancelled(source) || source.generation != generation_ || source.task_generation != task_generation_;
+            if (operation.token > 0 && integer(source.context.metadata, "buffer") > 0 && (!closed || closed->as_bool() != true) &&
+                !scheduling_cancelled && source.depth < 8 && tasks_.size() < 16) {
+                tasks_.push_back(std::move(task)); admitted = true; signal_locked();
+            }
+        }
+        if (operation.token <= 0 || admitted) continue;
+        const auto session = sessions_.find(source.plugin);
+        if (session == sessions_.end() || !session->second || !session->second->active || session->second->disabled) continue;
+        json::Object drop; drop.set("method", "task_drop"); drop.set("token", operation.token);
+        const auto dropped = session->second->call(std::move(drop), false, [&] { return stop.stop_requested() || source.generation != generation_; });
+        if (!dropped) session->second->disable();
+        if (!scheduling_cancelled || session->second->disabled) {
+            auto update = update_for(source, source.plugin); update.result = error_result("Plugin task queue is full or task chain is too deep");
+            update.stopped = session->second->disabled; publish(std::move(update));
+        }
+    }
+}
+void Service::process_callback(Job job, const std::stop_token& stop) {
+    const auto session = sessions_.find(job.plugin);
+    if (session == sessions_.end() || !session->second || !session->second->active || session->second->disabled) return;
+    if (job.method == "task_step" && cancelled(job)) job.method = "task_drop";
+    json::Object request; request.set("method", job.method); request.set("token", job.token);
+    if (job.method == "ui_reply" || job.method == "ui_drop") {
+        request.set("context", job.context.metadata); request.set("args", job.args);
+    }
+    auto result = session->second->call(std::move(request), false, [&] { return stop.stop_requested() || generation_ != job.generation; });
+    if (result) {
+        if (const auto* fatal = result->find("fatal"); fatal && fatal->as_bool() == true) session->second->disable();
+        if (!session->second->disabled && job.method == "task_step" && result->find("task_pending") && result->find("task_pending")->as_bool() == true) {
+            const auto* effects = result->find("effects");
+            if (result->find("ok")->as_bool() != true || !effects || !effects->as_array() || !effects->as_array()->empty()) {
+                result = Error{0, "Invalid task continuation"};
+            } else if (cancelled(job)) {
+                job.method = "task_drop"; process_callback(std::move(job), stop);
+                return;
+            } else {
+                ++job.steps; const std::scoped_lock lock(mutex_); tasks_.push_back(std::move(job)); signal_locked();
+                return;
+            }
+        }
+    }
+    auto update = update_for(job, job.plugin);
+    if (!result) { session->second->disable(); update.result = error_result(result.error().message); }
+    else {
+        if (!session->second->disabled) process_tasks(job, *result, stop);
+        update.result = std::move(*result);
+    }
+    update.stopped = session->second->disabled;
+    if (update.stopped) { const std::scoped_lock lock(mutex_); std::erase_if(tasks_, [&](const auto& task) { return task.plugin == job.plugin; }); }
+    if (job.method == "task_drop" && !update.stopped) {
+        if (job.task_error.empty()) return;
+        update.result = error_result(job.task_error);
+    }
+    publish(std::move(update));
+}
+void Service::process(Job job, const std::stop_token& stop) {
+    if (!catalog_) return;
+    if (job.method == "ui_reply" || job.method == "ui_drop" || job.method == "task_step" || job.method == "task_drop") {
+        process_callback(std::move(job), stop); return;
+    }
+    if (job.method == "event" && job.name != "startup" && cancelled(job)) return;
+    if (job.context.text && job.context.metadata.as_object()) {
+        if (job.context.text->size() <= (std::size_t{1} << 20U)) {
+            auto text = job.context.text->text();
+            if (utf8::is_valid(text)) job.context.metadata.as_object()->set("text", std::move(text));
+            else job.context.metadata.as_object()->set("read_only", true);
+        } else { job.context.metadata.as_object()->set("read_only", true); }
+        job.context.text.reset();
+    }
+    for (const auto& manifest : catalog_->plugins) {
+        if (job.method == "event" && job.name != "startup" && cancelled(job)) break;
+        const bool selected = job.method == "command" ? manifest.id == job.plugin
+            : std::ranges::find(manifest.events, job.name) != manifest.events.end();
+        if (!selected || stop.stop_requested() || generation_ != job.generation) continue;
+        auto update = update_for(job, manifest.id);
+        if (job.method == "command" && std::ranges::find(manifest.commands, job.name, &Command::name) == manifest.commands.end()) {
+            update.result = error_result("Unknown declared plugin command"); publish(std::move(update)); continue;
+        }
+        const auto active = ensure(manifest, job.generation, stop);
+        if (active && job.method == "event" && job.name != "startup" && cancelled(job)) continue;
+        if (!active) { update.result = error_result(active.error().message); update.stopped = true; }
+        else {
+            json::Object request; request.set("method", job.method); request.set("name", job.name);
+            request.set("context", job.context.metadata); request.set("args", job.args);
+            auto result = sessions_[manifest.id]->call(std::move(request), false, [&] { return stop.stop_requested() || generation_ != job.generation; });
+            if (!result) { sessions_[manifest.id]->disable(); update.result = error_result(result.error().message); }
+            else {
+                if (const auto* fatal = result->find("fatal"); fatal && fatal->as_bool() == true) sessions_[manifest.id]->disable();
+                Job source = job; source.plugin = manifest.id; process_tasks(source, *result, stop);
+                update.result = std::move(*result);
+            }
+            update.stopped = sessions_[manifest.id]->disabled;
+        }
+        if (update.stopped) { const std::scoped_lock lock(mutex_); std::erase_if(tasks_, [&](const auto& task) { return task.plugin == manifest.id; }); }
+        publish(std::move(update));
+    }
+}
+void Service::run(const std::stop_token& stop) {
+    Job job;
+    while (next_job(stop, job)) {
+        if (stop.stop_requested() || job.generation != generation_) continue;
+        if (job.method == "reload") {
+            sessions_.clear(); catalog_ = std::make_shared<const Catalog>(discover(job.root, job.disabled));
+            Update update; update.generation = job.generation; update.catalog = catalog_; publish(std::move(update));
+        } else { process(std::move(job), stop); }
+    }
+    sessions_.clear();
 }
 }  // namespace b3ed::plugins

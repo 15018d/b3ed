@@ -21,6 +21,7 @@
 #include "plugins/quick_pick.hpp"
 #include "plugins/panels.hpp"
 #include "plugins/decorations.hpp"
+#include "plugins/tasks.hpp"
 #include <limits>
 
 namespace b3ed::plugins {
@@ -71,6 +72,21 @@ struct Runtime::Impl {
     std::map<std::int64_t, int> callbacks;
     std::vector<std::int64_t> created_callbacks;
     std::int64_t next_callback = 0;
+    struct Task {
+        std::pair<std::int64_t, std::string> key;
+        int reference = LUA_NOREF;
+        lua_State* thread = nullptr;
+        bool started = false;
+        json::Value context;
+    };
+    std::map<std::int64_t, Task> tasks;
+    std::map<std::pair<std::int64_t, std::string>, std::int64_t> active_tasks;
+    std::vector<std::int64_t> created_tasks;
+    std::int64_t next_task = 0;
+    const json::Value* invocation_context = nullptr;
+    bool task_running = false;
+    Clock::time_point task_slice;
+    json::Value task_value;
 
     static Impl& self(lua_State* lua) { return **static_cast<Impl**>(lua_getextraspace(lua)); }
     // Lua требует realloc-совместимый аллокатор; владелец всех блоков — lua_State.
@@ -89,6 +105,10 @@ struct Runtime::Impl {
     static void hook(lua_State* lua, lua_Debug* debug) {
         (void)debug;
         auto& runtime = self(lua);
+        if (runtime.task_running && Clock::now() >= runtime.task_slice && lua_isyieldable(lua)) {
+            lua_yield(lua, 0);
+            return;
+        }
         if (Clock::now() >= runtime.deadline) {
             runtime.timed_out = true;
             luaL_error(lua, "Plugin exceeded its execution budget");
@@ -175,6 +195,7 @@ struct Runtime::Impl {
         return {};
     }
     void effect(lua_State* lua, json::Object value) {
+        if (task_running) luaL_error(lua, "Task work cannot request editor actions");
         if (activating && value.find("type") && *value.find("type")->as_string() != "log")
             luaL_error(lua, "Activation can register handlers and log; editor actions belong in a command or event");
         const auto type = *value.find("type")->as_string();
@@ -182,6 +203,7 @@ struct Runtime::Impl {
             if (name == "quick_pick") return 1;
             if (name == "panel" || name == "close_panel") return 2;
             if (name == "decorations" || name == "clear_decorations") return 3;
+            if (name == "start_task") return 4;
             return 0;
         };
         for (const auto& existing : effects) {
@@ -269,6 +291,154 @@ struct Runtime::Impl {
         json::Object effect; effect.set("type", clear ? "clear_decorations" : "decorations"); effect.set("options", std::move(options));
         runtime.effect(lua, std::move(effect)); return 0;
     }
+    std::int64_t task_buffer(lua_State* lua, bool closing_allowed) const {
+        const auto* id = invocation_context ? invocation_context->find("buffer") : nullptr;
+        const auto* closed = invocation_context ? invocation_context->find("closed") : nullptr;
+        const auto buffer = id && id->is_integer() ? id->as_integer().value_or(0) : 0;
+        if (buffer <= 0 ||
+            (!closing_allowed && closed && closed->as_bool() == true)) luaL_error(lua, "Tasks require an open source document");
+        return buffer;
+    }
+    static int start_task(lua_State* lua) {
+        auto& runtime = self(lua);
+        if (runtime.task_running) return luaL_error(lua, "Task work cannot start other tasks");
+        const auto buffer = runtime.task_buffer(lua, false);
+        runtime.conversion_bytes = 0;
+        std::set<const void*> ancestors; std::size_t nodes = 0;
+        const auto options = runtime.json_value(lua, 1, 0, nodes, ancestors);
+        const auto* id = options.find("id");
+        if (!options.as_object() || options.as_object()->size() != 1 || !id || !id->as_string() || !task_id_ok(*id->as_string()))
+            return luaL_error(lua, "start_task expects an id and two functions");
+        luaL_checktype(lua, 2, LUA_TFUNCTION); luaL_checktype(lua, 3, LUA_TFUNCTION);
+        if (runtime.created_tasks.size() >= 4 || runtime.next_task == std::numeric_limits<std::int64_t>::max())
+            return luaL_error(lua, "Too many task requests; at most four starts per invocation");
+        const auto token = ++runtime.next_task;
+        json::Object effect; effect.set("type", "start_task"); effect.set("id", *id->as_string()); effect.set("token", token);
+        runtime.effect(lua, std::move(effect));
+        // Один registry-корень удерживает и callback, и поток. Ошибка до luaL_ref
+        // оставляет только обычные объекты стека, которые уберёт GC.
+        lua_createtable(lua, 0, 2);
+        lua_pushvalue(lua, 3); lua_setfield(lua, -2, "callback");
+        auto* thread = lua_newthread(lua);
+        lua_pushvalue(lua, 2); lua_xmove(lua, thread, 1);
+        runtime.push(thread, *runtime.invocation_context);
+        lua_setfield(lua, -2, "thread");
+        const auto reference = luaL_ref(lua, LUA_REGISTRYINDEX);
+        runtime.tasks.emplace(token, Task{{buffer, *id->as_string()}, reference, thread, false, *runtime.invocation_context});
+        runtime.created_tasks.push_back(token);
+        return 0;
+    }
+    static int cancel_task(lua_State* lua) {
+        auto& runtime = self(lua);
+        runtime.task_buffer(lua, true);
+        const auto id = string(lua, 1);
+        if (!task_id_ok(id)) return luaL_error(lua, "Invalid task id");
+        json::Object effect; effect.set("type", "cancel_task"); effect.set("id", id);
+        runtime.effect(lua, std::move(effect)); return 0;
+    }
+    static int task_yield(lua_State* lua) {
+        if (!self(lua).task_running) return luaL_error(lua, "task_yield is only available in task work");
+        return lua_yield(lua, 0);
+    }
+    void release_task(std::int64_t token) {
+        const auto found = tasks.find(token);
+        if (found == tasks.end()) return;
+        const auto active = active_tasks.find(found->second.key);
+        if (active != active_tasks.end() && active->second == token) active_tasks.erase(active);
+        luaL_unref(state, LUA_REGISTRYINDEX, found->second.reference);
+        tasks.erase(found);
+    }
+    Status commit_tasks() {
+        auto next = active_tasks;
+        const auto* buffer = invocation_context ? invocation_context->find("buffer") : nullptr;
+        for (const auto& effect : effects) {
+            const auto* type = effect.find("type");
+            if (!type || !type->as_string() || (*type->as_string() != "start_task" && *type->as_string() != "cancel_task")) continue;
+            const auto key = std::pair{buffer ? buffer->as_integer().value_or(0) : 0, *effect.find("id")->as_string()};
+            if (*type->as_string() == "cancel_task") next.erase(key);
+            else next[key] = effect.find("token")->as_integer().value_or(0);
+        }
+        if (next.size() > 4) return Error{0, "Plugin can own at most four tasks"};
+        std::vector<std::int64_t> obsolete;
+        for (const auto& [token, task] : tasks) {
+            const auto found = next.find(task.key);
+            if (found == next.end() || found->second != token) obsolete.push_back(token);
+        }
+        for (const auto token : obsolete) release_task(token);
+        active_tasks = std::move(next);
+        return {};
+    }
+    json::Value finish_invocation(int status) {
+        std::string error;
+        bool failed = status != LUA_OK || timed_out || memory_failed;
+        if (!failed) {
+            const auto committed = commit_tasks();
+            if (!committed) { failed = true; error = committed.error().message; }
+        } else {
+            const char* message = lua_tostring(state, -1);
+            error = message ? message : "Plugin execution failed";
+        }
+        if (failed) {
+            if (error.empty()) error = "Plugin execution failed";
+            for (const auto token : created_callbacks) release_callback(token);
+            for (const auto token : created_tasks) release_task(token);
+            return failure(std::move(error), timed_out || memory_failed || status == LUA_ERRMEM || !loaded);
+        }
+        json::Object result; result.set("ok", true); result.set("effects", std::move(effects)); return result;
+    }
+    static int capture_task_value(lua_State* lua) {
+        auto& runtime = self(lua);
+        runtime.conversion_bytes = 0;
+        std::set<const void*> ancestors; std::size_t nodes = 0;
+        runtime.task_value = lua_isnil(lua, 1) ? json::Value{} : runtime.json_value(lua, 1, 0, nodes, ancestors);
+        return 0;
+    }
+    json::Value call_task(const json::Value& request, bool drop) {
+        const auto* id = request.find("token");
+        if (!id || !id->is_integer() || id->as_integer().value_or(0) <= 0) return failure("Invalid task token");
+        const auto token = id->as_integer().value_or(0);
+        if (drop) { release_task(token); return finish_invocation(LUA_OK); }
+        const auto found = tasks.find(token);
+        if (found == tasks.end()) return failure("Task is unknown or already completed");
+        auto* thread = found->second.thread;
+        lua_sethook(thread, hook, LUA_MASKCOUNT, 1000);
+        task_slice = Clock::now() + std::chrono::milliseconds(4);
+        task_running = true;
+        int count = 0;
+        const int status = lua_resume(thread, state, found->second.started ? 0 : 1, &count);
+        task_running = false; found->second.started = true;
+        if (status == LUA_YIELD && !timed_out && !memory_failed) {
+            json::Object result; result.set("ok", true); result.set("effects", json::Array{}); result.set("task_pending", true); return result;
+        }
+        if (timed_out || memory_failed || status == LUA_ERRMEM) { release_task(token); return failure("Task exceeded its execution or memory budget", true); }
+        json::Object answer;
+        std::string error;
+        if (status != LUA_OK) {
+            const char* message = lua_tostring(thread, -1); error = message && *message ? message : "Task work failed";
+        } else if (count > 1) { error = "Task must return at most one JSON value"; }
+        else {
+            task_value = {};
+            lua_pushcfunction(state, capture_task_value);
+            if (count == 0) lua_pushnil(state);
+            else lua_xmove(thread, state, 1);
+            const int converted = lua_pcall(state, 1, 0, 0);
+            if (converted != LUA_OK) { const char* message = lua_tostring(state, -1); error = message ? message : "Invalid task result"; }
+        }
+        if (memory_failed) { release_task(token); return failure("Task exceeded its memory budget", true); }
+        answer.set("ok", error.empty());
+        if (error.empty()) answer.set("value", std::move(task_value));
+        else answer.set("error", error.size() <= 32768 && utf8::is_valid(error) ? std::move(error) : "Invalid task error");
+        lua_settop(state, 0);
+        lua_rawgeti(state, LUA_REGISTRYINDEX, found->second.reference);
+        lua_getfield(state, -1, "callback"); lua_remove(state, -2);
+        const auto context = std::move(found->second.context);
+        invocation_context = &context;
+        release_task(token);  // callback удерживается стеком, завершённый worker уже не нужен
+        deadline = Clock::now() + std::chrono::milliseconds(100);
+        push(state, invocation_context ? *invocation_context : json::Value(json::Object{}));
+        push(state, answer);
+        return finish_invocation(lua_pcall(state, 2, 0, 0));
+    }
     static int quick_pick(lua_State* lua) {
         auto& runtime = self(lua);
         if (!runtime.callbacks.empty()) return luaL_error(lua, "Plugin already has a pending quick pick");
@@ -336,6 +506,9 @@ struct Runtime::Impl {
         lua_pushinteger(state, 1); lua_setfield(state, -2, "api_version");
         lua_pushlightuserdata(state, this); lua_setfield(state, -2, "null");
         lua_pushcfunction(state, quick_pick); lua_setfield(state, -2, "quick_pick");
+        lua_pushcfunction(state, start_task); lua_setfield(state, -2, "start_task");
+        lua_pushcfunction(state, cancel_task); lua_setfield(state, -2, "cancel_task");
+        lua_pushcfunction(state, task_yield); lua_setfield(state, -2, "task_yield");
         for (const bool close : {false, true}) {
             lua_pushboolean(state, close); lua_pushcclosure(state, panel, 1);
             lua_setfield(state, -2, close ? "close_panel" : "show_panel");
@@ -365,6 +538,8 @@ struct Runtime::Impl {
         if (!state) return failure("Cannot allocate Lua state", true);
         effects.clear(); effect_bytes = 0; timed_out = false; memory_failed = false;
         created_callbacks.clear();
+        created_tasks.clear();
+        invocation_context = request.find("context");
         deadline = Clock::now() + std::chrono::milliseconds(100);
         lua_settop(state, 0);
         lua_sethook(state, hook, LUA_MASKCOUNT, 1000);
@@ -372,6 +547,7 @@ struct Runtime::Impl {
         const auto* method = request.find("method");
         if (!method || !method->as_string()) return failure("Invalid host method");
         const auto& operation = *method->as_string();
+        if (operation == "task_step" || operation == "task_drop") return call_task(request, operation == "task_drop");
         if (operation != "activate" && operation != "command" && operation != "event" && operation != "ui_reply" && operation != "ui_drop") return failure("Unknown host method");
         if (*method->as_string() == "activate") {
             if (loaded) return failure("Plugin is already active");
@@ -412,16 +588,7 @@ struct Runtime::Impl {
             push(state, args && !args->is_null() ? *args : json::Value(json::Object{}));
             status = lua_pcall(state, 2, 0, 0);
         }
-        if (status != LUA_OK || timed_out || memory_failed) {
-            for (const auto token : created_callbacks) release_callback(token);
-            const char* error = lua_tostring(state, -1);
-            return failure(error ? std::string(error) : "Plugin execution failed",
-                           timed_out || memory_failed || status == LUA_ERRMEM || !loaded);
-        }
-        json::Object result;
-        result.set("ok", true);
-        result.set("effects", std::move(effects));
-        return result;
+        return finish_invocation(status);
     }
 };
 Runtime::Runtime(Manifest manifest) : impl_(std::make_unique<Impl>(std::move(manifest))) {}

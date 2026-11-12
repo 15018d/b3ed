@@ -7,6 +7,7 @@
 #include "plugins/quick_pick.hpp"
 #include "plugins/panels.hpp"
 #include "plugins/decorations.hpp"
+#include "plugins/tasks.hpp"
 namespace b3ed::plugins {
 struct RequestedCommand { std::string name; json::Object args; };
 struct Effects {
@@ -17,6 +18,7 @@ struct Effects {
     std::optional<QuickPickRequest> quick_pick;
     std::vector<PanelOperation> panels;
     std::vector<DecorationOperation> decorations;
+    std::vector<TaskOperation> tasks;
 };
 Result<Effects> plan_effects(const json::Value& result, std::string_view text);
 }  // namespace b3ed::plugins
