@@ -6,6 +6,7 @@ local disabled = {}
 
 local function occurrences(text, word)
     local ranges, from = {}, 1
+    if word == "" then return ranges end
     while #ranges < 512 do
         local start, finish = text:find(word, from, true)
         if not start then break end
@@ -17,12 +18,13 @@ local function occurrences(text, word)
 end
 
 local function scan(ctx, quiet)
+    if not ctx.settings.enabled and quiet then return end
     if not ctx.text then
         if not quiet then api.status("Document text is unavailable for scanning") end
         return
     end
     api.start_task({id = "scan"}, function(original)
-        return {todos = occurrences(original.text, "TODO"), fixmes = occurrences(original.text, "FIXME")}
+        return {todos = occurrences(original.text, original.settings.todo_word), fixmes = occurrences(original.text, "FIXME")}
     end, function(original, result)
         if not result.ok then api.status("Mark scan failed: " .. result.error:sub(1, 512)); return end
         local todos, fixmes = result.value.todos, result.value.fixmes

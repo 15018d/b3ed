@@ -57,7 +57,7 @@ cat > "$CFG/keybindings.json" <<'JSON'
  {"keys":["f7"],"command":"editor.insert","args":{"text":"hook"},"context":[{"key":"selector","operand":"source.demo"}]}]
 JSON
 cat > "$CFG/plugins/observer/plugin.json" <<'JSON'
-{"api_version":1,"id":"observer","name":"Observer","entry":"main.lua","events":["startup","document_opened"]}
+{"api_version":1,"id":"observer","name":"Observer","entry":"main.lua","activation_languages":["demo"],"events":["startup","document_opened"]}
 JSON
 cat > "$CFG/plugins/observer/main.lua" <<'LUA'
 for _,event in ipairs({'startup','document_opened'}) do

@@ -146,13 +146,21 @@ std::vector<std::string> Settings::diagnostics() const {
 Settings::Snapshot Settings::effective_snapshot() const {
     Snapshot s;
     s.values.reserve(schema_->all().size());
-    for (const SettingSpec& spec : schema_->all()) s.values.push_back(get(spec.key));
+    const auto value_for = [&](std::string_view key, std::string_view language) -> json::Value {
+        const auto* spec = schema_->find(key);
+        if (spec && spec->notify_layers) {
+            const auto values = layer_values(key, language);
+            return json::Array(values.begin(), values.end());
+        }
+        return get(key, language);
+    };
+    for (const SettingSpec& spec : schema_->all()) s.values.push_back(value_for(spec.key, {}));
     for (const LayerValues& layer : layers_) {
         for (const auto& [language, values] : layer.languages) {
             for (const auto& [key, value] : values) {
                 std::pair<std::string, std::string> id{language, key};
                 if (std::ranges::find(s.languages, id, &decltype(s.languages)::value_type::first) == s.languages.end())
-                    s.languages.emplace_back(std::move(id), get(key, language));
+                    s.languages.emplace_back(std::move(id), value_for(key, language));
             }
         }
     }
@@ -334,6 +342,18 @@ const json::Value& Settings::get(std::string_view key, std::string_view language
         if (const json::Value* v = layer.values.find(key)) return *v;
     static const json::Value null;
     return spec ? spec->default_value : null;
+}
+
+SettingLayers Settings::layer_values(std::string_view key, std::string_view language) const {
+    SettingLayers result;
+    for (std::size_t i = 0; i < layers_.size(); ++i) {
+        const auto& layer = layers_[i];
+        if (const auto* value = layer.values.find(key)) result[i] = *value;
+        const auto found = std::ranges::find(layer.languages, language, &decltype(layer.languages)::value_type::first);
+        if (!language.empty() && found != layer.languages.end())
+            if (const auto* value = found->second.find(key)) result[i + kLayerCount] = *value;
+    }
+    return result;
 }
 
 bool Settings::get_bool(std::string_view key, std::string_view language) const {

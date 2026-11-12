@@ -3,9 +3,33 @@
     "id": "document_marks",
     "name": "Document Marks",
     "entry": "main.lua",
-    "events": ["document_opened", "document_changed", "document_closed"],
+    "events": [
+        "document_opened",
+        "document_changed",
+        "document_closed"
+    ],
     "commands": [
-        {"name": "mark", "title": "Highlight TODO and FIXME"},
-        {"name": "clear", "title": "Clear Marks"}
-    ]
+        {
+            "name": "mark",
+            "title": "Highlight TODO and FIXME"
+        },
+        {
+            "name": "clear",
+            "title": "Clear Marks"
+        }
+    ],
+    "contributes": {
+        "settings": [
+            {
+                "id": "enabled",
+                "default": true,
+                "description": "Automatically mark TODO and FIXME in documents."
+            },
+            {
+                "id": "todo_word",
+                "default": "TODO",
+                "description": "Literal text to mark as a warning."
+            }
+        ]
+    }
 }

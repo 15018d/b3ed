@@ -10,6 +10,7 @@
 #include <functional>
 
 #include "core/utf8.hpp"
+#include "plugins/settings.hpp"
 #include "platform/fs.hpp"
 
 namespace b3ed::plugins {
@@ -40,7 +41,10 @@ Result<std::vector<std::string>> names(const json::Value& root, std::string_view
     std::vector<std::string> result;
     for (const auto& item : *array) {
         const auto* name = item.as_string();
-        if (!name || !name_ok(*name) || std::ranges::find(result, *name) != result.end())
+        const bool language = key == "activation_languages";
+        const bool valid = name && (language ? (!name->empty() && name->size() <= 128 && name->front() >= 'a' && name->front() <= 'z' &&
+            std::ranges::all_of(*name, [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.' || c == '+'; })) : name_ok(*name));
+        if (!valid || std::ranges::find(result, *name) != result.end())
             return Error{0, "Invalid or duplicate name in " + std::string(key)};
         result.push_back(*name);
     }
@@ -71,7 +75,7 @@ Result<Manifest> parse_manifest(std::string_view text) {
     if (!root) return root.error();
     if (!root->as_object()) return Error{0, "Plugin manifest must be an object"};
     for (const auto& [key, unused] : *root->as_object())
-        if (key != "api_version" && key != "id" && key != "name" && key != "entry" && key != "commands" && key != "events" && key != "dependencies" && key != "contributes")
+        if (key != "api_version" && key != "id" && key != "name" && key != "entry" && key != "commands" && key != "events" && key != "dependencies" && key != "contributes" && key != "activation_languages")
             return Error{0, "Unknown plugin manifest key: " + key};
     const auto* version = root->find("api_version");
     if (!version || !version->is_integer() || version->as_integer() != 1) return Error{0, "Plugin requires unsupported api_version (expected 1)"};
@@ -88,6 +92,12 @@ Result<Manifest> parse_manifest(std::string_view text) {
         if (!entry->as_string() || !relative_ok(*entry->as_string()) || !entry->as_string()->ends_with(".lua"))
             return Error{0, "Invalid Lua entry path"};
         result.entry = *entry->as_string();
+    }
+    if (root->find("activation_languages")) {
+        auto languages = names(*root, "activation_languages");
+        if (!languages) return languages.error();
+        if (result.entry.empty()) return Error{0, "Language activation requires a Lua entry"};
+        result.activation_languages = std::move(*languages);
     }
     auto events = names(*root, "events");
     auto dependencies = names(*root, "dependencies");
@@ -116,7 +126,12 @@ Result<Manifest> parse_manifest(std::string_view text) {
     if (const auto* resources = root->find("contributes")) {
         if (!resources->as_object()) return Error{0, "Plugin contributes must be an object"};
         for (const auto& [key, unused] : *resources->as_object())
-            if (key != "color_themes" && key != "icon_themes" && key != "language_packages") return Error{0, "Unknown plugin contribution: " + key};
+            if (key != "color_themes" && key != "icon_themes" && key != "language_packages" && key != "settings") return Error{0, "Unknown plugin contribution: " + key};
+        if (const auto* declarations = resources->find("settings")) {
+            auto settings = parse_settings(*declarations);
+            if (!settings) return settings.error();
+            result.settings = std::move(*settings);
+        }
         for (const auto& [key, kind] : {std::pair{"color_themes", ResourceKind::ColorTheme},
                                       std::pair{"icon_themes", ResourceKind::IconTheme},
                                       std::pair{"language_packages", ResourceKind::LanguagePackage},}) {

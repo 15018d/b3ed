@@ -49,6 +49,8 @@ struct SettingSpec {
     // Только в пользовательском файле (не в проекте): то, что запускает программы, —
     // чужая папка не должна этого решать.
     bool user_only = false;
+    // Внешний потребитель сливает слои сам: уведомлять и об изменениях перекрытых слоёв.
+    bool notify_layers = false;
 };
 // NOLINTEND(readability-redundant-member-init)
 
@@ -77,6 +79,9 @@ const SettingsSchema& builtin_schema();
 enum class Layer : std::uint8_t { kUser, kProject, kCommandLine };
 inline constexpr std::size_t kLayerCount = 3;
 
+// Снимок слоёв: сначала общие, затем языковые; значения разделяются через COW.
+using SettingLayers = std::array<json::Value, kLayerCount * 2>;
+
 class Settings {
 public:
     explicit Settings(const SettingsSchema& schema);
@@ -101,6 +106,7 @@ public:
     // language (id) — с учётом секций "[language]" (для настроек per_language).
     // Незарегистрированный ключ — ошибка программиста (assert), возвращается null.
     const json::Value& get(std::string_view key, std::string_view language = {}) const;
+    SettingLayers layer_values(std::string_view key, std::string_view language = {}) const;
     bool get_bool(std::string_view key, std::string_view language = {}) const;
     std::int64_t get_int(std::string_view key, std::string_view language = {}) const;
     double get_number(std::string_view key, std::string_view language = {}) const;

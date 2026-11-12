@@ -13,6 +13,7 @@
 #include <optional>
 #include <map>
 #include <chrono>
+#include <set>
 #include "core/piece_tree.hpp"
 #include "plugins/manifest.hpp"
 
@@ -26,6 +27,8 @@ struct Context {
     json::Value metadata = json::Object{};
     std::optional<TextSnapshot> text;
     std::string focus;
+    // NOLINTNEXTLINE(readability-redundant-member-init): агрегатные вызовы без настроек
+    config::SettingLayers settings = {};  // приватный снимок; в Lua не передаётся
 };
 struct Update {
     std::uint64_t generation = 0;
@@ -51,6 +54,7 @@ public:
     std::uint64_t reload(std::filesystem::path root, std::vector<std::string> disabled);
     Status command(std::string plugin, std::string name, Context context, json::Value args, int depth = 0);
     Status event(std::string name, Context context, int depth = 0, json::Value args = json::Object{});
+    Status activate_language(Context context, int depth = 0);
     void invalidate_document(std::uint64_t buffer, std::int64_t version = -1);
     void cancel_tasks();
     // Ответы UI имеют отдельную очередь: обычные команды не могут вытеснить освобождение callback.
@@ -85,7 +89,9 @@ private:
     void process(Job job, const std::stop_token& stop);
     void process_callback(Job job, const std::stop_token& stop);
     void process_tasks(const Job& source, const json::Value& result, const std::stop_token& stop);
-    Status ensure(const Manifest& manifest, std::uint64_t generation, const std::stop_token& stop);
+    Status ensure(const Manifest& manifest, const Job& source, const std::stop_token& stop);
+    Job scoped_job(const Job& source, const Manifest& manifest);
+    void invoke(const Job& job, const Manifest& manifest, const std::stop_token& stop);
     std::shared_ptr<CancellationState> document_locked(const json::Value& context);
     void invalidate_locked(std::uint64_t buffer, std::int64_t version);
     void signal_locked();
@@ -108,6 +114,7 @@ private:
     std::uint64_t task_generation_ = 0;
     std::shared_ptr<const Catalog> catalog_;
     std::map<std::string, std::unique_ptr<HostSession>, std::less<>> sessions_;
+    std::set<std::string> settings_diagnostics_;  // только поток сервиса
     std::jthread worker_;
 };
 }  // namespace b3ed::plugins

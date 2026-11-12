@@ -33,6 +33,7 @@ add_executable(b3ed_tests
   plugins/panels_test.cpp
   plugins/decorations_test.cpp
   plugins/tasks_test.cpp
+  plugins/settings_test.cpp
   platform/file_watcher_test.cpp
   platform/fs_test.cpp
   platform/process_test.cpp

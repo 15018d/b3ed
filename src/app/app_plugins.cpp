@@ -30,8 +30,14 @@ std::int64_t integer(const json::Value& context, std::string_view key) {
 }  // namespace
 plugins::Context EditorApp::plugin_context(Buffer* buffer) {
     if (!buffer) buffer = active_buffer();
+    const auto language = buffer ? language_id(*buffer) : std::string{};
+    const auto layers = settings_->layer_values("plugin_settings", language);
+    json::Object editor_settings;
+    for (const auto& spec : settings_->schema().all())
+        if (spec.per_language && spec.key != "plugin_settings") editor_settings.set(spec.key, settings_->get(spec.key, language));
     json::Object result;
-    if (!buffer) { plugins::Context context; context.focus = plugin_focus_context(); return context; }
+    result.set("editor_settings", std::move(editor_settings));
+    if (!buffer) { plugins::Context context; context.metadata = std::move(result); context.focus = plugin_focus_context(); context.settings = layers; return context; }
     ui::EditorWidget* view = group_->active();
     if (!view || buffer_of(view) != buffer) {
         const auto candidates = views_of(*buffer);
@@ -48,7 +54,7 @@ plugins::Context EditorApp::plugin_context(Buffer* buffer) {
     const bool readable = document.text().size() <= (std::size_t{1} << 20U);
     result.set("read_only", document.read_only() || !readable);
     result.set("closed", false);
-    return {std::move(result), readable ? std::optional(document.snapshot()) : std::nullopt, plugin_focus_context()};
+    return {std::move(result), readable ? std::optional(document.snapshot()) : std::nullopt, plugin_focus_context(), layers};
 }
 void EditorApp::reload_plugins() {
     if (!plugins_) return;
@@ -103,7 +109,7 @@ void EditorApp::plugin_event(std::string name, Buffer* buffer) {
     }
     if (!plugins_ || !plugin_catalog_ || plugin_startup_pending_ || plugin_catalog_->plugins.empty()) return;
     if (std::ranges::none_of(plugin_catalog_->plugins, [&](const auto& plugin) {
-        return std::ranges::find(plugin.events, name) != plugin.events.end();
+        return std::ranges::find(plugin.events, name) != plugin.events.end() || (name == "document_opened" && plugin.activation_languages);
     })) return;
     auto context = plugin_context(buffer);
     if (name == "document_closed" && context.metadata.as_object()) {

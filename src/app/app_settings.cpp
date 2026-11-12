@@ -19,7 +19,9 @@ void EditorApp::poll_language_catalog() {
     for (const auto& diagnostic : language_catalog_->diagnostics) plugin_log(diagnostic, true);
     std::vector<std::string> ids{"plain"};
     for (const auto& spec : syntax_languages().specs()) ids.push_back(spec.id);
+    const auto owner = plugin_catalog_;
     settings_->set_known_languages(std::move(ids));  // перепроверка сохранённых слоёв без файлового I/O
+    if (owner != plugin_catalog_) return;
     for (const auto& diagnostic : settings_->diagnostics()) report_problem(diagnostic);
     lsp_reload_specs();
     lsp_reconcile_specs(previous_servers);
@@ -114,6 +116,11 @@ void EditorApp::attach_syntax(Buffer& b) {
                 editor_options_from_settings(b.document().text(), *settings_, known->second));
         lsp_detach(b.id());  // другой язык — другой сервер
         lsp_attach(b);
+        if (plugins_ && plugin_catalog_ && !plugin_startup_pending_) {
+            plugins_->invalidate_document(b.id(), static_cast<std::int64_t>(b.document().version()));
+            if (const auto status = plugins_->activate_language(plugin_context(&b), plugin_depth_); !status)
+                plugin_log(status.error().message, true);
+        }
     }
 }
 
@@ -158,7 +165,7 @@ void EditorApp::apply_settings(const std::vector<std::string>& keys) {
         return std::ranges::find(keys, k) != keys.end();
     };
     if (changed("color_theme") || changed("icon_theme") || changed("icon_theme_overrides")) reload_themes();
-    if (changed("plugins") || changed("disabled_plugins")) reload_plugins();
+    if (changed("plugins") || changed("disabled_plugins") || changed("plugin_settings")) reload_plugins();
     if (changed("font_face") || changed("font_size")) {
         reload_font();
         layout();

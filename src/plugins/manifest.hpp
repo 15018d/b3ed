@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "core/json.hpp"
+#include "config/settings.hpp"
 
 namespace b3ed::plugins {
 inline constexpr std::size_t kWireLimit = std::size_t{8} << 20U;
@@ -39,6 +40,8 @@ struct Manifest {
     std::vector<std::string> events;
     std::vector<std::string> dependencies;
     std::vector<Contribution> contributions;
+    std::vector<config::SettingSpec> settings;
+    std::optional<std::vector<std::string>> activation_languages;
     std::filesystem::path root;
     std::string source;
 };

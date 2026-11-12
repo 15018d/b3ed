@@ -461,5 +461,6 @@ bash "$HERE/plugin_ui.sh" "$B3ED" || failed=1
 bash "$HERE/plugin_panels.sh" "$B3ED" || failed=1
 bash "$HERE/plugin_decorations.sh" "$B3ED" || failed=1
 bash "$HERE/plugin_lifecycle.sh" "$B3ED" || failed=1
+bash "$HERE/plugin_settings.sh" "$B3ED" || failed=1
 
 exit $failed

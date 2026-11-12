@@ -19,6 +19,10 @@ const SettingsSchema& builtin_schema() {
                .description = "Ids of Lua extensions to disable. Dependents are disabled too. User settings only.",
                .user_only = true,
         });
+        s.add({.key = "plugin_settings", .default_value = json::Object{},
+               .description = "Plugin settings by plugin id. Values merge across user, project and language layers.",
+               .per_language = true, .notify_layers = true,
+        });
         s.add({.key = "color_theme", .default_value = "dark",
                .description = "Color theme: dark, light, plugin:<id>/<theme>, or a JSON path relative to your settings directory.\n"
                               "Custom themes in themes/*.json appear in Preferences > Color Theme. User settings only.",
