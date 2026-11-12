@@ -3,6 +3,7 @@
 
 #include "ui/editor_controller.hpp"
 #include "core/comments.hpp"
+#include "core/grapheme.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -80,6 +81,7 @@ EditorController::EditorController(std::shared_ptr<Document> doc, TextMeasurer& 
         if (own_edit_) return;
         sels_.map_through(c.changes);
         sels_.clamp(doc_->text().size());
+        align_selections();
     });
 }
 
@@ -190,7 +192,7 @@ std::size_t EditorController::offset_at_row(std::size_t row, float x) {
     const std::size_t r = std::min(row - std::min(row, wrap_.first_row(line)), w.rows() - 1);
     const std::string text = line_text(line);
     const std::size_t byte = w.hit(measurer_->layout(text), r, x);
-    return t.line_start(line) + std::min(byte, t.line_end(line) - t.line_start(line));
+    return grapheme::floor(t, t.line_start(line) + std::min(byte, t.line_end(line) - t.line_start(line)));
 }
 
 float EditorController::line_top(std::size_t line) const {
@@ -275,7 +277,24 @@ bool EditorController::commit(const Status& st) {
     return true;
 }
 
+void EditorController::align_selections() {
+    const auto& text = doc_->text();
+    const bool aligned = std::ranges::all_of(sels_, [&](const Selection& s) {
+        return grapheme::is_boundary(text, s.head) && (s.empty() || grapheme::is_boundary(text, s.anchor));
+    });
+    if (aligned) return;
+    std::vector<Selection> adjusted; adjusted.reserve(sels_.size());
+    for (const auto& s : sels_) {
+        if (s.empty()) { adjusted.push_back(Selection::caret(grapheme::ceil(text, s.head))); continue; }
+        const auto start = grapheme::floor(text, s.start());
+        const auto end = grapheme::ceil(text, s.end());
+        adjusted.push_back(s.reversed() ? Selection::range(end, start) : Selection::range(start, end));
+    }
+    sels_ = SelectionSet(std::move(adjusted), sels_.primary_index());
+}
+
 void EditorController::after_edit() {
+    align_selections();
     occurrence_whole_word_ = occurrence_whole_word_ && sels_.size() > 1;
     reveal_primary();
     touch();
@@ -288,6 +307,7 @@ void EditorController::type(std::string_view text) {
         touch();
         return;
     }
+    if (!doc_->read_only()) align_selections();
     const ScopedFlag own(own_edit_);
     commit(editing::insert_text(*doc_, sels_, text, editing::kTypingGroup));
 }

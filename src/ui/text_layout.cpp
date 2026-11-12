@@ -8,6 +8,7 @@
 #include <cstdlib>
 
 #include "core/utf8.hpp"
+#include "core/grapheme.hpp"
 
 namespace b3ed::ui {
 
@@ -45,14 +46,17 @@ const LineLayout& CellMeasurer::layout(std::string_view line) {
     l.glyphs.clear();
     l.truncated = false;
     float x = 0;
+    float cluster_x = 0;
+    grapheme::State state;
     for (std::size_t i = 0; i < line.size();) {
-        l.carets.push_back({static_cast<std::uint32_t>(i), x});
         const utf8::Decoded d = utf8::decode(line, i);
+        const bool boundary = state.boundary_before(d.cp, d.cp == utf8::kReplacement && d.len == 1);
+        if (boundary) { l.carets.push_back({static_cast<std::uint32_t>(i), x}); cluster_x = x; }
         if (d.cp == U'\t') {
             x = next_tab_stop(x, cell_, tab_width_);
         } else {
-            l.glyphs.push_back({d.cp, x, 0, 0, static_cast<std::uint32_t>(i)});
-            x += cell_;
+            l.glyphs.push_back({d.cp, cluster_x, 0, 0, static_cast<std::uint32_t>(i)});
+            if (boundary) x += cell_;
         }
         i += d.len;
     }

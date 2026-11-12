@@ -7,6 +7,8 @@
 #include <string>
 
 #include "core/utf8.hpp"
+#include "core/text_reader.hpp"
+#include "core/grapheme.hpp"
 
 namespace b3ed {
 
@@ -38,50 +40,7 @@ CharClass classify(char32_t cp) noexcept {
 
 namespace {
 
-// Последовательное чтение текста вокруг позиции: кеширует текущий кусок PieceTree,
-// поэтому шаги по соседним символам не спускаются по дереву заново. Навигация по
-// словам на 100 тыс. курсоров без этого тонула в O(log n) на каждый байт.
-class TextReader {
-public:
-    explicit TextReader(const TextSnapshot& text) : text_(&text) {}
-
-    std::size_t size() const noexcept { return text_->size(); }
-
-    unsigned char byte(std::size_t pos) {
-        if (pos < chunk_.start || pos >= chunk_.start + chunk_.data.size()) chunk_ = text_->chunk_at(pos);
-        return static_cast<unsigned char>(chunk_.data[pos - chunk_.start]);
-    }
-
-    CodePointAt code_point(std::size_t pos) {
-        if (pos >= size()) return {};
-        const unsigned char b0 = byte(pos);
-        if (b0 < 0x80) return {b0, 1};
-        char buf[4];
-        const std::size_t n = std::min<std::size_t>(4, size() - pos);
-        for (std::size_t i = 0; i < n; ++i) buf[i] = static_cast<char>(byte(pos + i));
-        const utf8::Decoded d = utf8::decode(std::string_view(buf, n), 0);
-        return {d.cp, d.len};
-    }
-
-    std::size_t next(std::size_t pos) { return pos >= size() ? size() : pos + code_point(pos).len; }
-
-    std::size_t prev(std::size_t pos) {
-        pos = std::min(pos, size());
-        if (pos == 0) return 0;
-        // Отступаем через байты продолжения (не больше 3) и проверяем, что там
-        // начинается валидная последовательность, заканчивающаяся ровно в pos.
-        std::size_t p = pos - 1;
-        for (int k = 0; k < 3 && p > 0 && utf8::is_continuation(byte(p)); ++k) --p;
-        return p + code_point(p).len == pos ? p : pos - 1;
-    }
-
-    CharClass class_at(std::size_t pos) { return classify(code_point(pos).cp); }
-    CharClass class_before(std::size_t pos) { return class_at(prev(pos)); }
-
-private:
-    const TextSnapshot* text_;
-    TextSnapshot::Chunk chunk_;
-};
+using text_detail::TextReader;
 
 }  // namespace
 
@@ -89,9 +48,9 @@ CodePointAt code_point_at(const TextSnapshot& text, std::size_t pos) {
     return TextReader(text).code_point(pos);
 }
 
-std::size_t next_char(const TextSnapshot& text, std::size_t pos) { return TextReader(text).next(pos); }
+std::size_t next_char(const TextSnapshot& text, std::size_t pos) { return grapheme::next(text, pos); }
 
-std::size_t prev_char(const TextSnapshot& text, std::size_t pos) { return TextReader(text).prev(pos); }
+std::size_t prev_char(const TextSnapshot& text, std::size_t pos) { return grapheme::previous(text, pos); }
 
 std::size_t word_end_right(const TextSnapshot& text, std::size_t pos) {
     TextReader r(text);
@@ -100,25 +59,25 @@ std::size_t word_end_right(const TextSnapshot& text, std::size_t pos) {
     if (r.class_at(pos) == CharClass::Newline) return pos + 1;
 
     while (pos < size && r.class_at(pos) == CharClass::Whitespace) pos = r.next(pos);
-    if (pos >= size || r.class_at(pos) == CharClass::Newline) return pos;
+    if (pos >= size || r.class_at(pos) == CharClass::Newline) return grapheme::ceil(text, pos);
 
     const CharClass run = r.class_at(pos);
     while (pos < size && r.class_at(pos) == run) pos = r.next(pos);
-    return pos;
+    return grapheme::ceil(text, pos);
 }
 
 std::size_t word_start_left(const TextSnapshot& text, std::size_t pos) {
     TextReader r(text);
     pos = std::min(pos, r.size());
     if (pos == 0) return 0;
-    if (r.class_before(pos) == CharClass::Newline) return pos - 1;
+    if (r.class_before(pos) == CharClass::Newline) return grapheme::previous(text, pos);
 
     while (pos > 0 && r.class_before(pos) == CharClass::Whitespace) pos = r.prev(pos);
-    if (pos == 0 || r.class_before(pos) == CharClass::Newline) return pos;
+    if (pos == 0 || r.class_before(pos) == CharClass::Newline) return grapheme::floor(text, pos);
 
     const CharClass run = r.class_before(pos);
     while (pos > 0 && r.class_before(pos) == run) pos = r.prev(pos);
-    return pos;
+    return grapheme::floor(text, pos);
 }
 
 TextRange word_at(const TextSnapshot& text, std::size_t pos) {
@@ -132,7 +91,7 @@ TextRange word_at(const TextSnapshot& text, std::size_t pos) {
     while (start > 0 && r.class_before(start) == CharClass::Word) start = r.prev(start);
     std::size_t end = pos;
     while (end < r.size() && r.class_at(end) == CharClass::Word) end = r.next(end);
-    return {start, end};
+    return {grapheme::floor(text, start), grapheme::ceil(text, end)};
 }
 
 bool is_whole_word(const TextSnapshot& text, TextRange range) {
@@ -156,7 +115,7 @@ std::size_t smart_home(const TextSnapshot& text, std::size_t pos) {
     std::size_t indent_end = start;
     while (indent_end < end && r.class_at(indent_end) == CharClass::Whitespace)
         indent_end = r.next(indent_end);
-    return pos == indent_end ? start : indent_end;
+    return pos == indent_end ? start : grapheme::ceil(text, indent_end);
 }
 
 }  // namespace b3ed

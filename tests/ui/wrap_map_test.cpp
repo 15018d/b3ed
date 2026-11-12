@@ -9,6 +9,7 @@
 
 #include "core/document.hpp"
 #include "core/utf8.hpp"
+#include "core/grapheme.hpp"
 #include "ui/wrap_map.hpp"
 
 using namespace b3ed;
@@ -157,4 +158,15 @@ TEST_CASE("wrap_map: streaming estimate matches per-line estimate across chunk b
         }
         REQUIRE(streamed.total_rows() == row);
     }
+}
+
+TEST_CASE("wrap_line graphemes: one wide cluster stays whole without an empty final row") {
+    const std::string cluster = "👩🏽‍💻";
+    CellMeasurer m(30, 20);
+    const auto& layout = m.layout(cluster); const auto wrapped = wrap_line(cluster, layout, 10);
+    CHECK(wrapped.starts == std::vector<std::uint32_t>{0});
+    const std::string text = "a" + cluster + "b";
+    const auto& composed = m.layout(text); const auto rows = wrap_line(text, composed, 35);
+    CHECK(rows.starts == std::vector<std::uint32_t>{0, 1, 16});
+    for (const auto start : rows.starts) CHECK(grapheme::is_boundary(text, start));
 }

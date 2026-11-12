@@ -237,3 +237,53 @@ TEST_CASE("editing: undo of edits without stored selections maps carets") {
     CHECK(doc.text().text() == "abc");
     CHECK(sels.primary() == Selection::caret(3));
 }
+
+TEST_CASE("editing graphemes: movement and directional selection keep composed characters atomic") {
+    const PieceTree text("Aé👩🏽‍💻🇷🇺Z");
+    const std::vector<std::size_t> stops{0, 1, 4, 19, 27, 28};
+    SelectionSet selections;
+    for (std::size_t i = 1; i < stops.size(); ++i) {
+        selections = move(text, selections, Motion::CharRight, false); CHECK(selections.primary().head == stops[i]);
+    }
+    for (std::size_t i = stops.size() - 1; i > 0; --i) {
+        selections = move(text, selections, Motion::CharLeft, true);
+        CHECK(selections.primary().head == stops[i - 1]); CHECK(selections.primary().anchor == 28);
+    }
+    selections = SelectionSet(Selection::range(2, 3));
+    CHECK(move(text, selections, Motion::CharLeft, false).primary().head == 1);
+    CHECK(move(text, selections, Motion::CharRight, false).primary().head == 4);
+}
+TEST_CASE("editing graphemes: Backspace and Delete remove whole clusters with undo and redo") {
+    for (const auto& cluster : {std::string("é"), std::string("👩🏽‍💻"), std::string("🇷🇺"), std::string("각"), std::string("क्ष")}) {
+        for (const bool backward : {false, true}) {
+            Document doc("A" + cluster + "Z"); SelectionSet selections(Selection::caret(backward ? cluster.size() + 1 : 1));
+            const auto original = selections;
+            const auto deleted = backward ? delete_backward(doc, selections) : delete_forward(doc, selections); REQUIRE(deleted);
+            CHECK(doc.text().text() == "AZ"); CHECK(selections.primary().head == 1);
+            REQUIRE(undo(doc, selections)); CHECK(doc.text().text() == "A" + cluster + "Z"); CHECK(selections == original);
+            REQUIRE(redo(doc, selections)); CHECK(doc.text().text() == "AZ");
+        }
+    }
+}
+TEST_CASE("editing graphemes: partial byte selections and carets delete the containing cluster") {
+    for (const auto selection : {Selection::caret(2), Selection::caret(3), Selection::range(2, 3), Selection::range(3, 2)}) {
+        for (const bool backward : {false, true}) {
+            Document doc("AéZ"); SelectionSet selections(selection);
+            const auto deleted = backward ? delete_backward(doc, selections) : delete_forward(doc, selections); REQUIRE(deleted);
+            CHECK(doc.text().text() == "AZ"); REQUIRE(undo(doc, selections)); CHECK(selections.primary() == selection);
+        }
+    }
+    Document exact("AéZ"); REQUIRE(exact.erase(2, 2)); CHECK(exact.text().text() == "AeZ");
+}
+TEST_CASE("editing graphemes: overlapping deletions preserve the primary cursor in a later merged group") {
+    Document doc("xyz á b"); SelectionSet selections({Selection::caret(1), Selection::caret(5), Selection::caret(7)}, 2);
+    REQUIRE(delete_backward(doc, selections)); CHECK(doc.text().text() == "yz  b");
+    REQUIRE(selections.size() == 2); CHECK(selections.primary_index() == 1); CHECK(selections.primary().head == 3);
+    REQUIRE(undo(doc, selections)); CHECK(selections.primary_index() == 2);
+}
+TEST_CASE("editing graphemes: word movement and deletion never stop between punctuation and a mark") {
+    const PieceTree text(".́abc");
+    CHECK(word_end_right(text, 0) == 3); CHECK(word_start_left(text, text.size()) == 0);
+    Document doc(".́abc"); SelectionSet selections(Selection::caret(0));
+    REQUIRE(delete_word_forward(doc, selections)); CHECK(doc.text().text() == "abc");
+}

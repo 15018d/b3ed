@@ -196,6 +196,7 @@ private:
     void add_cursor_vertical(int dir);
     bool commit(const Status& st);
     void after_edit();
+    void align_selections();
     void drag_to(float x, float y, std::optional<float> reveal_margin);
 
     void newline();

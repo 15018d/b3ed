@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "core/utf8.hpp"
+#include "core/grapheme.hpp"
 #include "render/text/font_set.hpp"
 #include "ui/font_measurer.hpp"
 
@@ -25,10 +26,15 @@ std::optional<render::FontSet> system_fonts() {
 }
 
 // Инварианты LineLayout: каретки по возрастанию byte, ровно по одной на каждой
-// границе кодовой точки, первая — 0, последняя — длина строки.
+// границе графемы, первая — 0, последняя — длина строки.
 void check_invariants(const LineLayout& l, std::string_view line) {
     std::vector<std::uint32_t> expected;
-    for (std::size_t i = 0; i < line.size(); i += utf8::decode(line, i).len) expected.push_back(static_cast<std::uint32_t>(i));
+    grapheme::State state;
+    for (std::size_t i = 0; i < line.size();) {
+        const auto cp = utf8::decode(line, i);
+        if (state.boundary_before(cp.cp, cp.cp == utf8::kReplacement && cp.len == 1)) expected.push_back(static_cast<std::uint32_t>(i));
+        i += cp.len;
+    }
     expected.push_back(static_cast<std::uint32_t>(line.size()));
     std::vector<std::uint32_t> got;
     for (const auto& c : l.carets) got.push_back(c.byte);
@@ -124,4 +130,27 @@ TEST_CASE("font_measurer: tab width per view, one shared cache") {
     eight.set_tab_width(3);
     CHECK(eight.tab_width() == 3);
     CHECK(eight.layout("\tx").x_of(1) == doctest::Approx(3 * cell));
+}
+
+TEST_CASE("font_measurer graphemes: combining, emoji and Indic clusters have no inner carets") {
+    auto fonts = system_fonts(); if (!fonts) { MESSAGE("no monospace font installed — skipping"); return; }
+    FontMeasurer m(*fonts);
+    for (const std::string cluster : {"é", "👩🏽‍💻", "🇷🇺", "각", "क्ष", "1️⃣"}) {
+        const auto& layout = m.layout(cluster); REQUIRE(layout.carets.size() == 2);
+        CHECK(layout.carets[0].byte == 0); CHECK(layout.carets[1].byte == cluster.size());
+        for (float x = 0; x <= layout.width; x += 1) {
+            const auto hit = layout.hit(x); CHECK((hit == 0 || hit == cluster.size()));
+        }
+    }
+    check_invariants(m.layout("fi f́i != ->"), "fi f́i != ->");
+}
+TEST_CASE("font_measurer graphemes: layout truncation ends before a complete cluster") {
+    auto fonts = system_fonts(); if (!fonts) { MESSAGE("no monospace font installed — skipping"); return; }
+    FontMeasurer m(*fonts);
+    const std::string text = std::string(FontMeasurer::kMaxLayoutBytes - 1, 'x') + "éZ";
+    const auto& layout = m.layout(text); CHECK(layout.truncated);
+    REQUIRE_FALSE(layout.carets.empty()); CHECK(layout.carets.back().byte == FontMeasurer::kMaxLayoutBytes - 1);
+    std::string oversized = "e"; for (int i = 0; i < 40000; ++i) oversized += "́";
+    const auto& clipped = m.layout(oversized); CHECK(clipped.truncated); REQUIRE(clipped.carets.size() == 1);
+    CHECK(clipped.carets.back().byte == 0);
 }

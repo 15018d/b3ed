@@ -52,6 +52,7 @@ private:
     std::unordered_map<std::string, LineLayout> cache_;
     std::vector<render::ShapedGlyph> shaped_;
     std::vector<std::uint32_t> cluster_starts_;
+    std::vector<std::uint32_t> grapheme_starts_;
     std::string key_;
 };
 
@@ -74,10 +75,5 @@ private:
     FontMeasurer* base_;
     int tab_width_;
 };
-
-// Символы, которые не начинают новый прогон шрифта, а «прилипают» к предыдущему:
-// комбинируемые знаки, вариационные селекторы, ZWJ/ZWNJ. Иначе кластер развалится
-// между шрифтами. TODO: полная таблица Unicode (General_Category = Mn/Me/Cf).
-bool joins_previous(char32_t cp) noexcept;
 
 }  // namespace b3ed::ui

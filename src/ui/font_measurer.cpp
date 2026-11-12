@@ -7,6 +7,7 @@
 #include <cmath>
 
 #include "core/utf8.hpp"
+#include "core/grapheme.hpp"
 
 namespace b3ed::ui {
 namespace {
@@ -16,12 +17,6 @@ namespace {
 constexpr std::size_t kMaxCachedLines = 16384;
 
 }  // namespace
-
-bool joins_previous(char32_t cp) noexcept {
-    return (cp >= 0x0300 && cp <= 0x036F) || (cp >= 0x1AB0 && cp <= 0x1AFF) || (cp >= 0x1DC0 && cp <= 0x1DFF) ||
-           (cp >= 0x20D0 && cp <= 0x20FF) || (cp >= 0xFE00 && cp <= 0xFE0F) || (cp >= 0xFE20 && cp <= 0xFE2F) ||
-           cp == 0x200C || cp == 0x200D || (cp >= 0x1F3FB && cp <= 0x1F3FF) || (cp >= 0xE0100 && cp <= 0xE01EF);
-}
 
 void FontMeasurer::set_fonts(render::FontSet& fonts) {
     fonts_ = &fonts;
@@ -75,15 +70,16 @@ void FontMeasurer::shape_run(std::string_view line, std::size_t base, std::size_
         }
         const auto next = std::ranges::upper_bound(cluster_starts_, cluster);
         const std::size_t cluster_end = next != cluster_starts_.end() ? *next : seg.size();
-        // Каретки внутри кластера — равномерно по кодовым точкам (лигатуры "->", "!=");
-        // в RTL первая кодовая точка кластера — у правого края.
-        std::size_t points = 0;
-        for (std::size_t i = cluster; i < cluster_end; i += utf8::decode(seg, i).len) ++points;
+        // Лигатура может объединять несколько графем; делим ширину между ними.
+        // Границы шейпинга внутри одной графемы кареток не создают.
+        const auto first = std::ranges::lower_bound(grapheme_starts_, base + cluster);
+        const auto last = std::ranges::lower_bound(grapheme_starts_, base + cluster_end);
+        const auto points = static_cast<std::size_t>(last - first);
         std::size_t k = 0;
-        for (std::size_t i = cluster; i < cluster_end; i += utf8::decode(seg, i).len, ++k) {
-            float t = points > 0 ? static_cast<float>(k) / static_cast<float>(points) : 0;
+        for (auto caret = first; caret != last; ++caret, ++k) {
+            float t = static_cast<float>(k) / static_cast<float>(points);
             if (rtl) t = 1.0F - t;
-            out.carets.push_back({static_cast<std::uint32_t>(base + i), cluster_x + ((pen - cluster_x) * t)});
+            out.carets.push_back({*caret, cluster_x + ((pen - cluster_x) * t)});
         }
         g = h;
     }
@@ -92,12 +88,20 @@ void FontMeasurer::shape_run(std::string_view line, std::size_t base, std::size_
 void FontMeasurer::build(std::string_view line, int tab_width, LineLayout& out) {
     out.truncated = line.size() > kMaxLayoutBytes;
     if (out.truncated) {
-        std::size_t cut = kMaxLayoutBytes;  // не режем посреди UTF-8 символа
-        while (cut > 0 && utf8::is_continuation(static_cast<unsigned char>(line[cut]))) --cut;
-        line = line.substr(0, cut);
+        line = line.substr(0, grapheme::floor(line, kMaxLayoutBytes));
     }
     const float cell = font().metrics().cell_width;
     float pen = 0;
+    grapheme_starts_.clear();
+    grapheme::State state;
+    for (std::size_t i = 0; i < line.size();) {
+        const auto cp = utf8::decode(line, i);
+        if (state.boundary_before(cp.cp, cp.cp == utf8::kReplacement && cp.len == 1))
+            grapheme_starts_.push_back(static_cast<std::uint32_t>(i));
+        i += cp.len;
+    }
+    grapheme_starts_.push_back(static_cast<std::uint32_t>(line.size()));
+    std::size_t boundary_index = 0;
     std::size_t run_start = 0;
     render::FontSet::Index run_font = 0;
     for (std::size_t i = 0; i < line.size();) {
@@ -111,8 +115,9 @@ void FontMeasurer::build(std::string_view line, int tab_width, LineLayout& out) 
             run_font = 0;
             continue;
         }
-        // Смена шрифта начинает новый прогон (знаки и ZWJ остаются с базовым символом).
-        if (!joins_previous(d.cp)) {
+        // Прогон шрифта не разрезает графему, включая всю ZWJ-последовательность.
+        while (grapheme_starts_[boundary_index] < i) ++boundary_index;
+        if (grapheme_starts_[boundary_index] == i) {
             const render::FontSet::Index f = fonts_->font_for(d.cp);
             if (f != run_font && i > run_start) {
                 shape_run(line, run_start, i, run_font, pen, out);

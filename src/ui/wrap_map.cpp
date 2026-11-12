@@ -86,7 +86,8 @@ LineWrap wrap_line(std::string_view line, const LineLayout& layout, float width)
         if (c.x - row_x > avail + kEpsilon && !space_overflow) {
             // Разрыв: после последнего пробела в ряду, иначе — перед текущим символом.
             std::size_t b = last_break > row_start ? last_break : i - 1;
-            if (b <= row_start) b = i;  // символ шире ряда — всё равно продвигаемся
+            if (b <= row_start) b = i;  // графема шире ряда — всё равно продвигаемся
+            if (b == i && i + 1 == carets.size()) break;  // последняя графема не создаёт пустой ряд
             w.starts.push_back(carets[b].byte);
             w.start_x.push_back(carets[b].x);
             row_start = b;

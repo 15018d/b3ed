@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "ui/editor_controller.hpp"
+#include "core/grapheme.hpp"
 
 using namespace b3ed;
 using namespace b3ed::ui;
@@ -533,4 +534,44 @@ TEST_CASE("controller comments: other splits follow edits and undo in the same d
     other.set_selections(SelectionSet(Selection::caret(2)));
     REQUIRE(f.ed->execute(C::ToggleLineComment)); CHECK(other.selections().primary().head == 5);
     REQUIRE(f.ed->execute(C::Undo)); CHECK(other.selections().primary().head == 2); CHECK(f.head() == 1);
+}
+
+TEST_CASE("controller graphemes: horizontal movement, Shift selection and deletion share boundaries") {
+    Fixture f("Aé👩🏽‍💻🇷🇺Z");
+    const std::vector<std::size_t> stops{1, 4, 19, 27, 28};
+    for (const auto stop : stops) { REQUIRE(f.ed->execute(C::CursorRight)); CHECK(f.head() == stop); }
+    REQUIRE(f.ed->execute(C::CursorLeft)); REQUIRE(f.ed->execute(C::SelectLeft));
+    CHECK(f.ed->selections().primary() == Selection::range(27, 19));
+    REQUIRE(f.ed->execute(C::DeleteBackward)); CHECK(f.text() == "Aé👩🏽‍💻Z");
+    REQUIRE(f.ed->execute(C::Undo)); CHECK(f.text() == "Aé👩🏽‍💻🇷🇺Z");
+}
+TEST_CASE("controller graphemes: mouse, drag and vertical movement use complete clusters") {
+    Fixture f("ab\nAéZ"); f.caret(1);
+    REQUIRE(f.ed->execute(C::CursorDown)); CHECK(f.head() == 4);
+    f.ed->mouse_down(19, 25, 1, platform::kModNone); f.ed->mouse_up(); CHECK(f.head() == 7);
+    f.ed->mouse_down(11, 25, 1, platform::kModNone); CHECK(f.head() == 4);
+    f.ed->mouse_drag(29, 25); f.ed->mouse_up(); REQUIRE(f.ed->execute(C::Copy)); CHECK(f.clipboard.text() == "éZ");
+}
+TEST_CASE("controller graphemes: typing next to combining marks places the caret after the new cluster") {
+    Fixture f("́Z"); f.ed->type("e"); CHECK(f.text() == "éZ"); CHECK(f.head() == 3);
+    REQUIRE(f.ed->execute(C::Undo)); CHECK(f.text() == "́Z"); CHECK(f.head() == 0);
+    REQUIRE(f.ed->execute(C::Redo)); CHECK(f.text() == "éZ"); CHECK(f.head() == 3);
+    f.ed->set_selections(SelectionSet(Selection::range(1, 2))); f.ed->type("X");
+    CHECK(f.text() == "XZ"); CHECK(f.head() == 1);
+}
+TEST_CASE("controller graphemes: a foreign edit joining characters aligns all split carets") {
+    Fixture f("👩💻"); EditorController other(f.doc, f.measurer, f.clipboard);
+    other.set_selections(SelectionSet(Selection::caret(4)));
+    REQUIRE(f.doc->insert(4, "‍")); CHECK(f.text() == "👩‍💻"); CHECK(other.selections().primary().head == 11);
+    REQUIRE(other.execute(C::DeleteBackward)); CHECK(f.text().empty());
+}
+TEST_CASE("controller graphemes: soft wrapping and rectangular dragging cannot split a ZWJ sequence") {
+    Fixture f("a👩🏽‍💻b\nx👩🏽‍💻z", {.word_wrap = true}); f.ed->set_viewport(20, 200);
+    for (std::size_t p = 0; p < 3; ++p) REQUIRE(f.ed->execute(C::CursorRight));
+    CHECK(f.head() == 17);
+    const auto mods = static_cast<platform::Modifiers>(platform::kModAlt | platform::kModShift);
+    f.ed->mouse_down(11, 5, 1, mods); f.ed->mouse_drag(19, 45); f.ed->mouse_up();
+    for (const auto& selection : f.ed->selections()) {
+        CHECK(grapheme::is_boundary(f.doc->text(), selection.anchor)); CHECK(grapheme::is_boundary(f.doc->text(), selection.head));
+    }
 }

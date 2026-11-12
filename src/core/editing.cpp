@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "core/text_nav.hpp"
+#include "core/grapheme.hpp"
 #include "core/utf8.hpp"
 
 namespace b3ed::editing {
@@ -29,7 +30,7 @@ std::size_t motion_target(const TextSnapshot& text, std::size_t head, Motion m) 
         case Motion::WordRight: return word_end_right(text, head);
         case Motion::LineStart: return line_start_at(text, head);
         case Motion::SmartHome: return smart_home(text, head);
-        case Motion::LineEnd: return line_end_at(text, head);
+        case Motion::LineEnd: return grapheme::floor(text, line_end_at(text, head));
         case Motion::DocumentStart: return 0;
         case Motion::DocumentEnd: return text.size();
     }
@@ -58,6 +59,7 @@ Status apply_replacements(Document& doc, SelectionSet& sels, std::vector<Replace
         if (!merged.empty() && r.range.start < merged.back().range.end) {
             Replacement& m = merged.back();
             m.range.end = std::max(m.range.end, r.range.end);
+            if (r.sel == sels.primary_index()) m.sel = r.sel;
             if (!r.text.empty()) {
                 joined.emplace_back(std::string(m.text) + std::string(r.text));
                 m.text = joined.back();
@@ -101,7 +103,8 @@ Status delete_ranges(Document& doc, SelectionSet& sels, UndoGroup group, const R
     reps.reserve(sels.size());
     for (std::size_t i = 0; i < sels.size(); ++i) {
         const Selection& s = sels[i];
-        const TextRange r = s.empty() ? range_of(s.head) : TextRange{s.start(), s.end()};
+        const TextRange r = s.empty() ? range_of(s.head)
+            : TextRange{grapheme::floor(doc.text(), s.start()), grapheme::ceil(doc.text(), s.end())};
         reps.push_back({r, {}, i});
     }
     // Нечего удалять (Backspace в начале документа): все выделения пусты, менять нечего.
@@ -121,11 +124,13 @@ bool is_space_like(char32_t cp) {
 SelectionSet move(const TextSnapshot& text, const SelectionSet& sels, Motion motion, bool extend) {
     return transform(sels, [&](const Selection& s) {
         if (!extend && !s.empty()) {
-            if (motion == Motion::CharLeft) return Selection::caret(s.start());
-            if (motion == Motion::CharRight) return Selection::caret(s.end());
+            if (motion == Motion::CharLeft) return Selection::caret(grapheme::floor(text, s.start()));
+            if (motion == Motion::CharRight) return Selection::caret(grapheme::ceil(text, s.end()));
         }
         const std::size_t target = motion_target(text, s.head, motion);
-        return extend ? Selection::range(s.anchor, target) : Selection::caret(target);
+        if (!extend) return Selection::caret(target);
+        const auto anchor = target >= s.anchor ? grapheme::floor(text, s.anchor) : grapheme::ceil(text, s.anchor);
+        return Selection::range(anchor, target);
     });
 }
 
@@ -238,25 +243,25 @@ Status insert_texts(Document& doc, SelectionSet& sels, std::span<const std::stri
 Status delete_backward(Document& doc, SelectionSet& sels) {
     const TextSnapshot& t = doc.text();
     return delete_ranges(doc, sels, kDeleteBackwardGroup,
-                         [&](std::size_t h) { return TextRange{prev_char(t, h), h}; });
+                         [&](std::size_t h) { return grapheme::backward_range(t, h); });
 }
 
 Status delete_forward(Document& doc, SelectionSet& sels) {
     const TextSnapshot& t = doc.text();
     return delete_ranges(doc, sels, kDeleteForwardGroup,
-                         [&](std::size_t h) { return TextRange{h, next_char(t, h)}; });
+                         [&](std::size_t h) { return grapheme::forward_range(t, h); });
 }
 
 Status delete_word_backward(Document& doc, SelectionSet& sels) {
     const TextSnapshot& t = doc.text();
     return delete_ranges(doc, sels, kNoUndoGroup,
-                         [&](std::size_t h) { return TextRange{word_start_left(t, h), h}; });
+                         [&](std::size_t h) { return TextRange{word_start_left(t, h), grapheme::ceil(t, h)}; });
 }
 
 Status delete_word_forward(Document& doc, SelectionSet& sels) {
     const TextSnapshot& t = doc.text();
     return delete_ranges(doc, sels, kNoUndoGroup,
-                         [&](std::size_t h) { return TextRange{h, word_end_right(t, h)}; });
+                         [&](std::size_t h) { return TextRange{grapheme::floor(t, h), word_end_right(t, h)}; });
 }
 
 bool undo(Document& doc, SelectionSet& sels) {

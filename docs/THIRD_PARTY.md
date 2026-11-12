@@ -1,10 +1,12 @@
 # Сторонние компоненты
 
-Все зависимости подключаются при сборке через CMake FetchContent с фиксированной версией:
+Библиотечные зависимости подключаются при сборке через CMake FetchContent с фиксированной версией:
 ядро — [cmake/Dependencies.cmake](../cmake/Dependencies.cmake),
 подсветка синтаксиса — [cmake/DependenciesSyntax.cmake](../cmake/DependenciesSyntax.cmake),
 Lua — [cmake/DependenciesLua.cmake](../cmake/DependenciesLua.cmake),
 GUI — [cmake/DependenciesGui.cmake](../cmake/DependenciesGui.cmake) (только при `B3ED_BUILD_GUI=ON`).
+Таблицы Unicode и проверочные данные хранятся в репозитории; их источники и генератор
+описаны в [tools/unicode](../tools/unicode/README.md).
 
 | Компонент | Версия | Лицензия | Где используется | Как зафиксирован |
 |---|---|---|---|---|
@@ -18,13 +20,15 @@ GUI — [cmake/DependenciesGui.cmake](../cmake/DependenciesGui.cmake) (толь�
 | [libvterm](https://www.leonerd.org.uk/code/libvterm/) | 0.3.3 + локальный bounds-патч | MIT | `b3ed_terminal`: VT-парсер и экран | официальный архив + SHA-256, исправленная копия parser.c при конфигурации |
 | [Lua](https://www.lua.org/ftp/) | 5.4.9 | MIT | `b3ed_plugins`: отдельная VM на процесс плагина, ограниченные стандартные библиотеки | официальный архив + опубликованный SHA-256 `2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6` |
 | [Font Awesome Free Solid](https://github.com/FortAwesome/Font-Awesome/tree/6.7.2) | 6.7.2 | SIL OFL 1.1 (TTF) | `b3ed_ui`: встроенные значки дерева, общий атлас глифов | оригинальный TTF в `resources/fonts`, SHA-256 при конфигурации |
+| [Unicode UCD](https://www.unicode.org/Public/18.0.0/ucd/) | 18.0.0 | Unicode-3.0 | `b3ed_core`: свойства графем; conformance fixture только в тестах | производная таблица и официальный тест, генератор с SHA-256 — [tools/unicode](../tools/unicode/README.md) |
 | fontconfig | системная | MIT | `b3ed_render` (Linux): поиск шрифтов | пакет дистрибутива |
 | [doctest](https://github.com/doctest/doctest) | 2.4.12 | MIT | только тесты | git-тег |
 
 Все лицензии совместимы с GPL-3.0-or-later (FreeType используем под FTL). При распространении
 бинарных сборок тексты лицензий PCRE2, sljit, SDL3, FreeType (`docs/FTL.TXT`), HarfBuzz,
-tree-sitter, Lua (`docs/LUA-LICENSE.txt`), libvterm (`docs/LIBVTERM-LICENSE.txt`), грамматик и Font Awesome
-(`resources/fonts/FONT-AWESOME-LICENSE.txt`) должны поставляться вместе с b3ed.
+tree-sitter, Lua (`docs/LUA-LICENSE.txt`), libvterm (`docs/LIBVTERM-LICENSE.txt`), грамматик, Font Awesome
+(`resources/fonts/FONT-AWESOME-LICENSE.txt`) и Unicode (`docs/UNICODE-LICENSE.txt`)
+должны поставляться вместе с b3ed.
 Шрифт и его лицензия также встроены в бинарник; источник и контрольные суммы —
 [resources/fonts/README.md](../resources/fonts/README.md).
 
