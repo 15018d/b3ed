@@ -95,6 +95,7 @@ private:
     TSQueryCursor* cursor_ = nullptr;
     std::uint64_t version_ = 0;  // счётчик правок (сверяется с версией разбора)
     std::uint64_t revision_ = 1;
+    bool bounded_query_ = false;
     std::vector<std::uint8_t> paint_;  // буфер раскраски по байтам (переиспользуется)
     Connection doc_changed_;           // последним: отписывается первым
 };

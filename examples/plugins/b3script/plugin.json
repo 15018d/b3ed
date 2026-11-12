@@ -1,0 +1,8 @@
+{
+    "api_version": 1,
+    "id": "b3script",
+    "name": "B3 Script",
+    "contributes": {
+        "language_packages": [{"id": "language", "name": "B3 Script", "path": "language/package.json"}]
+    }
+}

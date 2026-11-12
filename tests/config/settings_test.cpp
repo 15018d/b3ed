@@ -251,6 +251,24 @@ TEST_CASE("settings: user-only settings are refused in project settings") {
     REQUIRE(s.set_layer_text(Layer::kUser, R"({ "lsp_servers": { "zls": false } })", "user"));
     CHECK(s.get("lsp_servers").as_object()->size() == 1);
 }
+TEST_CASE("settings: discovered languages revalidate stored sections without losing layers") {
+    Settings settings(builtin_schema());
+    settings.set_known_languages({"plain", "python"});
+    REQUIRE(settings.set_layer_text(Layer::kUser, R"({"tab_size":4,"[demo]":{"tab_size":2}})", "user"));
+    REQUIRE(settings.set_layer_text(Layer::kProject, R"({"[demo]":{"tab_size":3},"plugins":false})", "project"));
+    REQUIRE(settings.set(Layer::kCommandLine, "font_size", 19));
+    CHECK(settings.get_int("tab_size", "demo") == 4);
+    int notifications = 0;
+    const auto connection = settings.on_change().connect([&](const auto&) { ++notifications; });
+    settings.set_known_languages({"plain", "python", "demo"});
+    CHECK(notifications == 1); CHECK(settings.get_int("tab_size", "demo") == 3);
+    CHECK(settings.get_int("font_size") == 19); CHECK(settings.get_bool("plugins"));
+    settings.clear_layer(Layer::kProject);
+    settings.set_known_languages({"plain", "python"});
+    settings.set_known_languages({"plain", "python", "demo"});
+    CHECK(settings.get_int("tab_size", "demo") == 2);
+    CHECK_FALSE(has_diag(settings, "unknown language"));
+}
 
 TEST_CASE("settings: terminal programs are user-only and scrollback is bounded") {
     Settings settings(builtin_schema());

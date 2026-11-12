@@ -27,6 +27,7 @@
 
 #include "app/gui_app.hpp"
 #include "plugins/service.hpp"
+#include "plugins/language_service.hpp"
 #include "app/main_layout.hpp"
 #include "config/settings.hpp"
 #include "config/settings_file.hpp"
@@ -333,6 +334,9 @@ private:
     std::optional<std::string_view> detect_language(const Buffer& b) const;
     void attach_syntax(Buffer& b);
     void open_set_syntax();
+    const syntax::Languages& syntax_languages() const;
+    std::shared_ptr<const syntax::Language> compiled_language(std::string_view id) const;
+    void poll_language_catalog();
 
     // ================================================================ поиск в файле
 
@@ -513,6 +517,7 @@ private:
     void lsp_attach(Buffer& b);
     void lsp_detach(std::uint64_t buffer);
     void lsp_restart();
+    void lsp_reconcile_specs(const std::vector<lsp::ServerSpec>& previous);
     void lsp_saved(const Buffer& b);
     void lsp_poll();
     void lsp_flush();
@@ -668,10 +673,13 @@ private:
     std::unique_ptr<syntax::SyntaxService> syntax_;
     std::unique_ptr<plugins::Service> plugins_;
     std::shared_ptr<const plugins::Catalog> plugin_catalog_;
+    std::unique_ptr<plugins::LanguageService> language_loader_;
+    std::shared_ptr<const plugins::LanguageCatalog> language_catalog_;
     std::vector<std::string> plugin_commands_;
     std::uint64_t plugin_generation_ = 0;
     int plugin_depth_ = 0;
     int plugin_reload_depth_ = 0;
+    bool plugin_startup_pending_ = false;
     std::string plugin_log_;
     std::unordered_map<std::uint64_t, std::unique_ptr<syntax::Highlighter>> highlighters_;
     std::unordered_map<std::uint64_t, std::string>

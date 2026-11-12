@@ -330,6 +330,9 @@ void EditorApp::on_saved(const std::filesystem::path& path) {
     for (const auto& b : workspace_.buffers())
         if (b->path() && *b->path() == path)
             attach_syntax(*b);  // «Сохранить как» дало имя — язык мог появиться
+    if (language_catalog_ && std::ranges::any_of(language_catalog_->packages, [&](const auto& package) {
+        return std::ranges::any_of(package->files, [&](const auto& file) { return file.lexically_normal() == path.lexically_normal(); });
+    })) reload_plugins();
     const auto icons_path = icon_theme_path(settings_->get_string("icon_theme"),
         options_.settings_file ? options_.settings_file->parent_path() : std::filesystem::path{}, plugin_catalog_.get());
     const auto theme_path = color_theme_path(settings_->get_string("color_theme"),

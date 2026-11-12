@@ -30,7 +30,9 @@ json::Value text_document(const std::string& uri) {
 
 void EditorApp::lsp_reload_specs() {
     std::vector<std::string> diags;
-    lsp_specs_ = lsp::configured_servers(settings_->get("lsp_servers"), diags);
+    lsp_specs_ = language_catalog_
+        ? lsp::configured_servers(language_catalog_->registry, settings_->get("lsp_servers"), diags)
+        : lsp::configured_servers(settings_->get("lsp_servers"), diags);
     for (const auto& d : diags) report_problem(d);
     lsp_missing_.clear();
 }
@@ -139,6 +141,20 @@ void EditorApp::lsp_detach(std::uint64_t buffer) {
         for (ui::EditorWidget* v : views_of(*b)) v->controller().set_underlines({});
 }
 
+void EditorApp::lsp_reconcile_specs(const std::vector<lsp::ServerSpec>& previous) {
+    std::set<std::string> changed;
+    for (const auto& before : previous) {
+        const auto after = std::ranges::find(lsp_specs_, before.name, &lsp::ServerSpec::name);
+        if (after == lsp_specs_.end() || *after != before) changed.insert(before.name);
+    }
+    if (changed.empty()) return;
+    close_popups();
+    std::vector<std::uint64_t> detached;
+    for (const auto& [id, document] : lsp_docs_)
+        if (changed.contains(document.server->name)) detached.push_back(id);
+    for (const auto id : detached) lsp_detach(id);
+    std::erase_if(lsp_servers_, [&](const auto& server) { return changed.contains(server->name); });
+}
 void EditorApp::lsp_restart() {
     close_popups();
     std::vector<std::uint64_t> ids;

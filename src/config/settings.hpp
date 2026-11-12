@@ -91,7 +91,7 @@ public:
     void clear_layer(Layer layer);
 
     // Известные языки (id): секция "[id]" с другим id — ошибка с подсказкой. Пусто — любые.
-    void set_known_languages(std::vector<std::string> ids) { known_languages_ = std::move(ids); }
+    void set_known_languages(std::vector<std::string> ids);
 
     // Загрузить слой из файла; отсутствие файла — не ошибка (пустой слой).
     Status load_file(Layer layer, const std::filesystem::path& path);
@@ -131,10 +131,14 @@ private:
     void notify_changes(const Snapshot& before);
     void parse_language_section(std::string_view header, const json::Value& value, std::string_view source,
                                 LayerValues& out, std::vector<std::string>& diags) const;
+    LayerValues parse_layer(Layer layer, const json::Object& values, std::string_view source,
+                             std::vector<std::string>& diagnostics) const;
 
     const SettingsSchema* schema_;
     std::vector<std::string> known_languages_;
     std::array<LayerValues, kLayerCount> layers_;
+    std::array<json::Object, kLayerCount> raw_layers_;
+    std::array<std::string, kLayerCount> sources_;
     std::array<std::vector<std::string>, kLayerCount> diagnostics_;
     Signal<const std::vector<std::string>&> changed_;
 };

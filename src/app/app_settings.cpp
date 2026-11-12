@@ -4,6 +4,38 @@
 #include "app/editor_app.hpp"
 
 namespace b3ed::app {
+const syntax::Languages& EditorApp::syntax_languages() const {
+    return language_catalog_ ? *language_catalog_->languages : syntax::Languages::builtin();
+}
+std::shared_ptr<const syntax::Language> EditorApp::compiled_language(std::string_view id) const {
+    return language_catalog_ ? language_catalog_->get(id) : syntax::Languages::builtin().get(id);
+}
+void EditorApp::poll_language_catalog() {
+    auto ready = language_loader_->take();
+    if (!ready || ready->owner != plugin_catalog_) return;
+    if (!ready->catalog) { plugin_log(ready->catalog.error().message, true); return; }
+    const auto previous_servers = lsp_specs_;
+    language_catalog_ = std::move(*ready->catalog);
+    for (const auto& diagnostic : language_catalog_->diagnostics) plugin_log(diagnostic, true);
+    std::vector<std::string> ids{"plain"};
+    for (const auto& spec : syntax_languages().specs()) ids.push_back(spec.id);
+    settings_->set_known_languages(std::move(ids));  // перепроверка сохранённых слоёв без файлового I/O
+    for (const auto& diagnostic : settings_->diagnostics()) report_problem(diagnostic);
+    lsp_reload_specs();
+    lsp_reconcile_specs(previous_servers);
+    const bool waited = std::exchange(syntax_wait_, false);
+    for (const auto& buffer : workspace_.buffers()) attach_syntax(*buffer);
+    for (const auto& buffer : workspace_.buffers()) if (!views_of(*buffer).empty()) lsp_attach(*buffer);
+    syntax_wait_ = waited;
+    if (std::exchange(plugin_startup_pending_, false)) {
+        const auto depth = std::exchange(plugin_depth_, plugin_reload_depth_);
+        plugin_event("startup", active_buffer());
+        for (const auto& buffer : workspace_.buffers()) plugin_event("document_opened", buffer.get());
+        plugin_depth_ = depth;
+    }
+    if (quick_->is_open() && quick_->name() == "set_syntax") quick_->refresh();
+    force_redraw_ = true;
+}
 
 // Язык буфера для подсветки: выбранный вручную, иначе (если подсветка включена) — по
 // имени файла, первой строке и настройкам.
@@ -23,7 +55,7 @@ std::string EditorApp::language_id(const Buffer& b) const {
 const syntax::LanguageSpec* EditorApp::language_spec(const Buffer& b) const {
     const auto id = detect_language(b);
     if (!id) return nullptr;
-    const auto& specs = syntax::Languages::builtin().specs();
+    const auto& specs = syntax_languages().specs();
     const auto spec = std::ranges::find(specs, *id, &syntax::LanguageSpec::id);
     return spec != specs.end() ? &*spec : nullptr;
 }
@@ -31,7 +63,7 @@ const syntax::LanguageSpec* EditorApp::language_spec(const Buffer& b) const {
 std::optional<std::string_view> EditorApp::detect_language(const Buffer& b) const {
     if (const auto it = syntax_override_.find(b.id()); it != syntax_override_.end()) {
         if (it->second == "plain") return std::nullopt;
-        const auto& specs = syntax::Languages::builtin().specs();
+        const auto& specs = syntax_languages().specs();
         const auto spec = std::ranges::find(specs, it->second, &syntax::LanguageSpec::id);
         return spec != specs.end() ? std::optional<std::string_view>(spec->id) : std::nullopt;
     }
@@ -43,7 +75,7 @@ std::optional<std::string_view> EditorApp::detect_language(const Buffer& b) cons
     const TextSnapshot& text = b.document().text();
     const std::string first_line = text.substr(0, std::min<std::size_t>(text.line_end(0), 256));
     const std::filesystem::path name = b.path() ? *b.path() : std::filesystem::path(b.name());
-    return syntax::Languages::builtin().detect(name, first_line, associations);
+    return syntax_languages().detect(name, first_line, associations);
 }
 
 // Создать/заменить/убрать подсветку буфера и раздать её всем его видам.
@@ -51,14 +83,15 @@ void EditorApp::attach_syntax(Buffer& b) {
     std::optional<std::string_view> id = language_for(b);
     if (b.document().text().size() > kMaxHighlightSize) id.reset();
     const auto it = highlighters_.find(b.id());
-    const bool same = it != highlighters_.end() && id && it->second->language().spec().id == *id;
+    const auto compiled = id ? compiled_language(*id) : nullptr;
+    const bool same = it != highlighters_.end() && compiled && &it->second->language() == compiled.get();
     if (!same) {
         if (it != highlighters_.end()) {
             for (ui::EditorWidget* v : views_of(b)) v->view().set_styler(nullptr);
             highlighters_.erase(it);
         }
         if (id) {
-            if (const auto lang = syntax::Languages::builtin().get(*id);
+            if (const auto& lang = compiled;
                 lang && lang->query()) {
                 auto h = std::make_unique<syntax::Highlighter>(*syntax_, lang, b.document_ptr());
                 // Обычный файл — сразу в цвете, огромный не ждём; при восстановлении сессии
@@ -97,7 +130,7 @@ void EditorApp::open_set_syntax() {
             current != highlighters_.end() ? std::string_view(current->second->language().spec().id) : "plain";
         items.push_back(
             {.id = "plain", .label = "Plain Text", .hint = active == "plain" ? "current" : ""});
-        for (const syntax::LanguageSpec& s : syntax::Languages::builtin().specs())
+        for (const syntax::LanguageSpec& s : syntax_languages().specs())
             items.push_back({.id = std::string(s.id),
                              .label = std::string(s.name),
                              .hint = active == s.id ? "current" : ""});

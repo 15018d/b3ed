@@ -16,7 +16,7 @@ struct Command {
     std::string name;
     std::string title;
 };
-enum class ResourceKind : std::uint8_t { ColorTheme, IconTheme };
+enum class ResourceKind : std::uint8_t { ColorTheme, IconTheme, LanguagePackage };
 struct Contribution {
     ResourceKind kind;
     std::string id;

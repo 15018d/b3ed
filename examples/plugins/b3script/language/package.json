@@ -1,0 +1,15 @@
+{
+    "schema_version": 1,
+    "id": "example.b3script",
+    "name": "B3 Script",
+    "languages": [{
+        "id": "b3script",
+        "name": "B3 Script",
+        "scope": "source.b3script",
+        "extensions": ["b3s"],
+        "filenames": ["B3file"],
+        "interpreters": ["b3script"],
+        "grammar": "builtin/python",
+        "highlights": ["builtin/python", "queries/highlights.scm"]
+    }]
+}

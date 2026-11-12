@@ -115,9 +115,11 @@ Result<Manifest> parse_manifest(std::string_view text) {
     if (const auto* resources = root->find("contributes")) {
         if (!resources->as_object()) return Error{0, "Plugin contributes must be an object"};
         for (const auto& [key, unused] : *resources->as_object())
-            if (key != "color_themes" && key != "icon_themes") return Error{0, "Unknown plugin contribution: " + key};
-        for (const auto kind : {ResourceKind::ColorTheme, ResourceKind::IconTheme}) {
-            const auto status = contributions(*resources, kind == ResourceKind::ColorTheme ? "color_themes" : "icon_themes", kind, result.contributions);
+            if (key != "color_themes" && key != "icon_themes" && key != "language_packages") return Error{0, "Unknown plugin contribution: " + key};
+        for (const auto& [key, kind] : {std::pair{"color_themes", ResourceKind::ColorTheme},
+                                      std::pair{"icon_themes", ResourceKind::IconTheme},
+                                      std::pair{"language_packages", ResourceKind::LanguagePackage},}) {
+            const auto status = contributions(*resources, key, kind, result.contributions);
             if (!status) return status.error();
         }
     }

@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <utility>
+#include "packages/registry.hpp"
 
 namespace b3ed::syntax {
 namespace {
@@ -154,8 +155,10 @@ void SyntaxService::run(const std::stop_token& stop) {
 
 Highlighter::Highlighter(SyntaxService& service, std::shared_ptr<const Language> language, std::shared_ptr<Document> doc)
     : service_(&service), language_(std::move(language)), doc_(std::move(doc)),
-      job_(std::make_shared<SyntaxService::Job>(language_)), cursor_(ts_query_cursor_new()) {
+      job_(std::make_shared<SyntaxService::Job>(language_)), cursor_(ts_query_cursor_new()),
+      bounded_query_(language_ && !language_->spec().package.empty() && !packages::builtin_registry().package(language_->spec().package)) {
     B3ED_VERIFY(language_);
+    if (bounded_query_) ts_query_cursor_set_match_limit(cursor_, 4096);
     doc_changed_ = doc_->on_change().connect([this](const DocumentChange& c) { on_change(c); });
     enqueue(doc_->text());
 }
@@ -240,18 +243,30 @@ void Highlighter::styles(const TextSnapshot& text, std::size_t start, std::size_
     end = std::min({end, text.size(), start + kMaxPaintRange});
 
     ts_query_cursor_set_byte_range(cursor_, static_cast<std::uint32_t>(start), static_cast<std::uint32_t>(end));
-    ts_query_cursor_exec(cursor_, query, ts_tree_root_node(tree_));
+    const auto root = ts_tree_root_node(tree_);
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(4);
+    const TSQueryCursorOptions options{
+        .payload = &deadline,
+        .progress_callback = [](TSQueryCursorState* state) {
+            return std::chrono::steady_clock::now() >= *static_cast<const std::chrono::steady_clock::time_point*>(state->payload);
+        },
+    };
+    if (bounded_query_) ts_query_cursor_exec_with_options(cursor_, query, root, &options);
+    else ts_query_cursor_exec(cursor_, query, root);
     std::vector<Candidate> found;
     TSQueryMatch match;
     while (ts_query_cursor_next_match(cursor_, &match)) {
+        if (bounded_query_ && (found.size() >= 8192 || std::chrono::steady_clock::now() >= deadline)) break;
         if (!language_->predicates_hold(match, text)) continue;
         for (std::uint16_t i = 0; i < match.capture_count; ++i) {
+            if (bounded_query_ && found.size() >= 8192) break;
             const auto style = language_->capture_style(match.captures[i].index);
             if (!style) continue;
             const TSNode n = match.captures[i].node;
             found.push_back({ts_node_start_byte(n), ts_node_end_byte(n), match.pattern_index, *style});
         }
     }
+    if (bounded_query_) ts_query_cursor_exec(cursor_, query, root);  // снять указатель на локальные options
     // Для одного узла главнее шаблон, что ПОЗЖЕ в запросе: запросы грамматик начинаются
     // с общих правил ((identifier) @variable) и уточняют их ниже (@constant, @function);
     // так же склеиваются файлы (C, затем C++). Вложенный узел перекрывает объемлющий.

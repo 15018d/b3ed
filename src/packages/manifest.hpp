@@ -30,6 +30,7 @@ struct LanguageServer {
     std::vector<std::string> root_markers = {};
     json::Value initialization_options = {};
     std::vector<std::pair<std::string, std::string>> language_ids = {};
+    friend bool operator==(const LanguageServer&, const LanguageServer&) = default;
 };
 // NOLINTEND(readability-redundant-member-init)
 struct Manifest {

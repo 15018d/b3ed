@@ -14,12 +14,7 @@ int run_gui(const GuiOptions& options) {
 
     // Настройки: встроенные → settings.json → командная строка.
     config::Settings settings(config::builtin_schema());
-    {
-        std::vector<std::string> languages{"plain"};  // "[plain]" — файлы без языка
-        for (const syntax::LanguageSpec& spec : syntax::Languages::builtin().specs())
-            languages.emplace_back(spec.id);
-        settings.set_known_languages(std::move(languages));
-    }
+    // Проверка id секций откладывается до фонового каталога: языки плагинов ещё неизвестны.
     GuiOptions opts = options;
     if (!opts.settings_file) {
         if (const auto dir = fs::config_dir()) opts.settings_file = *dir / "settings.json";

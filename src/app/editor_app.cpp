@@ -30,6 +30,7 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
     syntax_ = std::make_unique<syntax::SyntaxService>([p = platform_] { p->wake(); });
     git_ = std::make_unique<git::GitService>([p = platform_] { p->wake(); });
     plugins_ = std::make_unique<plugins::Service>([p = platform_] { p->wake(); });
+    language_loader_ = std::make_unique<plugins::LanguageService>([p = platform_] { p->wake(); });
     lsp_reload_specs();
     layout_->find_panel().on_query_changed = [this] { update_find(true); };
     settings_changed_ = settings_->on_change().connect(
@@ -251,6 +252,7 @@ void EditorApp::after_events() {
     }
     poll_themes();
     poll_plugins();
+    poll_language_catalog();
     terminal_poll();
     drain_project_search();
     git_poll();

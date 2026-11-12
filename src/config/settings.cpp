@@ -227,34 +227,50 @@ void Settings::parse_language_section(std::string_view header, const json::Value
     }
 }
 
-void Settings::set_layer(Layer layer, const json::Object& values, std::string_view source) {
-    const auto before = effective_snapshot();
-    const auto idx = static_cast<std::size_t>(layer);
+Settings::LayerValues Settings::parse_layer(Layer layer, const json::Object& values, std::string_view source,
+                                           std::vector<std::string>& diagnostics) const {
     LayerValues accepted;
-    std::vector<std::string> diags;
     for (const auto& [key, value] : values) {
         if (key.starts_with('[')) {
-            parse_language_section(key, value, source, accepted, diags);
+            parse_language_section(key, value, source, accepted, diagnostics);
             continue;
         }
         const SettingSpec* spec = schema_->find(key);
         if (!spec) {
             const std::string hint = schema_->suggest(key);
-            diags.push_back(hint.empty() ? std::format("{}: unknown setting \"{}\"", source, key)
+            diagnostics.push_back(hint.empty() ? std::format("{}: unknown setting \"{}\"", source, key)
                                          : std::format(R"({}: unknown setting "{}" (did you mean "{}"?))", source, key, hint));
             continue;
         }
         if (spec->user_only && layer == Layer::kProject) {
-            diags.push_back(std::format(R"({}: "{}" can only be set in your user settings.json)", source, key));
+            diagnostics.push_back(std::format(R"({}: "{}" can only be set in your user settings.json)", source, key));
             continue;
         }
         if (const std::string problem = SettingsSchema::validate(*spec, value); !problem.empty()) {
-            diags.push_back(std::format("{}: \"{}\": {}", source, key, problem));
+            diagnostics.push_back(std::format("{}: \"{}\": {}", source, key, problem));
             continue;
         }
         accepted.values.set(key, value);
     }
-    layers_[idx] = std::move(accepted);
+    return accepted;
+}
+void Settings::set_known_languages(std::vector<std::string> ids) {
+    if (known_languages_ == ids) return;
+    const auto before = effective_snapshot();
+    known_languages_ = std::move(ids);
+    for (std::size_t index = 0; index < kLayerCount; ++index) {
+        diagnostics_[index].clear();
+        layers_[index] = parse_layer(static_cast<Layer>(index), raw_layers_[index], sources_[index], diagnostics_[index]);
+    }
+    notify_changes(before);
+}
+void Settings::set_layer(Layer layer, const json::Object& values, std::string_view source) {
+    const auto before = effective_snapshot();
+    const auto idx = static_cast<std::size_t>(layer);
+    std::vector<std::string> diags;
+    layers_[idx] = parse_layer(layer, values, source, diags);
+    raw_layers_[idx] = values;
+    sources_[idx] = source;
     diagnostics_[idx] = std::move(diags);
     notify_changes(before);
 }
@@ -277,13 +293,17 @@ Status Settings::set(Layer layer, std::string_view key, json::Value value) {
     if (const std::string problem = SettingsSchema::validate(*spec, value); !problem.empty())
         return Error{0, std::format("\"{}\": {}", key, problem)};
     const auto before = effective_snapshot();
-    layers_[static_cast<std::size_t>(layer)].values.set(std::string(key), std::move(value));
+    const auto index = static_cast<std::size_t>(layer);
+    raw_layers_[index].set(std::string(key), value);
+    layers_[index].values.set(std::string(key), std::move(value));
     notify_changes(before);
     return {};
 }
 
 void Settings::clear_layer(Layer layer) {
     const auto before = effective_snapshot();
+    raw_layers_[static_cast<std::size_t>(layer)] = {};
+    sources_[static_cast<std::size_t>(layer)].clear();
     layers_[static_cast<std::size_t>(layer)] = {};
     diagnostics_[static_cast<std::size_t>(layer)].clear();
     notify_changes(before);

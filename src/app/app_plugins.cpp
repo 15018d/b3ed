@@ -93,7 +93,7 @@ void EditorApp::show_plugin_log() {
     open_view(buffer);
 }
 void EditorApp::plugin_event(std::string name, Buffer* buffer) {
-    if (!plugins_ || !plugin_catalog_ || plugin_catalog_->plugins.empty()) return;
+    if (!plugins_ || !plugin_catalog_ || plugin_startup_pending_ || plugin_catalog_->plugins.empty()) return;
     if (std::ranges::none_of(plugin_catalog_->plugins, [&](const auto& plugin) {
         return std::ranges::find(plugin.events, name) != plugin.events.end();
     })) return;
@@ -105,6 +105,8 @@ void EditorApp::poll_plugins() {
         if (update.generation != plugin_generation_) continue;
         if (update.catalog) {
             plugin_catalog_ = update.catalog;
+            plugin_startup_pending_ = true;
+            language_loader_->submit(plugin_catalog_, language_catalog_);
             reload_themes();
             for (const auto& diagnostic : plugin_catalog_->diagnostics) plugin_log(diagnostic, true);
             for (const auto& plugin : plugin_catalog_->plugins) {
@@ -118,10 +120,6 @@ void EditorApp::poll_plugins() {
                     else plugin_log(status.error().message, true);
                 }
             }
-            const auto depth = std::exchange(plugin_depth_, plugin_reload_depth_);
-            plugin_event("startup", active_buffer());
-            for (const auto& buffer : workspace_.buffers()) plugin_event("document_opened", buffer.get());
-            plugin_depth_ = depth;
             if (quick_->is_open() && quick_->name() == "command_palette") quick_->refresh();
             plugin_log("Loaded " + std::to_string(plugin_catalog_->plugins.size()) + " plugin manifests");
             force_redraw_ = true;
