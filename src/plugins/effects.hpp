@@ -4,6 +4,7 @@
 // Проверка результата процесса до изменения редактора. Диапазоны — UTF-8 байты снимка.
 #include "core/replace.hpp"
 #include "core/json.hpp"
+#include "plugins/quick_pick.hpp"
 namespace b3ed::plugins {
 struct RequestedCommand { std::string name; json::Object args; };
 struct Effects {
@@ -11,6 +12,7 @@ struct Effects {
     std::vector<RequestedCommand> commands;
     std::vector<std::string> logs;
     std::string status;
+    std::optional<QuickPickRequest> quick_pick;
 };
 Result<Effects> plan_effects(const json::Value& result, std::string_view text);
 }  // namespace b3ed::plugins

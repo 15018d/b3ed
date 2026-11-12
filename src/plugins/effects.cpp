@@ -44,6 +44,14 @@ Result<Effects> plan_effects(const json::Value& result, std::string_view text) {
             if (!name || !name->as_string() || name->as_string()->empty() || name->as_string()->size() > 256 ||
                 !args || !args->as_object()) return Error{0, "Invalid editor command requested by plugin"};
             plan.commands.push_back({*name->as_string(), *args->as_object()});
+        } else if (*type->as_string() == "quick_pick") {
+            const auto* token = effect.find("token");
+            const auto* options = effect.find("options");
+            if (plan.quick_pick || !token || !token->is_integer() || token->as_integer().value_or(0) <= 0 || !options)
+                return Error{0, "Invalid quick_pick request"};
+            auto pick = parse_quick_pick(*options);
+            if (!pick) return pick.error();
+            plan.quick_pick = QuickPickRequest{token->as_integer().value_or(0), std::move(*pick)};
         } else if (*type->as_string() == "status" || *type->as_string() == "log") {
             const auto* message = effect.find("text");
             if (!message || !message->as_string() || message->as_string()->size() > 32768 || !utf8::is_valid(*message->as_string()))
@@ -52,6 +60,8 @@ Result<Effects> plan_effects(const json::Value& result, std::string_view text) {
             else plan.status = *message->as_string();
         } else { return Error{0, "Unknown plugin effect"}; }
     }
+    if (plan.quick_pick && (!plan.edits.empty() || !plan.commands.empty()))
+        return Error{0, "quick_pick cannot be combined with edits or editor commands"};
     std::ranges::stable_sort(plan.edits, {}, [](const auto& edit) { return edit.range.start; });
     std::size_t end = 0;
     for (const auto& edit : plan.edits) {

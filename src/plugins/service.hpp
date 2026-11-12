@@ -18,6 +18,7 @@ namespace b3ed::plugins {
 struct Context {
     json::Value metadata = json::Object{};
     std::optional<TextSnapshot> text;
+    std::string focus;
 };
 struct Update {
     std::uint64_t generation = 0;
@@ -26,6 +27,8 @@ struct Update {
     json::Value context;
     json::Value result;
     int depth = 0;
+    bool stopped = false;
+    std::string focus;
 };
 class Service {
 public:
@@ -38,6 +41,9 @@ public:
     std::uint64_t reload(std::filesystem::path root, std::vector<std::string> disabled);
     Status command(std::string plugin, std::string name, Context context, json::Value args, int depth = 0);
     Status event(std::string name, Context context, int depth = 0);
+    // Ответы UI имеют отдельную очередь: обычные команды не могут вытеснить освобождение callback.
+    Status reply(std::string plugin, std::uint64_t generation, std::int64_t token,
+                 json::Value context, json::Value result, int depth, bool invoke = true, std::string focus = {});
     std::deque<Update> take();
 private:
     struct Job {
@@ -48,6 +54,7 @@ private:
         Context context;
         json::Value args;
         int depth = 0;
+        std::int64_t token = 0;
         std::filesystem::path root;
         std::vector<std::string> disabled;
     };
@@ -60,6 +67,7 @@ private:
     std::mutex mutex_;
     std::condition_variable_any condition_;
     std::deque<Job> pending_;
+    std::deque<Job> replies_;
     std::deque<Update> ready_;
     std::jthread worker_;
 };

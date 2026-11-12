@@ -110,7 +110,7 @@ Service::~Service() { worker_.request_stop(); condition_.notify_all(); }
 std::uint64_t Service::reload(std::filesystem::path root, std::vector<std::string> disabled) {
     const std::scoped_lock lock(mutex_);
     const auto generation = ++generation_;
-    pending_.clear(); ready_.clear();
+    pending_.clear(); replies_.clear(); ready_.clear();
     Job job; job.generation = generation; job.method = "reload"; job.root = std::move(root); job.disabled = std::move(disabled);
     pending_.push_back(std::move(job)); condition_.notify_all();
     return generation;
@@ -130,6 +130,20 @@ Status Service::command(std::string plugin, std::string name, Context context, j
 Status Service::event(std::string name, Context context, int depth) {
     Job job; job.method = "event"; job.name = std::move(name); job.context = std::move(context); job.depth = depth;
     return submit(std::move(job));
+}
+Status Service::reply(std::string plugin, std::uint64_t generation, std::int64_t token,
+                      json::Value context, json::Value result, int depth, bool invoke, std::string focus) {
+    const std::scoped_lock lock(mutex_);
+    if (generation != generation_) return {};
+    if (token <= 0) return Error{0, "Invalid plugin UI callback id"};
+    if (replies_.size() >= 128) return Error{0, "Plugin UI reply queue is full"};
+    Job job; job.generation = generation; job.plugin = std::move(plugin); job.token = token;
+    job.method = invoke && depth <= 8 ? "ui_reply" : "ui_drop";
+    job.context.metadata = std::move(context); job.args = std::move(result); job.depth = depth;
+    job.context.focus = std::move(focus);
+    replies_.push_back(std::move(job)); condition_.notify_all();
+    if (depth > 8) return Error{0, "Plugin UI callback chain is too deep"};
+    return {};
 }
 std::deque<Update> Service::take() {
     const std::scoped_lock lock(mutex_);
@@ -151,8 +165,9 @@ void Service::run(const std::stop_token& stop) {
         Job job;
         {
             std::unique_lock lock(mutex_);
-            if (!condition_.wait(lock, stop, [&] { return !pending_.empty(); })) return;
-            job = std::move(pending_.front()); pending_.pop_front();
+            if (!condition_.wait(lock, stop, [&] { return !pending_.empty() || !replies_.empty(); })) return;
+            auto& queue = replies_.empty() ? pending_ : replies_;
+            job = std::move(queue.front()); queue.pop_front();
         }
         const auto cancelled = [&] { return stop.stop_requested() || generation_ != job.generation; };
         if (cancelled()) continue;
@@ -163,6 +178,24 @@ void Service::run(const std::stop_token& stop) {
             publish(std::move(update)); continue;
         }
         if (!catalog) continue;
+        if (job.method == "ui_reply" || job.method == "ui_drop") {
+            // Никогда не активировать новый хост ради старого callback.
+            const auto session = sessions.find(job.plugin);
+            if (session == sessions.end() || !session->second || !session->second->active || session->second->disabled) continue;
+            json::Object request; request.set("method", job.method); request.set("token", job.token);
+            request.set("context", job.context.metadata); request.set("args", job.args);
+            auto result = session->second->call(std::move(request), false, cancelled);
+            Update update; update.generation = job.generation; update.plugin = job.plugin;
+            update.context = std::move(job.context.metadata); update.depth = job.depth;
+            update.focus = std::move(job.context.focus);
+            if (!result) { session->second->disable(); update.result = error_result(result.error().message); }
+            else {
+                if (const auto* fatal = result->find("fatal"); fatal && fatal->as_bool() == true) session->second->disable();
+                update.result = std::move(*result);
+            }
+            update.stopped = session->second->disabled;
+            publish(std::move(update)); continue;
+        }
         auto context = std::move(job.context.metadata);
         if (job.context.text) {
             // Снимок захвачен в UI за O(1); обход дерева и проверка текста — только здесь.
@@ -207,12 +240,13 @@ void Service::run(const std::stop_token& stop) {
             if (!selected || cancelled()) continue;
             Update update; update.generation = job.generation; update.plugin = manifest.id;
             update.context = context; update.depth = job.depth;
+            update.focus = job.context.focus;
             if (job.method == "command" && std::ranges::find(manifest.commands, job.name, &Command::name) == manifest.commands.end()) {
                 update.result = error_result("Unknown declared plugin command");
                 publish(std::move(update)); continue;
             }
             const auto active = ensure(manifest);
-            if (!active) { update.result = error_result(active.error().message); }
+            if (!active) { update.result = error_result(active.error().message); update.stopped = true; }
             else {
                 json::Object request;
                 request.set("method", job.method); request.set("name", job.name); request.set("context", context); request.set("args", job.args);
@@ -223,6 +257,7 @@ void Service::run(const std::stop_token& stop) {
                     if (fatal && fatal->as_bool() == true) sessions[manifest.id]->disable();
                     update.result = std::move(*result);
                 }
+                update.stopped = sessions[manifest.id]->disabled;
             }
             publish(std::move(update));
         }

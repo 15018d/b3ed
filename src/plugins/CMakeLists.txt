@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-add_library(b3ed_plugins STATIC manifest.cpp runtime.cpp service.cpp effects.cpp)
+add_library(b3ed_plugins STATIC manifest.cpp runtime.cpp service.cpp effects.cpp quick_pick.cpp)
 target_link_libraries(b3ed_plugins PUBLIC b3ed_core b3ed_platform PRIVATE b3ed_lua)
 b3ed_set_warnings(b3ed_plugins)
 add_library(b3ed_plugin_languages STATIC languages.cpp language_service.cpp)

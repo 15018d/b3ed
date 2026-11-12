@@ -27,6 +27,7 @@
 
 #include "app/gui_app.hpp"
 #include "plugins/service.hpp"
+#include "plugins/quick_pick.hpp"
 #include "plugins/language_service.hpp"
 #include "app/main_layout.hpp"
 #include "config/settings.hpp"
@@ -259,6 +260,14 @@ private:
     void show_plugin_log();
     plugins::Context plugin_context(Buffer* buffer = nullptr);
     void plugin_event(std::string name, Buffer* buffer);
+    struct PluginPick;
+    std::string plugin_focus_context() const;
+    std::string_view plugin_ui_context_error(const plugins::Update& source, bool allow_picker = false) const;
+    void show_plugin_pick(const plugins::Update& source, plugins::QuickPickRequest request);
+    void reject_plugin_pick(const plugins::Update& source, std::int64_t token, std::string reason, bool invoke = true);
+    void reply_plugin_pick(const plugins::Update& source, std::int64_t token, json::Value answer, bool user, bool invoke = true);
+    void cancel_plugin_pick(std::string reason, bool notify = true, bool user = false, std::string_view owner = {});
+    void poll_plugin_pick();
 
     // ================================================================ команды приложения
     static std::string_view app_command_title(std::string_view name);
@@ -315,7 +324,7 @@ private:
 
     // ================================================================ оверлеи
     bool overlay_open() const;
-    void close_overlay();
+    void close_overlay(bool user_cancel = false);
     void defer(std::function<void()> action);
     void run_deferred();
     void overlay_move(int delta);
@@ -680,6 +689,7 @@ private:
     int plugin_depth_ = 0;
     int plugin_reload_depth_ = 0;
     bool plugin_startup_pending_ = false;
+    std::shared_ptr<PluginPick> plugin_pick_;
     std::string plugin_log_;
     std::unordered_map<std::uint64_t, std::unique_ptr<syntax::Highlighter>> highlighters_;
     std::unordered_map<std::uint64_t, std::string>

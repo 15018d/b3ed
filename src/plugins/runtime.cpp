@@ -18,6 +18,8 @@
 
 #include "core/utf8.hpp"
 #include "platform/fs.hpp"
+#include "plugins/quick_pick.hpp"
+#include <limits>
 
 namespace b3ed::plugins {
 // luaL_error — штатный variadic C API Lua; сборка Lua как C++ сохраняет RAII при ошибке.
@@ -64,6 +66,9 @@ struct Runtime::Impl {
     std::size_t effect_bytes = 0;
     std::size_t conversion_bytes = 0;
     json::Array effects;
+    std::map<std::int64_t, int> callbacks;
+    std::vector<std::int64_t> created_callbacks;
+    std::int64_t next_callback = 0;
 
     static Impl& self(lua_State* lua) { return **static_cast<Impl**>(lua_getextraspace(lua)); }
     // Lua требует realloc-совместимый аллокатор; владелец всех блоков — lua_State.
@@ -170,6 +175,13 @@ struct Runtime::Impl {
     void effect(lua_State* lua, json::Object value) {
         if (activating && value.find("type") && *value.find("type")->as_string() != "log")
             luaL_error(lua, "Activation can register handlers and log; editor actions belong in a command or event");
+        const auto type = *value.find("type")->as_string();
+        for (const auto& existing : effects) {
+            const auto other = *existing.find("type")->as_string();
+            if ((type == "quick_pick" && (other == "edit" || other == "command")) ||
+                ((type == "edit" || type == "command") && other == "quick_pick"))
+                luaL_error(lua, "quick_pick cannot be combined with edits or editor commands");
+        }
         effect_bytes += json::write(value, {.indent = 0}).size();
         if (effects.size() >= 64 || effect_bytes > 2 * kText) luaL_error(lua, "Too many plugin effects");
         effects.emplace_back(std::move(value));
@@ -219,6 +231,31 @@ struct Runtime::Impl {
         runtime.effect(lua, std::move(effect));
         return 0;
     }
+    static int quick_pick(lua_State* lua) {
+        auto& runtime = self(lua);
+        if (!runtime.callbacks.empty()) return luaL_error(lua, "Plugin already has a pending quick pick");
+        if (runtime.next_callback == std::numeric_limits<std::int64_t>::max()) return luaL_error(lua, "UI request ids exhausted; reload plugin");
+        luaL_checktype(lua, 2, LUA_TFUNCTION);
+        runtime.conversion_bytes = 0;
+        std::set<const void*> ancestors;
+        std::size_t nodes = 0;
+        auto options = runtime.json_value(lua, 1, 0, nodes, ancestors);
+        const auto validated = parse_quick_pick(options);
+        if (!validated) return luaL_error(lua, "%s", validated.error().message.c_str());
+        const auto token = ++runtime.next_callback;
+        json::Object effect; effect.set("type", "quick_pick"); effect.set("token", token); effect.set("options", std::move(options));
+        runtime.effect(lua, std::move(effect));
+        lua_pushvalue(lua, 2);
+        runtime.callbacks.emplace(token, luaL_ref(lua, LUA_REGISTRYINDEX));
+        runtime.created_callbacks.push_back(token);
+        return 0;
+    }
+    void release_callback(std::int64_t token) {
+        const auto found = callbacks.find(token);
+        if (found == callbacks.end()) return;
+        luaL_unref(state, LUA_REGISTRYINDEX, found->second);
+        callbacks.erase(found);
+    }
     static int require(lua_State* lua) {
         auto& runtime = self(lua);
         auto name = string(lua, 1);
@@ -260,6 +297,7 @@ struct Runtime::Impl {
         lua_newtable(state);
         lua_pushinteger(state, 1); lua_setfield(state, -2, "api_version");
         lua_pushlightuserdata(state, this); lua_setfield(state, -2, "null");
+        lua_pushcfunction(state, quick_pick); lua_setfield(state, -2, "quick_pick");
         for (const bool command : {false, true}) {
             lua_pushboolean(state, command); lua_pushcclosure(state, register_handler, 1);
             lua_setfield(state, -2, command ? "register_command" : "on");
@@ -280,13 +318,15 @@ struct Runtime::Impl {
     json::Value call(const json::Value& request) {
         if (!state) return failure("Cannot allocate Lua state", true);
         effects.clear(); effect_bytes = 0; timed_out = false; memory_failed = false;
+        created_callbacks.clear();
         deadline = Clock::now() + std::chrono::milliseconds(100);
         lua_settop(state, 0);
         lua_sethook(state, hook, LUA_MASKCOUNT, 1000);
         int status = LUA_OK;
         const auto* method = request.find("method");
         if (!method || !method->as_string()) return failure("Invalid host method");
-        if (*method->as_string() != "activate" && *method->as_string() != "command" && *method->as_string() != "event") return failure("Unknown host method");
+        const auto& operation = *method->as_string();
+        if (operation != "activate" && operation != "command" && operation != "event" && operation != "ui_reply" && operation != "ui_drop") return failure("Unknown host method");
         if (*method->as_string() == "activate") {
             if (loaded) return failure("Plugin is already active");
             const auto source = read_resource(manifest.root, manifest.entry);
@@ -300,12 +340,26 @@ struct Runtime::Impl {
             loaded = status == LUA_OK;
         } else {
             if (!loaded) return failure("Plugin is not active", true);
-            const auto* name = request.find("name");
-            if (!name || !name->as_string()) return failure("Invalid handler name");
-            const auto& handlers = *method->as_string() == "command" ? commands : events;
-            const auto found = handlers.find(*name->as_string());
-            if (found == handlers.end()) return failure("Unknown plugin handler");
-            lua_rawgeti(state, LUA_REGISTRYINDEX, found->second);
+            if (operation == "ui_reply" || operation == "ui_drop") {
+                const auto* id = request.find("token");
+                if (!id || !id->is_integer() || id->as_integer().value_or(0) <= 0) return failure("Invalid UI callback id");
+                const auto token = id->as_integer().value_or(0);
+                const auto found = callbacks.find(token);
+                if (operation == "ui_drop") {
+                    release_callback(token);
+                    json::Object result; result.set("ok", true); result.set("effects", json::Array{}); return result;
+                }
+                if (found == callbacks.end()) return failure("UI callback is unknown or already consumed");
+                lua_rawgeti(state, LUA_REGISTRYINDEX, found->second);
+                release_callback(token);  // функция удерживается стеком до завершения pcall
+            } else {
+                const auto* name = request.find("name");
+                if (!name || !name->as_string()) return failure("Invalid handler name");
+                const auto& handlers = operation == "command" ? commands : events;
+                const auto found = handlers.find(*name->as_string());
+                if (found == handlers.end()) return failure("Unknown plugin handler");
+                lua_rawgeti(state, LUA_REGISTRYINDEX, found->second);
+            }
             const auto* context = request.find("context");
             const auto* args = request.find("args");
             push(state, context ? *context : json::Value(json::Object{}));
@@ -313,6 +367,7 @@ struct Runtime::Impl {
             status = lua_pcall(state, 2, 0, 0);
         }
         if (status != LUA_OK || timed_out || memory_failed) {
+            for (const auto token : created_callbacks) release_callback(token);
             const char* error = lua_tostring(state, -1);
             return failure(error ? std::string(error) : "Plugin execution failed",
                            timed_out || memory_failed || status == LUA_ERRMEM || !loaded);

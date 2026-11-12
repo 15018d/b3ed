@@ -1,0 +1,7 @@
+{
+    "api_version": 1,
+    "id": "quick_pick",
+    "name": "Quick Pick",
+    "entry": "main.lua",
+    "commands": [{"name": "surround", "title": "Surround Selections"}]
+}

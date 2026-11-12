@@ -83,7 +83,7 @@ void EditorApp::register_file_commands() {
 
 void EditorApp::register_view_commands() {
     add_command("app.command_palette",
-                [this] { quick_->is_open() ? close_overlay() : open_command_palette(); });
+                [this] { quick_->is_open() && quick_->name() != "plugin_quick_pick" ? close_overlay() : open_command_palette(); });
     add_command("app.toggle_sidebar", [this] {
         const bool show = !layout_->sidebar_visible();
         if (!show && host_->focus() == &layout_->sidebar()) host_->set_focus(group_->active());
@@ -206,7 +206,7 @@ void EditorApp::register_overlay_commands() {
     add_command("overlay.complete", [this] {
         if (quick_->is_open()) (void)quick_->complete();
     });
-    add_command("overlay.cancel", [this] { close_overlay(); });
+    add_command("overlay.cancel", [this] { close_overlay(plugin_depth_ == 0); });
     add_command("menu.next", [this] { step_menu(1); });
     add_command("menu.previous", [this] { step_menu(-1); });
 }
@@ -215,7 +215,7 @@ bool EditorApp::overlay_open() const {
     return quick_->is_open() || menu_open_.has_value() || context_menu_.has_value();
 }
 
-void EditorApp::close_overlay() {
+void EditorApp::close_overlay(bool user_cancel) {
     if (context_menu_) {
         context_menu_.reset();
         popup_->set_visible(false);
@@ -236,6 +236,7 @@ void EditorApp::close_overlay() {
         host_->hide_overlay();
         host_->set_focus(focus_after_quick_ ? focus_after_quick_ : group_->active());
         focus_after_quick_ = nullptr;
+        cancel_plugin_pick(user_cancel ? "cancelled" : "replaced", true, user_cancel);
     }
 }
 
@@ -274,13 +275,14 @@ void EditorApp::overlay_accept() {
 }
 
 void EditorApp::show_quick_panel(ui::QuickPanelSpec spec) {
+    cancel_plugin_pick("replaced");
     if (menu_open_) close_overlay();
     // Вернуть фокус туда, где был (вкладка или боковая панель).
     if (!quick_->is_open()) focus_after_quick_ = host_->focus();
     quick_->open(std::move(spec));
     quick_->place(host_->root().bounds());
     host_->show_overlay(*quick_, [this](const platform::MouseButtonEvent&) {
-        close_overlay();
+        close_overlay(true);
         return true;
     });
     host_->set_focus(&quick_->input());

@@ -29,6 +29,7 @@ add_executable(b3ed_tests
   packages/registry_test.cpp
   plugins/plugins_test.cpp
   plugins/languages_test.cpp
+  plugins/quick_pick_test.cpp
   platform/file_watcher_test.cpp
   platform/fs_test.cpp
   platform/process_test.cpp
