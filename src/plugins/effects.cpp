@@ -44,6 +44,12 @@ Result<Effects> plan_effects(const json::Value& result, std::string_view text) {
             if (!name || !name->as_string() || name->as_string()->empty() || name->as_string()->size() > 256 ||
                 !args || !args->as_object()) return Error{0, "Invalid editor command requested by plugin"};
             plan.commands.push_back({*name->as_string(), *args->as_object()});
+        } else if (*type->as_string() == "panel" || *type->as_string() == "close_panel") {
+            const auto* options = effect.find("options");
+            if (!options) return Error{0, "Missing panel options"};
+            auto panel = parse_panel(*options, *type->as_string() == "close_panel");
+            if (!panel) return panel.error();
+            plan.panels.push_back(std::move(*panel));
         } else if (*type->as_string() == "quick_pick") {
             const auto* token = effect.find("token");
             const auto* options = effect.find("options");
@@ -60,8 +66,9 @@ Result<Effects> plan_effects(const json::Value& result, std::string_view text) {
             else plan.status = *message->as_string();
         } else { return Error{0, "Unknown plugin effect"}; }
     }
-    if (plan.quick_pick && (!plan.edits.empty() || !plan.commands.empty()))
-        return Error{0, "quick_pick cannot be combined with edits or editor commands"};
+    if ((!plan.panels.empty() && (!plan.edits.empty() || !plan.commands.empty() || plan.quick_pick)) ||
+        (plan.quick_pick && (!plan.edits.empty() || !plan.commands.empty())))
+        return Error{0, "UI requests cannot be combined with edits, commands or another UI kind"};
     std::ranges::stable_sort(plan.edits, {}, [](const auto& edit) { return edit.range.start; });
     std::size_t end = 0;
     for (const auto& edit : plan.edits) {

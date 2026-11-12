@@ -3,7 +3,6 @@
 
 // UI владеет панелью и исходным снимком; Lua-функция живёт только в своём процессе.
 #include "app/editor_app.hpp"
-#include "core/case_fold.hpp"
 
 namespace b3ed::app {
 struct EditorApp::PluginPick {
@@ -11,16 +10,6 @@ struct EditorApp::PluginPick {
     plugins::QuickPickRequest request;
 };
 namespace {
-bool subsequence(std::string_view query, std::string_view label) {
-    std::size_t wanted = 0;
-    for (std::size_t index = 0; index < label.size() && wanted < query.size();) {
-        const auto candidate = utf8::decode(label, index);
-        const auto next = utf8::decode(query, wanted);
-        if (simple_fold(candidate.cp) == simple_fold(next.cp)) wanted += next.len;
-        index += candidate.len;
-    }
-    return wanted == query.size();
-}
 std::int64_t integer(const json::Value& value, std::string_view key) {
     const auto* item = value.find(key); return item ? item->as_integer().value_or(0) : 0;
 }
@@ -37,8 +26,12 @@ json::Value cancelled(std::string reason, std::string query = {}) {
 }
 }
 std::string EditorApp::plugin_focus_context() const {
-    auto* focus = host_->focus();
+    return plugin_widget_focus_context(host_->focus());
+}
+std::string EditorApp::plugin_widget_focus_context(ui::Widget* focus) const {
     if (!focus) return "none";
+    if (focus->is_within(layout_->output_panel()) && active_plugin_panel_)
+        return "panel:" + active_plugin_panel_->first + "/" + active_plugin_panel_->second;
     if (auto* editor = dynamic_cast<ui::EditorWidget*>(focus)) {
         const auto view = navigation_views_.find(editor);
         if (view != navigation_views_.end()) return "view:" + std::to_string(view->second);
@@ -67,6 +60,7 @@ std::string_view EditorApp::plugin_ui_context_error(const plugins::Update& sourc
     if (!std::cmp_equal(current, integer(context, "view"))) return "active view changed";
     const bool own_picker = allow_picker && plugin_pick_ && quick_->is_open() && quick_->name() == "plugin_quick_pick" &&
         host_->focus() && host_->focus()->is_within(*quick_);
+    if (own_picker && source.focus != plugin_widget_focus_context(focus_after_quick_)) return "focus changed";
     if (!own_picker && source.focus != plugin_focus_context()) return "focus changed";
     if (view) {
         const auto* original = context.find("selections");
@@ -104,10 +98,7 @@ void EditorApp::show_plugin_pick(const plugins::Update& source, plugins::QuickPi
         items.reserve(state->request.options.items.size());
         for (const auto& item : state->request.options.items)
             items.push_back({.id = item.id, .label = item.label, .detail = item.detail, .hint = item.hint, .disabled = item.disabled});
-        std::size_t work = 0;
-        for (const auto& item : items) work += query.size() * item.label.size();
-        if (work <= std::size_t{256} * 1024) ui::fuzzy_filter(items, query);
-        else std::erase_if(items, [&](const auto& item) { return !subsequence(query, item.label); });
+        ui::bounded_fuzzy_filter(items, query);
         return items;
     };
     spec.on_accept = [this, weak = std::weak_ptr(state)](const ui::QuickItem* item, std::string_view query) {

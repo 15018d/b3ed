@@ -9,6 +9,9 @@
 #define B3ED_APP_COMMANDS(X)                                                                       \
     X(PluginsReload, "plugins.reload", "Plugins: Reload")                                         \
     X(PluginsLog, "plugins.show_log", "Plugins: Show Log")                                        \
+    X(PluginsShowPanel, "plugins.show_panel", "Plugins: Show Panel...")                            \
+    X(PluginsHidePanel, "plugins.hide_panel", "Plugins: Hide Panel")                               \
+    X(PluginsClosePanel, "plugins.close_panel", "Plugins: Close Panel")                            \
     /* файлы */                                                                                    \
     X(NewFile, "app.new_file", "New File")                                                         \
     X(OpenFile, "app.open_file", "Open File...")                                                   \
@@ -164,12 +167,13 @@ namespace b3ed::ui {
 // Ключи состояния окна для "context" в кеймапе и "checkbox" в меню (StateContext
 // приложения). Единый список: приложение при старте проверяет, что все заданы, а тесты
 // проверяют встроенные кеймап и меню против него.
-inline constexpr std::array<std::string_view, 20> kAppStateKeys{
+inline constexpr std::array<std::string_view, 22> kAppStateKeys{
     "overlay_visible",      "overlay_name",       "sidebar_visible",      "sidebar_has_focus",
     "folder_open",          "find_panel_visible", "find_panel_has_focus", "find_panel_field",
     "find_panel_mode",      "find_regex",         "find_case_sensitive",  "find_whole_word",
     "view_is_find_results", "completion_visible", "completion_active",    "signature_help_visible",
     "terminal_has_focus",   "terminal_visible",   "navigation_pending",   "formatting_pending",
+    "plugin_panel_visible", "plugin_panel_has_focus",
 };
 
 }  // namespace b3ed::ui

@@ -458,5 +458,6 @@ bash "$HERE/plugins.sh" "$B3ED" || failed=1
 bash "$HERE/plugin_resources.sh" "$B3ED" || failed=1
 bash "$HERE/plugin_languages.sh" "$B3ED" || failed=1
 bash "$HERE/plugin_ui.sh" "$B3ED" || failed=1
+bash "$HERE/plugin_panels.sh" "$B3ED" || failed=1
 
 exit $failed

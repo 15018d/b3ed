@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "core/utf8.hpp"
+#include "core/case_fold.hpp"
 #include "ui/status_bar.hpp"
 
 namespace b3ed::ui {
@@ -17,6 +18,27 @@ constexpr std::size_t kMaxVisibleRows = 12;
 
 }  // namespace
 
+void bounded_fuzzy_filter(std::vector<QuickItem>& items, std::string_view query) {
+    if (query.size() > 512 || !utf8::is_valid(query)) { items.clear(); return; }
+    std::size_t work = 0;
+    constexpr std::size_t limit = std::size_t{256} * 1024;
+    for (const auto& item : items) {
+        if (item.label.size() > (limit - work) / std::max(std::size_t{1}, query.size())) { work = limit + 1; break; }
+        work += query.size() * item.label.size();
+    }
+    if (work <= limit) { fuzzy_filter(items, query); return; }
+    std::erase_if(items, [&](auto& item) {
+        item.match = {};
+        std::size_t wanted = 0;
+        for (std::size_t index = 0; index < item.label.size() && wanted < query.size();) {
+            const auto candidate = utf8::decode(item.label, index);
+            const auto next = utf8::decode(query, wanted);
+            if (simple_fold(candidate.cp) == simple_fold(next.cp)) wanted += next.len;
+            index += candidate.len;
+        }
+        return wanted != query.size();
+    });
+}
 void fuzzy_filter(std::vector<QuickItem>& items, std::string_view query) {
     if (query.empty()) {
         for (QuickItem& it : items) it.match = {};

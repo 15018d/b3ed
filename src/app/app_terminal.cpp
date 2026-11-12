@@ -15,6 +15,7 @@ void EditorApp::terminal_toggle() {
         terminal_open();
 }
 void EditorApp::terminal_open() {
+    hide_plugin_panel();
     close_popups();
     if (overlay_open()) close_overlay();
     layout_->set_terminal_visible(true);

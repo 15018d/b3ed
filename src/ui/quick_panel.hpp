@@ -37,6 +37,8 @@ struct QuickItem {
 // Отфильтровать и упорядочить элементы по запросу (по label). Пустой запрос — порядок
 // не меняется; иначе — по убыванию оценки, при равенстве — исходный порядок.
 void fuzzy_filter(std::vector<QuickItem>& items, std::string_view query);
+// Ограничивает объём DP для данных плагинов; тяжёлые запросы — линейная подпоследовательность.
+void bounded_fuzzy_filter(std::vector<QuickItem>& items, std::string_view query);
 
 enum class QuickAccept : std::uint8_t { kClose, kKeepOpen };
 

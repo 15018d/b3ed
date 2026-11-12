@@ -17,6 +17,7 @@
 
 #include "ui/find_panel.hpp"
 #include "ui/terminal_view.hpp"
+#include "ui/output_panel.hpp"
 #include "ui/split_layout.hpp"
 #include "ui/menu.hpp"
 #include "ui/status_bar.hpp"
@@ -38,6 +39,8 @@ public:
     ui::TerminalView& terminal() noexcept { return *terminal_; }
     void set_terminal_visible(bool visible);
     void set_terminal_height(float height);
+    ui::OutputPanel& output_panel() noexcept { return *output_; }
+    void set_output_panel_visible(bool visible);
 
     void set_menu_bar_visible(bool visible);
     void set_sidebar_visible(bool visible);
@@ -59,6 +62,8 @@ private:
     ui::TerminalView* terminal_;
     ui::Splitter* terminal_splitter_;
     float terminal_height_ = 260;
+    ui::OutputPanel* output_;
+    float output_height_ = 260;
 };
 
 }  // namespace b3ed::app

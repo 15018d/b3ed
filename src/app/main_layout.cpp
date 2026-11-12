@@ -17,11 +17,13 @@ MainLayout::MainLayout(ui::FontMeasurer& measurer, render::GlyphCache& glyphs, u
       status_(add_child(std::make_unique<ui::StatusBar>())),
       find_(add_child(std::make_unique<ui::FindPanel>(measurer, glyphs, clipboard))),
       terminal_(add_child(std::make_unique<ui::TerminalView>(measurer, clipboard))),
-      terminal_splitter_(add_child(std::make_unique<ui::Splitter>())) {
+      terminal_splitter_(add_child(std::make_unique<ui::Splitter>())),
+      output_(add_child(std::make_unique<ui::OutputPanel>(measurer, glyphs, clipboard))) {
     splitter_->on_drag = [this](float x, float /*y*/) { set_sidebar_width(x - bounds().x); };
     terminal_->set_visible(false); terminal_splitter_->set_visible(false);
     terminal_splitter_->on_drag = [this](float, float y) {
-        set_terminal_height(terminal_->bounds().bottom() - y);
+        if (output_->visible()) { output_height_ = output_->bounds().bottom() - y; layout(); }
+        else { set_terminal_height(terminal_->bounds().bottom() - y); }
     };
     sidebar_->set_visible(false);
     splitter_->set_visible(false);
@@ -51,9 +53,14 @@ void MainLayout::set_sidebar_width(float px) {
 }
 
 void MainLayout::set_terminal_visible(bool visible) {
-    terminal_->set_visible(visible); terminal_splitter_->set_visible(visible); layout();
+    if (visible) output_->set_visible(false);
+    terminal_->set_visible(visible); terminal_splitter_->set_visible(visible || output_->visible()); layout();
 }
 void MainLayout::set_terminal_height(float height) { terminal_height_ = height; layout(); }
+void MainLayout::set_output_panel_visible(bool visible) {
+    if (visible) terminal_->set_visible(false);
+    output_->set_visible(visible); terminal_splitter_->set_visible(visible || terminal_->visible()); layout();
+}
 
 void MainLayout::layout() {
     const render::Rect& b = bounds();
@@ -80,14 +87,15 @@ void MainLayout::layout() {
     }
     float editor_height = middle_h;
     const float width = std::max(0.0F, b.right() - left);
-    if (terminal_->visible()) {
+    if (terminal_->visible() || output_->visible()) {
+        ui::Widget* dock = output_->visible() ? static_cast<ui::Widget*>(output_) : terminal_;
         const float separator = std::max(3.0F, std::round(measurer_->line_height() * 0.25F));
         const float maximum = std::max(0.0F, middle_h - (measurer_->line_height() * 3) - separator);
         const float minimum = std::min(maximum, measurer_->line_height() * 5);
-        const float height = std::clamp(terminal_height_, minimum, maximum);
+        const float height = std::clamp(output_->visible() ? output_height_ : terminal_height_, minimum, maximum);
         editor_height = std::max(0.0F, middle_h - height - separator);
         terminal_splitter_->set_bounds({left, top + editor_height, width, separator});
-        terminal_->set_bounds({left, top + editor_height + separator, width, height});
+        dock->set_bounds({left, top + editor_height + separator, width, height});
     }
     split_->set_bounds({left, top, width, editor_height});
 }

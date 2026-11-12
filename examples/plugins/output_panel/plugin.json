@@ -1,0 +1,11 @@
+{
+    "api_version": 1,
+    "id": "output_panel",
+    "name": "Output Panel",
+    "entry": "main.lua",
+    "commands": [
+        {"name": "summary", "title": "Document Summary"},
+        {"name": "append", "title": "Append Document Summary"},
+        {"name": "close", "title": "Close Summary"}
+    ]
+}

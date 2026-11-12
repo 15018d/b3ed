@@ -17,6 +17,7 @@ add_library(b3ed_ui STATIC
   info_popup.cpp
   keymap.cpp
   menu.cpp
+  output_panel.cpp
   path_picker.cpp
   quick_panel.cpp
   status_bar.cpp

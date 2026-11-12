@@ -5,6 +5,7 @@
 #include "core/replace.hpp"
 #include "core/json.hpp"
 #include "plugins/quick_pick.hpp"
+#include "plugins/panels.hpp"
 namespace b3ed::plugins {
 struct RequestedCommand { std::string name; json::Object args; };
 struct Effects {
@@ -13,6 +14,7 @@ struct Effects {
     std::vector<std::string> logs;
     std::string status;
     std::optional<QuickPickRequest> quick_pick;
+    std::vector<PanelOperation> panels;
 };
 Result<Effects> plan_effects(const json::Value& result, std::string_view text);
 }  // namespace b3ed::plugins

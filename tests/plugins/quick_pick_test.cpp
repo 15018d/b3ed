@@ -137,7 +137,10 @@ TEST_CASE("plugin quick pick: oversized strings and activation UI requests are r
 }
 TEST_CASE("plugin quick pick: replies bypass full command queues and stale generations cannot consume new callbacks") {
     const test::TempDir dir;
-    file(dir.path() / "ui/plugin.json", kManifest); file(dir.path() / "ui/main.lua", kScript);
+    auto queued_manifest = json::parse(kManifest); REQUIRE(queued_manifest);
+    queued_manifest->as_object()->set("events", json::Array{"startup"});
+    file(dir.path() / "ui/plugin.json", json::write(*queued_manifest));
+    file(dir.path() / "ui/main.lua", std::string(kScript) + "\nb3ed.on('startup',function() b3ed.status('queued') end)");
     std::string blocked(kManifest); blocked.replace(blocked.find("\"ui\""), 4, "\"blocked\"");
     file(dir.path() / "blocked/plugin.json", blocked);
     file(dir.path() / "blocked/main.lua", "b3ed.register_command('pick',function() while true do pcall(function() while true do end end) end end)");
@@ -150,9 +153,14 @@ TEST_CASE("plugin quick pick: replies bypass full command queues and stale gener
     for (int i = 0; i < 16; ++i) REQUIRE(loader.service.event("startup", {}));
     CHECK_FALSE(loader.service.event("startup", {}));
     REQUIRE(loader.service.reply("ui", generation, id, captured, answer(), 0, true, "original-focus"));
-    ready = loader.wait(2); REQUIRE(ready.size() == 2); CHECK(ready[0].stopped);
-    CHECK(ready.back().plugin == "ui"); CHECK(ready.back().focus == "original-focus");
-    const auto plan = plan_effects(ready.back().result, "captured"); REQUIRE(plan); CHECK(plan->status == "b");
+    // Ответ обгоняет обычные задания; дождаться их результатов, прежде чем снова
+    // отправлять команду. Получение ответа само по себе ещё не опустошает очередь.
+    ready = loader.wait(18); REQUIRE(ready.size() == 18); CHECK(ready[0].stopped);
+    CHECK(ready[1].plugin == "ui"); CHECK(ready[1].focus == "original-focus");
+    const auto plan = plan_effects(ready[1].result, "captured"); REQUIRE(plan); CHECK(plan->status == "b");
+    for (std::size_t i = 2; i < ready.size(); ++i) {
+        const auto queued = plan_effects(ready[i].result, "captured"); REQUIRE(queued); CHECK(queued->status == "queued");
+    }
     REQUIRE(loader.service.command("ui", "pick", context(captured), json::Object{}));
     ready = loader.wait(); REQUIRE(ready.size() == 1); const auto second = token(ready[0].result);
     CHECK_FALSE(loader.service.reply("ui", generation, second, captured, answer(), 9));

@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+
+#include <doctest/doctest.h>
+#include "ui/quick_panel.hpp"
+
+using namespace b3ed::ui;
+
+TEST_CASE("bounded quick filter: small queries retain fuzzy ranking and Unicode matches") {
+    std::vector<QuickItem> items{{.id = "one", .label = "Отчёт"}, {.id = "two", .label = "Other"},
+                                 {.id = "three", .label = "Отчёт проекта"}};
+    auto expected = items;
+    fuzzy_filter(expected, "ОТ");
+    bounded_fuzzy_filter(items, "ОТ");
+    REQUIRE(items.size() == 2);
+    REQUIRE(items.size() == expected.size());
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        CHECK(items[i].id == expected[i].id);
+        CHECK(items[i].match.positions == expected[i].match.positions);
+    }
+}
+
+TEST_CASE("bounded quick filter: expensive queries use ordered Unicode subsequences") {
+    const std::string prefix(1024, 'x');
+    std::vector<QuickItem> items;
+    for (int i = 0; i < 512; ++i)
+        items.push_back({.id = std::to_string(i), .label = prefix + (i % 2 == 0 ? "О-т-ч-ё-т" : "Other")});
+    // Предыдущая подсветка не должна пережить переключение на линейный поиск.
+    for (auto& item : items) item.match.positions = {0};
+    bounded_fuzzy_filter(items, "ОТЧЁТ");
+    REQUIRE(items.size() == 256);
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        CHECK(items[i].id == std::to_string(i * 2));
+        CHECK(items[i].match.positions.empty());
+    }
+}
+
+TEST_CASE("bounded quick filter: invalid or oversized queries reject matches and empty queries reset highlights") {
+    for (const auto& query : {std::string(513, 'x'), std::string("\xFF")}) {
+        std::vector<QuickItem> items{{.id = "one", .label = "Report"}};
+        bounded_fuzzy_filter(items, query);
+        CHECK(items.empty());
+    }
+    std::vector<QuickItem> items{{.id = "one", .label = "Report"}, {.id = "two", .label = "Other"}};
+    for (auto& item : items) item.match.positions = {0};
+    bounded_fuzzy_filter(items, "");
+    REQUIRE(items.size() == 2);
+    CHECK(items[0].id == "one");
+    CHECK(items[1].id == "two");
+    for (const auto& item : items) CHECK(item.match.positions.empty());
+}

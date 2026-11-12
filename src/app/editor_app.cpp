@@ -39,6 +39,8 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
     configure_auto_save();
     layout_->set_terminal_height(static_cast<float>(settings_->get_number("terminal_height")) * window_->display_scale());
     layout_->terminal().set_caret_blink(settings_->get_bool("caret_blink"));
+    layout_->output_panel().on_hide = [this] { hide_plugin_panel(); };
+    layout_->output_panel().on_select = [this] { select_plugin_panel(); };
     layout_->set_menu_bar_visible(settings_->get_bool("menu_bar"));
     layout_->set_sidebar_width(static_cast<float>(settings_->get_int("sidebar_width")) *
                                window_->display_scale());

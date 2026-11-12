@@ -28,6 +28,7 @@
 #include "app/gui_app.hpp"
 #include "plugins/service.hpp"
 #include "plugins/quick_pick.hpp"
+#include "plugins/panels.hpp"
 #include "plugins/language_service.hpp"
 #include "app/main_layout.hpp"
 #include "config/settings.hpp"
@@ -262,12 +263,20 @@ private:
     void plugin_event(std::string name, Buffer* buffer);
     struct PluginPick;
     std::string plugin_focus_context() const;
+    std::string plugin_widget_focus_context(ui::Widget* focus) const;
     std::string_view plugin_ui_context_error(const plugins::Update& source, bool allow_picker = false) const;
     void show_plugin_pick(const plugins::Update& source, plugins::QuickPickRequest request);
     void reject_plugin_pick(const plugins::Update& source, std::int64_t token, std::string reason, bool invoke = true);
     void reply_plugin_pick(const plugins::Update& source, std::int64_t token, json::Value answer, bool user, bool invoke = true);
     void cancel_plugin_pick(std::string reason, bool notify = true, bool user = false, std::string_view owner = {});
     void poll_plugin_pick();
+    void apply_plugin_panels(const plugins::Update& source, std::span<const plugins::PanelOperation> operations);
+    void refresh_plugin_panel();
+    void show_plugin_panel(const plugins::PanelStore::Key& key, bool focus);
+    void hide_plugin_panel();
+    void clear_plugin_panels(std::string_view owner = {});
+    void select_plugin_panel();
+    void close_plugin_panel();
 
     // ================================================================ команды приложения
     static std::string_view app_command_title(std::string_view name);
@@ -690,6 +699,9 @@ private:
     int plugin_reload_depth_ = 0;
     bool plugin_startup_pending_ = false;
     std::shared_ptr<PluginPick> plugin_pick_;
+    plugins::PanelStore plugin_panels_;
+    std::optional<plugins::PanelStore::Key> active_plugin_panel_;
+    std::optional<plugins::PanelStore::Key> displayed_plugin_panel_;
     std::string plugin_log_;
     std::unordered_map<std::uint64_t, std::unique_ptr<syntax::Highlighter>> highlighters_;
     std::unordered_map<std::uint64_t, std::string>

@@ -30,6 +30,7 @@ add_executable(b3ed_tests
   plugins/plugins_test.cpp
   plugins/languages_test.cpp
   plugins/quick_pick_test.cpp
+  plugins/panels_test.cpp
   platform/file_watcher_test.cpp
   platform/fs_test.cpp
   platform/process_test.cpp
@@ -67,6 +68,7 @@ if(B3ED_BUILD_GUI)
     ui/keymap_layout_test.cpp
     ui/menu_test.cpp
     ui/path_picker_test.cpp
+    ui/quick_panel_test.cpp
     ui/split_layout_test.cpp
     ui/widget_test.cpp
     ui/wrap_map_test.cpp)

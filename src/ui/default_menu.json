@@ -150,6 +150,9 @@
     { "id": "preferences", "caption": "Preferences", "children": [
         { "command": "plugins.reload" },
         { "command": "plugins.show_log" },
+        { "command": "plugins.show_panel" },
+        { "command": "plugins.hide_panel" },
+        { "command": "plugins.close_panel" },
         { "caption": "-" },
         { "caption": "Color Theme...", "command": "app.select_color_theme" },
         { "caption": "Color Theme File", "command": "app.open_color_theme" },
