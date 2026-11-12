@@ -66,6 +66,8 @@ struct EditorOptions {
     float scroll_margin_lines = 3;  // сколько строк держать между курсором и краем при прокрутке
     bool scroll_beyond_last_line = true;
     bool word_wrap = false;  // мягкий перенос по ширине области текста
+    // NOLINTNEXTLINE(readability-redundant-member-init): совместимость агрегатных вызовов
+    std::string line_comment = {};  // маркер из данных языка, независимо от подсветки
 };
 
 class EditorController {

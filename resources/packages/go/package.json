@@ -5,6 +5,7 @@
     "languages": [
         {
             "id": "go",
+            "line_comment": "//",
             "name": "Go",
             "scope": "source.go",
             "extensions": [

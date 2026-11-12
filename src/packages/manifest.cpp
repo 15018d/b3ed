@@ -72,7 +72,7 @@ bool argument(std::string_view text) { return text.empty() || single_line(text, 
 Result<LanguageDefinition> language(const json::Value& value) {
     const auto* object = value.as_object();
     if (!object) return Error{0, "Language definition must be an object"};
-    const auto fields = keys(*object, {"id", "name", "scope", "extensions", "filenames", "interpreters", "grammar", "highlights"});
+    const auto fields = keys(*object, {"id", "name", "scope", "extensions", "filenames", "interpreters", "grammar", "highlights", "line_comment"});
     if (!fields) return fields.error();
     auto id = text_field(*object, "id");
     auto name = text_field(*object, "name");
@@ -92,8 +92,15 @@ Result<LanguageDefinition> language(const json::Value& value) {
     if (!filenames) return filenames.error();
     if (!interpreters) return interpreters.error();
     if (!highlights) return highlights.error();
+    std::string line_comment;
+    if (const auto* delimiter = object->find("line_comment")) {
+        if (!delimiter->as_string() || delimiter->as_string()->size() > 32 ||
+            std::ranges::any_of(*delimiter->as_string(), [](unsigned char c) { return c <= 32 || c == 127; }))
+            return Error{0, "line_comment must be a token of at most 32 UTF-8 bytes, or empty"};
+        line_comment = *delimiter->as_string();
+    }
     return LanguageDefinition{std::move(*id), std::move(*name), std::move(*scope), std::move(*extensions),
-        std::move(*filenames), std::move(*interpreters), std::move(*grammar), std::move(*highlights),};
+        std::move(*filenames), std::move(*interpreters), std::move(*grammar), std::move(*highlights), std::move(line_comment),};
 }
 Result<LanguageServer> server(const json::Value& value, const std::set<std::string, std::less<>>& languages) {
     const auto* object = value.as_object();

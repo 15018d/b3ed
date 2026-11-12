@@ -2,6 +2,7 @@
 add_library(b3ed_core STATIC
   assert.cpp
   case_fold.cpp
+  comments.cpp
   line_diff.cpp
   document.cpp
   find.cpp

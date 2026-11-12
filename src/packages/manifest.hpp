@@ -21,6 +21,8 @@ struct LanguageDefinition {
     std::vector<std::string> interpreters;
     std::string grammar;
     std::vector<std::string> highlights;
+    // NOLINTNEXTLINE(readability-redundant-member-init): совместимость агрегатных вызовов
+    std::string line_comment = {};  // пусто — язык не поддерживает построчные комментарии
 };
 // NOLINTBEGIN(readability-redundant-member-init): агрегаты с designated init в GCC
 struct LanguageServer {

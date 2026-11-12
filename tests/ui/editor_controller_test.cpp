@@ -459,3 +459,78 @@ TEST_CASE("controller: the tab is drawn with the view's indent width") {
     CHECK(f.measurer.tab_width() == 8);
     CHECK(f.ed->primary_caret_rect().x == doctest::Approx(80));
 }
+
+TEST_CASE("controller comments: marker follows indentation, Unicode cursors and atomic undo") {
+    Fixture f("  привет\n", {.line_comment = "//"}); f.caret(4);
+    const auto original = f.ed->selections();
+    REQUIRE(f.ed->execute(C::ToggleLineComment)); CHECK(f.text() == "  // привет\n"); CHECK(f.head() == 7);
+    REQUIRE(f.ed->execute(C::Undo)); CHECK(f.text() == "  привет\n"); CHECK(f.ed->selections() == original);
+    CHECK_FALSE(f.doc->can_undo());
+    REQUIRE(f.ed->execute(C::Redo)); CHECK(f.text() == "  // привет\n");
+    REQUIRE(f.ed->execute(C::ToggleLineComment)); CHECK(f.text() == "  привет\n"); CHECK(f.head() == 4);
+}
+TEST_CASE("controller comments: selection ending at the next line excludes it in both directions") {
+    for (const bool reversed : {false, true}) {
+        Fixture f("a\n\n  b\nc", {.line_comment = "//"});
+        f.ed->set_selections(SelectionSet(Selection::range(reversed ? 7 : 0, reversed ? 0 : 7)));
+        const auto original = f.ed->selections();
+        REQUIRE(f.ed->execute(C::ToggleLineComment)); CHECK(f.text() == "// a\n\n  // b\nc");
+        CHECK(f.ed->selections().primary().reversed() == reversed);
+        REQUIRE(f.ed->execute(C::ToggleLineComment)); CHECK(f.text() == "a\n\n  b\nc");
+        REQUIRE(f.ed->execute(C::Undo)); REQUIRE(f.ed->execute(C::Undo)); CHECK(f.ed->selections() == original);
+    }
+}
+TEST_CASE("controller comments: whole-file selection includes the final unterminated line") {
+    Fixture f("one\n  two", {.line_comment = "#"}); REQUIRE(f.ed->execute(C::SelectAll));
+    REQUIRE(f.ed->execute(C::ToggleLineComment)); CHECK(f.text() == "# one\n  # two");
+    REQUIRE(f.ed->execute(C::ToggleLineComment)); CHECK(f.text() == "one\n  two");
+}
+TEST_CASE("controller comments: several carets on the same line insert a single marker") {
+    Fixture f("ab\ncd", {.line_comment = "//"}); f.carets({0, 1, 4});
+    const auto original = f.ed->selections();
+    REQUIRE(f.ed->execute(C::ToggleLineComment)); CHECK(f.text() == "// ab\n// cd");
+    CHECK(f.heads() == std::vector<std::size_t>{3, 4, 10});
+    REQUIRE(f.ed->execute(C::Undo)); CHECK(f.text() == "ab\ncd"); CHECK(f.ed->selections() == original);
+}
+TEST_CASE("controller comments: mixed blocks add one level and round trip without dropping comments") {
+    Fixture f("// first\n  second\n\n", {.line_comment = "//"}); REQUIRE(f.ed->execute(C::SelectAll));
+    REQUIRE(f.ed->execute(C::ToggleLineComment)); CHECK(f.text() == "// // first\n  // second\n\n");
+    REQUIRE(f.ed->execute(C::ToggleLineComment)); CHECK(f.text() == "// first\n  second\n\n");
+}
+TEST_CASE("controller comments: empty and whitespace-only lines can start a comment") {
+    SUBCASE("empty file") {
+        Fixture f("", {.line_comment = "#"}); REQUIRE(f.ed->execute(C::ToggleLineComment));
+        CHECK(f.text() == "# "); CHECK(f.head() == 2);
+        REQUIRE(f.ed->execute(C::ToggleLineComment)); CHECK(f.text().empty()); CHECK(f.head() == 0);
+    }
+    SUBCASE("blank block preserves original whitespace and trailing newline") {
+        Fixture f(" \t\n  \n", {.line_comment = "#"}); REQUIRE(f.ed->execute(C::SelectAll));
+        REQUIRE(f.ed->execute(C::ToggleLineComment)); CHECK(f.text() == " \t# \n  # \n");
+        REQUIRE(f.ed->execute(C::ToggleLineComment)); CHECK(f.text() == " \t\n  \n");
+    }
+}
+TEST_CASE("controller comments: uncomment removes at most one following space and preserves tabs") {
+    Fixture f("  //foo\n\t//  bar\n//\tbaz\n", {.line_comment = "//"}); REQUIRE(f.ed->execute(C::SelectAll));
+    REQUIRE(f.ed->execute(C::ToggleLineComment)); CHECK(f.text() == "  foo\n\t bar\n\tbaz\n");
+}
+TEST_CASE("controller comments: unsupported syntax leaves text and history alone until configured") {
+    Fixture f("abc"); f.caret(1); const auto original = f.ed->selections();
+    CHECK_FALSE(f.ed->execute(C::ToggleLineComment)); CHECK(f.text() == "abc");
+    CHECK(f.ed->selections() == original); CHECK_FALSE(f.doc->can_undo()); CHECK_FALSE(f.ed->last_error().empty());
+    f.ed->set_options({.line_comment = "#"}); REQUIRE(f.ed->execute(C::ToggleLineComment));
+    CHECK(f.text() == "# abc"); CHECK(f.ed->last_error().empty());
+}
+TEST_CASE("controller comments: read-only documents refuse the whole edit and preserve selections") {
+    Fixture f("a\nb", {.line_comment = "//"}); REQUIRE(f.ed->execute(C::SelectAll));
+    const auto original = f.ed->selections(); f.doc->set_read_only(true);
+    CHECK_FALSE(f.ed->execute(C::ToggleLineComment)); CHECK(f.text() == "a\nb");
+    CHECK(f.ed->selections() == original); CHECK_FALSE(f.doc->can_undo());
+    CHECK(f.ed->last_error().find("read-only") != std::string::npos);
+}
+TEST_CASE("controller comments: other splits follow edits and undo in the same document") {
+    Fixture f("abc", {.line_comment = "//"}); f.caret(1);
+    EditorController other(f.doc, f.measurer, f.clipboard, {.line_comment = "//"});
+    other.set_selections(SelectionSet(Selection::caret(2)));
+    REQUIRE(f.ed->execute(C::ToggleLineComment)); CHECK(other.selections().primary().head == 5);
+    REQUIRE(f.ed->execute(C::Undo)); CHECK(other.selections().primary().head == 2); CHECK(f.head() == 1);
+}

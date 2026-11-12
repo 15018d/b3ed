@@ -174,6 +174,7 @@ Result<std::unique_ptr<Languages>> Languages::create(const packages::Registry& r
             spec.id = definition.id;
             spec.name = definition.name;
             spec.scope = definition.scope;
+            spec.line_comment = definition.line_comment;
             spec.extensions = definition.extensions;
             spec.filenames = definition.filenames;
             spec.interpreters = definition.interpreters;

@@ -10,7 +10,7 @@
 using namespace b3ed;
 namespace {
 constexpr auto kLanguage = R"({"schema_version":1,"id":"demo.language","name":"Demo Language","languages":[{
-    "id":"demo","name":"Demo","scope":"source.demo","extensions":["demo"],"filenames":["Demofile"],
+    "id":"demo","name":"Demo","scope":"source.demo","line_comment":";;","extensions":["demo"],"filenames":["Demofile"],
     "interpreters":["demo"],"grammar":"builtin/python","highlights":["builtin/python","queries/highlights.scm"]}],
     "language_servers":[{"name":"demo-server","languages":["demo"],"command":["demo-lsp","--stdio"],"language_ids":{"demo":"python"}}]})";
 void file(const std::filesystem::path& path, std::string_view text) {
@@ -34,6 +34,7 @@ TEST_CASE("plugin languages: precompiled snapshots share detection, metadata and
     CHECK((*prepared)->languages->detect("file.txt", "", {{"*.txt", "demo"}}) == "demo");
     const auto language = (*prepared)->get("demo"); REQUIRE(language); REQUIRE(language->query());
     CHECK(language->spec().scope == "source.demo");
+    CHECK(language->spec().line_comment == ";;");
     CHECK(language == (*prepared)->get("demo"));
     CHECK((*prepared)->get("python") == syntax::Languages::builtin().get("python"));
     std::vector<std::string> diagnostics;

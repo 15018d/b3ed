@@ -5,6 +5,7 @@
     "languages": [
         {
             "id": "bash",
+            "line_comment": "#",
             "name": "Shell (Bash)",
             "scope": "source.shell.bash",
             "extensions": [

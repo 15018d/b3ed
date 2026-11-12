@@ -2,6 +2,7 @@
 // Copyright (C) 2026 The b3ed Authors
 
 #include "ui/editor_controller.hpp"
+#include "core/comments.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -616,6 +617,13 @@ bool EditorController::execute(EditorCommand cmd) {
         case C::DeleteWordBackward: { const ScopedFlag own(own_edit_); return commit(editing::delete_word_backward(*doc_, sels_)); }
         case C::DeleteWordForward: { const ScopedFlag own(own_edit_); return commit(editing::delete_word_forward(*doc_, sels_)); }
         case C::DeleteLine: delete_lines(); return true;
+        case C::ToggleLineComment: {
+            if (options_.line_comment.empty()) return commit(Error{0, "Line comments are not configured for this language"});
+            const auto lines = touched_lines();
+            const auto plan = plan_toggle_line_comments(doc_->text(), lines, options_.line_comment);
+            const ScopedFlag own(own_edit_);
+            return commit(apply_replacements(*doc_, sels_, plan));
+        }
         case C::DuplicateLine: duplicate_lines(); return true;
         case C::Newline: newline(); return true;
         case C::Indent: indent(); return true;

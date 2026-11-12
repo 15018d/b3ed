@@ -356,3 +356,12 @@ TEST_CASE("syntax: closing a document mid-parse and rapid edits are safe") {
     REQUIRE(waiter.until_ready(h));
     CHECK(style_at(h, *doc, pos(*doc, "return")) == Style::kKeyword);
 }
+
+TEST_CASE("languages: comment markers reach runtime metadata without inventing JSON comments") {
+    const auto& specs = Languages::builtin().specs(); REQUIRE(specs.size() == 10);
+    for (const auto& spec : specs) {
+        if (spec.id == "json") CHECK(spec.line_comment.empty());
+        else if (spec.id == "python" || spec.id == "bash") CHECK(spec.line_comment == "#");
+        else CHECK(spec.line_comment == "//");
+    }
+}

@@ -80,6 +80,13 @@ std::optional<std::string_view> EditorApp::detect_language(const Buffer& b) cons
     return syntax_languages().detect(name, first_line, associations);
 }
 
+// Настройки вида и метаданные языка для всех способов открытия и смены синтаксиса.
+ui::EditorOptions EditorApp::editor_options(const Buffer& b) const {
+    auto options = editor_options_from_settings(b.document().text(), *settings_, language_id(b));
+    if (const auto* spec = language_spec(b)) options.line_comment = spec->line_comment;
+    return options;
+}
+
 // Создать/заменить/убрать подсветку буфера и раздать её всем его видам.
 void EditorApp::attach_syntax(Buffer& b) {
     std::optional<std::string_view> id = language_for(b);
@@ -112,8 +119,7 @@ void EditorApp::attach_syntax(Buffer& b) {
     if (!inserted && known->second != language) {
         known->second = std::move(language);
         for (ui::EditorWidget* v : views_of(b))
-            v->controller().set_options(
-                editor_options_from_settings(b.document().text(), *settings_, known->second));
+            v->controller().set_options(editor_options(b));
         lsp_detach(b.id());  // другой язык — другой сервер
         lsp_attach(b);
         if (plugins_ && plugin_catalog_ && !plugin_startup_pending_) {
@@ -121,6 +127,13 @@ void EditorApp::attach_syntax(Buffer& b) {
             if (const auto status = plugins_->activate_language(plugin_context(&b), plugin_depth_); !status)
                 plugin_log(status.error().message, true);
         }
+    }
+    const auto* spec = language_spec(b);
+    const auto prefix = spec ? std::string_view(spec->line_comment) : std::string_view{};
+    for (ui::EditorWidget* view : views_of(b)) {
+        if (view->controller().options().line_comment == prefix) continue;
+        auto options = view->controller().options(); options.line_comment = prefix;
+        view->controller().set_options(options);
     }
 }
 
@@ -191,8 +204,7 @@ void EditorApp::apply_settings(const std::vector<std::string>& keys) {
         if (changed("caret_blink")) e->set_caret_blink(settings_->get_bool("caret_blink"));
         ui::EditorController& c = e->controller();
         const Buffer* b = buffer_of(e);
-        c.set_options(editor_options_from_settings(c.document().text(), *settings_,
-                                                   b ? language_id(*b) : "plain"));
+        c.set_options(b ? editor_options(*b) : editor_options_from_settings(c.document().text(), *settings_, "plain"));
     }
     force_redraw_ = true;
 }

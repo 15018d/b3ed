@@ -38,6 +38,7 @@
         { "caption": "-" },
         { "command": "app.goto_line" },
         { "caption": "-" },
+        { "command": "editor.toggle_line_comment" },
         { "command": "editor.duplicate_line" },
         { "command": "editor.delete_line" },
         { "command": "editor.indent" },

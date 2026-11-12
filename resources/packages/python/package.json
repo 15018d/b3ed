@@ -5,6 +5,7 @@
     "languages": [
         {
             "id": "python",
+            "line_comment": "#",
             "name": "Python",
             "scope": "source.python",
             "extensions": [

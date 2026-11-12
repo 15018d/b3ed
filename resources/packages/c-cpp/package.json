@@ -5,6 +5,7 @@
     "languages": [
         {
             "id": "c",
+            "line_comment": "//",
             "name": "C",
             "scope": "source.c",
             "extensions": [
@@ -20,6 +21,7 @@
         },
         {
             "id": "cpp",
+            "line_comment": "//",
             "name": "C++",
             "scope": "source.c++",
             "extensions": [

@@ -34,6 +34,7 @@
     { "keys": ["ctrl+down"], "command": "editor.scroll_line_down", "context": [{ "key": "terminal_has_focus", "operand": false }] },
 
     // ---- editing
+    { "keys": ["ctrl+/"], "command": "editor.toggle_line_comment", "context": [{ "key": "terminal_has_focus", "operand": false }] },
     { "keys": ["backspace"], "command": "editor.delete_backward", "context": [{ "key": "terminal_has_focus", "operand": false }] },
     { "keys": ["shift+backspace"], "command": "editor.delete_backward", "context": [{ "key": "terminal_has_focus", "operand": false }] },
     { "keys": ["delete"], "command": "editor.delete_forward", "context": [{ "key": "terminal_has_focus", "operand": false }] },

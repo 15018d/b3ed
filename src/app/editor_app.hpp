@@ -354,6 +354,7 @@ private:
     std::optional<std::string_view> language_for(const Buffer& b) const;
     std::string language_id(const Buffer& b) const;
     const syntax::LanguageSpec* language_spec(const Buffer& b) const;
+    ui::EditorOptions editor_options(const Buffer& b) const;
     std::optional<std::string_view> detect_language(const Buffer& b) const;
     void attach_syntax(Buffer& b);
     void open_set_syntax();

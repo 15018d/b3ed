@@ -5,6 +5,7 @@
     "languages": [
         {
             "id": "rust",
+            "line_comment": "//",
             "name": "Rust",
             "scope": "source.rust",
             "extensions": [

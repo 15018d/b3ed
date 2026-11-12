@@ -53,6 +53,8 @@ struct LanguageSpec {
     GrammarFactory grammar = nullptr;
     std::vector<std::string> highlight_queries;  // позже — главнее
     std::shared_ptr<const void> grammar_owner;
+    // NOLINTNEXTLINE(readability-redundant-member-init): совместимость агрегатных вызовов
+    std::string line_comment = {};
 };
 
 class Language {

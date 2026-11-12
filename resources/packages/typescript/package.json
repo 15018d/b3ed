@@ -5,6 +5,7 @@
     "languages": [
         {
             "id": "javascript",
+            "line_comment": "//",
             "name": "JavaScript",
             "scope": "source.js",
             "extensions": [
@@ -27,6 +28,7 @@
         },
         {
             "id": "typescript",
+            "line_comment": "//",
             "name": "TypeScript",
             "scope": "source.ts",
             "extensions": [
@@ -44,6 +46,7 @@
         },
         {
             "id": "tsx",
+            "line_comment": "//",
             "name": "TypeScript (TSX)",
             "scope": "source.tsx",
             "extensions": [

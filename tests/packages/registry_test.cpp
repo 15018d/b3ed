@@ -228,3 +228,14 @@ TEST_CASE("packages: aggregate language, server and source limits are transactio
     }
     CHECK(registry.packages().size() == 16);
 }
+TEST_CASE("packages: optional line comment tokens are bounded data and reject invalid shapes") {
+    const auto absent = parse_manifest(kManifest); REQUIRE(absent); CHECK(absent->languages[0].line_comment.empty());
+    for (const auto prefix : {"//", "#", ";;", "λ", ""}) {
+        const auto text = change_manifest([&](auto& root) { (*root.find("languages")->as_array())[0].as_object()->set("line_comment", prefix); });
+        const auto manifest = parse_manifest(text); REQUIRE(manifest); CHECK(manifest->languages[0].line_comment == prefix);
+    }
+    for (const auto& prefix : {json::Value(false), json::Value(json::Array{}), json::Value("// "), json::Value("\n#"),
+                               json::Value("a\tb"), json::Value(std::string(33, '/'))}) {
+        CHECK_FALSE(parse_manifest(change_manifest([&](auto& root) { (*root.find("languages")->as_array())[0].as_object()->set("line_comment", prefix); })));
+    }
+}
