@@ -206,5 +206,5 @@ for _ in {1..30}; do kill -0 "$LIVE_PID" 2>/dev/null || break; sleep 0.1; done
 if kill -0 "$LIVE_PID" 2>/dev/null; then echo 'FAIL panel_shutdown'; exit 1; fi
 wait "$LIVE_PID"
 LIVE_PID=''
-if rg -q 'Sanitizer|runtime error:' "$WORK/editor.log"; then cat "$WORK/editor.log"; exit 1; fi
+if grep -Eq 'Sanitizer|runtime error:' "$WORK/editor.log"; then cat "$WORK/editor.log"; exit 1; fi
 echo 'ok   panel_shutdown'

@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "core/document.hpp"
+#include "core/text_decoration.hpp"
 #include "core/indent.hpp"
 #include "core/selection.hpp"
 #include "core/signal.hpp"
@@ -96,6 +97,12 @@ public:
     };
     void set_underlines(std::vector<Underline> underlines);
     const std::vector<Underline>& underlines() const noexcept { return underlines_; }
+    // Независимый слой плагинов; снимок общий для всех видов документа.
+    // Любая правка снимает оформление, рассчитанное для прежней версии.
+    void set_decorations(std::shared_ptr<const std::vector<TextDecoration>> decorations);
+    std::span<const TextDecoration> decorations() const noexcept {
+        return decorations_ ? std::span<const TextDecoration>(*decorations_) : std::span<const TextDecoration>{};
+    }
     void set_selections(SelectionSet sels);
     const EditorOptions& options() const noexcept { return options_; }
     void set_options(const EditorOptions& options);
@@ -207,6 +214,7 @@ private:
     SelectionSet sels_;
     std::vector<TextRange> highlights_;
     std::vector<Underline> underlines_;
+    std::shared_ptr<const std::vector<TextDecoration>> decorations_;
 
     float view_w_ = 0;
     float view_h_ = 0;

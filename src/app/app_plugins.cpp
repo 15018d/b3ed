@@ -53,6 +53,7 @@ void EditorApp::reload_plugins() {
     if (!plugins_) return;
     cancel_plugin_pick("reload", false);
     clear_plugin_panels();
+    plugin_decorations_.clear();
     plugin_reload_depth_ = plugin_depth_;
     for (const auto& name : plugin_commands_) registry_.remove(name);
     plugin_commands_.clear(); plugin_catalog_.reset();
@@ -106,7 +107,11 @@ void EditorApp::poll_plugins() {
     poll_plugin_pick();
     for (const auto& update : plugins_->take()) {
         if (update.generation != plugin_generation_) continue;
-        if (update.stopped) { cancel_plugin_pick("stopped", false, false, update.plugin); clear_plugin_panels(update.plugin); }
+        if (update.stopped) {
+            cancel_plugin_pick("stopped", false, false, update.plugin);
+            clear_plugin_panels(update.plugin);
+            plugin_decorations_.remove_owner(update.plugin);
+        }
         if (update.catalog) {
             plugin_catalog_ = update.catalog;
             plugin_startup_pending_ = true;
@@ -142,6 +147,12 @@ void EditorApp::poll_plugins() {
             plugin_log(update.plugin + ": " + plan.error().message, true); continue;
         }
         auto& pick = plan->quick_pick;
+        if (!plan->decorations.empty()) {
+            apply_plugin_decorations(update, plan->decorations);
+            for (const auto& message : plan->logs) plugin_log(update.plugin + ": " + message);
+            if (!plan->status.empty()) set_status(update.plugin + ": " + plan->status, false);
+            continue;
+        }
         if (!plan->panels.empty()) {
             apply_plugin_panels(update, plan->panels);
             for (const auto& message : plan->logs) plugin_log(update.plugin + ": " + message);

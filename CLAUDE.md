@@ -76,6 +76,7 @@ bash tools/e2e/plugin_resources.sh          # пакеты тем/иконок: 
 bash tools/e2e/plugin_languages.sh          # языки плагинов: подсветка, настройки/контексты, LSP, rollback и disable
 bash tools/e2e/plugin_ui.sh                 # Lua quick pick: выбор/отмена, исходный контекст, фокус, reload и watchdog
 bash tools/e2e/plugin_panels.sh             # Lua-панели: вывод/copy, владение, фокус, лимиты, reload/disable и watchdog
+bash tools/e2e/plugin_decorations.sh        # Lua-декорации: пиксели, Unicode, версии, сплиты, квоты и освобождение
 # Один сценарий: B3ED_E2E_FILTER=rename_foreign_unsaved bash tools/e2e/rename.sh
 tools/e2e/run.sh                            # e2e в изолированном Xvfb (~15 мин; можно в фоне)
 tools/e2e/run.sh build/tsan/src/app/b3ed    # e2e на TSan-сборке (дольше)

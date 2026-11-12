@@ -29,6 +29,7 @@
 #include "plugins/service.hpp"
 #include "plugins/quick_pick.hpp"
 #include "plugins/panels.hpp"
+#include "plugins/decorations.hpp"
 #include "plugins/language_service.hpp"
 #include "app/main_layout.hpp"
 #include "config/settings.hpp"
@@ -277,6 +278,8 @@ private:
     void clear_plugin_panels(std::string_view owner = {});
     void select_plugin_panel();
     void close_plugin_panel();
+    void apply_plugin_decorations(const plugins::Update& source, std::span<const plugins::DecorationOperation> operations);
+    void refresh_plugin_decorations(std::uint64_t buffer);
 
     // ================================================================ команды приложения
     static std::string_view app_command_title(std::string_view name);
@@ -700,6 +703,7 @@ private:
     bool plugin_startup_pending_ = false;
     std::shared_ptr<PluginPick> plugin_pick_;
     plugins::PanelStore plugin_panels_;
+    plugins::DecorationStore plugin_decorations_;
     std::optional<plugins::PanelStore::Key> active_plugin_panel_;
     std::optional<plugins::PanelStore::Key> displayed_plugin_panel_;
     std::string plugin_log_;

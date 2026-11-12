@@ -50,6 +50,12 @@ Result<Effects> plan_effects(const json::Value& result, std::string_view text) {
             auto panel = parse_panel(*options, *type->as_string() == "close_panel");
             if (!panel) return panel.error();
             plan.panels.push_back(std::move(*panel));
+        } else if (*type->as_string() == "decorations" || *type->as_string() == "clear_decorations") {
+            const auto* options = effect.find("options");
+            if (!options) return Error{0, "Missing decoration options"};
+            auto decorations = parse_decorations(*options, *type->as_string() == "clear_decorations");
+            if (!decorations) return decorations.error();
+            plan.decorations.push_back(std::move(*decorations));
         } else if (*type->as_string() == "quick_pick") {
             const auto* token = effect.find("token");
             const auto* options = effect.find("options");
@@ -66,8 +72,8 @@ Result<Effects> plan_effects(const json::Value& result, std::string_view text) {
             else plan.status = *message->as_string();
         } else { return Error{0, "Unknown plugin effect"}; }
     }
-    if ((!plan.panels.empty() && (!plan.edits.empty() || !plan.commands.empty() || plan.quick_pick)) ||
-        (plan.quick_pick && (!plan.edits.empty() || !plan.commands.empty())))
+    const int ui_kinds = (plan.quick_pick ? 1 : 0) + (plan.panels.empty() ? 0 : 1) + (plan.decorations.empty() ? 0 : 1);
+    if (ui_kinds > 1 || (ui_kinds != 0 && (!plan.edits.empty() || !plan.commands.empty())))
         return Error{0, "UI requests cannot be combined with edits, commands or another UI kind"};
     std::ranges::stable_sort(plan.edits, {}, [](const auto& edit) { return edit.range.start; });
     std::size_t end = 0;

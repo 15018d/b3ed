@@ -12,6 +12,19 @@ namespace b3ed::ui {
 
 using render::Rect;
 
+namespace {
+render::Color decoration_color(const EditorTheme& theme, DecorationColor color) {
+    switch (color) {
+        case DecorationColor::Accent: return theme.tab_accent;
+        case DecorationColor::Error: return theme.diag_error;
+        case DecorationColor::Warning: return theme.diag_warning;
+        case DecorationColor::Info: return theme.diag_info;
+        case DecorationColor::Hint: return theme.diag_hint;
+    }
+    return theme.tab_accent;
+}
+}
+
 float EditorView::gutter_width() const {
     if (!options_.gutter) return std::round(measurer_->cell_width() * 0.5F);  // небольшой отступ слева
     const std::size_t lines = controller_->document().text().line_count();
@@ -125,6 +138,29 @@ void EditorView::paint_underlines(render::Renderer& r, const LineLayout& layout,
     }
 }
 
+void EditorView::paint_decorations(render::Renderer& r, const LineLayout& layout, const Row& row,
+                                   DecorationStyle style, float underline_y) {
+    const auto row_start = row.ls + row.rs;
+    const auto row_end = row.ls + row.re;
+    for (const auto& decoration : controller_->decorations()) {
+        const auto& range = decoration.range;
+        if (decoration.style != style || range.end <= row_start || range.start > row_end ||
+            (range.start == row_end && !row.last)) continue;
+        const float a = layout.x_of(std::max(range.start, row_start) - row.ls);
+        float b = layout.x_of(std::min(range.end, row_end) - row.ls);
+        if (row.last && range.end > row.le) b = std::max(b, layout.width + (measurer_->cell_width() * 0.5F));
+        if (b <= a) continue;
+        auto color = decoration_color(theme_, decoration.color);
+        if (style == DecorationStyle::Background) {
+            color.a *= 0.2F;
+            r.fill_rect({row.shift + a, row.top, b - a, row.height}, color);
+        } else {
+            const float thickness = std::max(1.0F, std::round(measurer_->cell_width() * 0.11F));
+            r.fill_rect({row.shift + a, row.top + underline_y, b - a, thickness}, color);
+        }
+    }
+}
+
 void EditorView::paint_highlights(render::Renderer& r, const LineLayout& layout, const Row& row) {
     const auto& hl = controller_->highlights();
     const std::size_t row_start = row.ls + row.rs;
@@ -214,6 +250,7 @@ void EditorView::paint(render::Renderer& r, bool caret_visible) {
             if (caret_on_line && options_.highlight_current_line) r.fill_rect({area.x, top, area.w, lh}, theme_.current_line);
 
             const Row geom{ls, le, rs, re, last_row, top, shift, lh};
+            paint_decorations(r, layout, geom, DecorationStyle::Background);
             // 2) Подсветка (совпадения поиска) — под выделениями.
             paint_highlights(r, layout, geom);
 
@@ -232,7 +269,9 @@ void EditorView::paint(render::Renderer& r, bool caret_visible) {
             const float min_x = std::max(row_x0, sx + row_x0 - (row > 0 ? wrap.indent : 0) - (m.cell_width * 4));
             const float max_x = std::min(row_x1, sx + row_x0 + area.w);
             paint_glyphs(layout, geom, min_x, max_x, baseline_in_line);
-            paint_underlines(r, layout, geom, baseline_in_line + std::round(m.descent * 0.6F));
+            const float underline_y = baseline_in_line + std::round(m.descent * 0.6F);
+            paint_decorations(r, layout, geom, DecorationStyle::Underline, underline_y);
+            paint_underlines(r, layout, geom, underline_y);
 
             // 5) Каретки этого ряда.
             if (caret_visible) {

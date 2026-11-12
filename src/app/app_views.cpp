@@ -321,6 +321,7 @@ ui::EditorWidget& EditorApp::open_view(Buffer& b, std::optional<std::size_t> ind
     git_apply_changes(b);  // новый вид того же файла — сразу с отметками
     lsp_attach(b);
     lsp_apply_diagnostics(b);
+    view->controller().set_decorations(plugin_decorations_.snapshot(b.id()));
     if (first_view) plugin_event("document_opened", &b);
     return *view;
 }
@@ -419,6 +420,7 @@ void EditorApp::close_view(ui::EditorWidget& view, bool force) {
         languages_.erase(b->id());
         git_forget(b->id());
         lsp_detach(b->id());
+        plugin_decorations_.remove_buffer(b->id());
         workspace_.close(*b);
     }
     if (!host_->focus() && !overlay_open()) host_->set_focus(group_->active());

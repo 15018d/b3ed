@@ -1,0 +1,10 @@
+{
+    "api_version": 1,
+    "id": "document_marks",
+    "name": "Document Marks",
+    "entry": "main.lua",
+    "commands": [
+        {"name": "mark", "title": "Highlight TODO and FIXME"},
+        {"name": "clear", "title": "Clear Marks"}
+    ]
+}

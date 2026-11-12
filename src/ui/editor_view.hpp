@@ -70,6 +70,8 @@ private:
     };
     // Подсветка диапазонов (совпадения поиска) в ряду — под выделениями.
     void paint_highlights(render::Renderer& r, const LineLayout& layout, const Row& row);
+    void paint_decorations(render::Renderer& r, const LineLayout& layout, const Row& row,
+                           DecorationStyle style, float underline_y = 0);
     // Волнистые подчёркивания (диагностика) — поверх текста, под базовой линией.
     void paint_underlines(render::Renderer& r, const LineLayout& layout, const Row& row, float y_in_line);
     // Глифы ряда в пределах [min_x, max_x) раскладки — цветом раскраски (подсветка синтаксиса).

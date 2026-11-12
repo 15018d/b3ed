@@ -23,6 +23,7 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
     icon_theme_ = ui::builtin_icon_theme();
     icon_theme_.enabled = settings_->get_string("icon_theme") != "none";
     build_widgets();
+    plugin_decorations_.on_changed = [this](std::uint64_t buffer) { refresh_plugin_decorations(buffer); };
     // Фоновые потоки будят цикл событий через Platform::wake (потокобезопасно).
     watcher_ = std::make_unique<platform::FileWatcher>([p = platform_] { p->wake(); });
     index_ = std::make_unique<FileIndex>([p = platform_] { p->wake(); });

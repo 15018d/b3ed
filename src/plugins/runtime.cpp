@@ -20,6 +20,7 @@
 #include "platform/fs.hpp"
 #include "plugins/quick_pick.hpp"
 #include "plugins/panels.hpp"
+#include "plugins/decorations.hpp"
 #include <limits>
 
 namespace b3ed::plugins {
@@ -177,13 +178,16 @@ struct Runtime::Impl {
         if (activating && value.find("type") && *value.find("type")->as_string() != "log")
             luaL_error(lua, "Activation can register handlers and log; editor actions belong in a command or event");
         const auto type = *value.find("type")->as_string();
+        const auto ui_kind = [](std::string_view name) {
+            if (name == "quick_pick") return 1;
+            if (name == "panel" || name == "close_panel") return 2;
+            if (name == "decorations" || name == "clear_decorations") return 3;
+            return 0;
+        };
         for (const auto& existing : effects) {
             const auto other = *existing.find("type")->as_string();
-            const bool panel = type == "panel" || type == "close_panel";
-            const bool other_panel = other == "panel" || other == "close_panel";
-            if ((type == "quick_pick" && (other == "edit" || other == "command" || other_panel)) ||
-                ((type == "edit" || type == "command" || panel) && other == "quick_pick") ||
-                (panel && (other == "edit" || other == "command")) || (other_panel && (type == "edit" || type == "command")))
+            if ((ui_kind(type) != 0 && ((ui_kind(other) != 0 && ui_kind(type) != ui_kind(other)) || other == "edit" || other == "command")) ||
+                (ui_kind(other) != 0 && (type == "edit" || type == "command")))
                 luaL_error(lua, "UI requests cannot be combined with edits, commands or another UI kind");
         }
         effect_bytes += json::write(value, {.indent = 0}).size();
@@ -248,6 +252,21 @@ struct Runtime::Impl {
         const auto validated = parse_panel(options, close);
         if (!validated) return luaL_error(lua, "%s", validated.error().message.c_str());
         json::Object effect; effect.set("type", close ? "close_panel" : "panel"); effect.set("options", std::move(options));
+        runtime.effect(lua, std::move(effect)); return 0;
+    }
+    static int decorations(lua_State* lua) {
+        auto& runtime = self(lua);
+        const bool clear = lua_toboolean(lua, lua_upvalueindex(1)) != 0;
+        runtime.conversion_bytes = 0;
+        json::Value options;
+        if (clear) { json::Object object; object.set("id", string(lua, 1)); options = std::move(object); }
+        else {
+            std::set<const void*> ancestors; std::size_t nodes = 0;
+            options = runtime.json_value(lua, 1, 0, nodes, ancestors);
+        }
+        const auto validated = parse_decorations(options, clear);
+        if (!validated) return luaL_error(lua, "%s", validated.error().message.c_str());
+        json::Object effect; effect.set("type", clear ? "clear_decorations" : "decorations"); effect.set("options", std::move(options));
         runtime.effect(lua, std::move(effect)); return 0;
     }
     static int quick_pick(lua_State* lua) {
@@ -320,6 +339,10 @@ struct Runtime::Impl {
         for (const bool close : {false, true}) {
             lua_pushboolean(state, close); lua_pushcclosure(state, panel, 1);
             lua_setfield(state, -2, close ? "close_panel" : "show_panel");
+        }
+        for (const bool clear : {false, true}) {
+            lua_pushboolean(state, clear); lua_pushcclosure(state, decorations, 1);
+            lua_setfield(state, -2, clear ? "clear_decorations" : "set_decorations");
         }
         for (const bool command : {false, true}) {
             lua_pushboolean(state, command); lua_pushcclosure(state, register_handler, 1);

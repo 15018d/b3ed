@@ -56,6 +56,7 @@ EditorController::EditorController(std::shared_ptr<Document> doc, TextMeasurer& 
     doc_changed_ = doc_->on_change().connect([this](const DocumentChange& c) {
         // Карту переноса обновляем при ЛЮБОЙ правке (и своей тоже)...
         wrap_.on_change(c.before, c.after, c.changes);
+        decorations_.reset();
         if (!highlights_.empty()) map_highlights(c.changes);
         // Подчёркивания: позиция внутри удалённого — к краю правки (начало — к её началу,
         // конец — к концу вставки).
@@ -89,6 +90,12 @@ void EditorController::set_highlights(std::vector<TextRange> ranges) {
 void EditorController::set_underlines(std::vector<Underline> underlines) {
     if (underlines == underlines_) return;
     underlines_ = std::move(underlines);
+    touch();
+}
+
+void EditorController::set_decorations(std::shared_ptr<const std::vector<TextDecoration>> decorations) {
+    if (decorations_ == decorations) return;
+    decorations_ = std::move(decorations);
     touch();
 }
 

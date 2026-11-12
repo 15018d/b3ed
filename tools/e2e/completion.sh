@@ -43,7 +43,7 @@ PY
     if ! wait "$LIVE_PID"; then cat "$log"; return 1; fi
     LIVE_PID=''
     local got; got=$(cat "$file"; printf x); got=${got%x}
-    if [[ "$got" != "$expected" ]] || rg -q 'Sanitizer|runtime error:' "$log"; then
+    if [[ "$got" != "$expected" ]] || grep -Eq 'Sanitizer|runtime error:' "$log"; then
         printf 'FAIL %s\nwant: %q\ngot:  %q\n' "$name" "$expected" "$got"
         cat "$log"
         return 1

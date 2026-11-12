@@ -44,6 +44,27 @@ struct Fixture {
 
 }  // namespace
 
+TEST_CASE("editor decorations: shared layers preserve search, diagnostics, selections and undo") {
+    Fixture f("abc");
+    f.ed->set_highlights({{0, 1}}); f.ed->set_underlines({{{1, 2}, 0, 7}});
+    f.caret(2); const auto revision = f.ed->revision();
+    const auto layer = std::make_shared<const std::vector<TextDecoration>>(std::vector<TextDecoration>{{{0, 2}}});
+    f.ed->set_decorations(layer); CHECK(f.ed->revision() > revision);
+    REQUIRE(f.ed->decorations().size() == 1); CHECK(f.ed->decorations().data() == layer->data());
+    CHECK(f.ed->highlights() == std::vector<TextRange>{{0, 1}}); CHECK(f.ed->underlines().size() == 1);
+    CHECK(f.head() == 2); CHECK_FALSE(f.doc->is_modified()); CHECK_FALSE(f.doc->can_undo());
+    f.ed->set_decorations(nullptr); CHECK(f.ed->decorations().empty()); CHECK(f.ed->underlines().size() == 1);
+}
+
+TEST_CASE("editor decorations: all split controllers discard stale layers on edit and undo") {
+    Fixture f("abc"); EditorController other(f.doc, f.measurer, f.clipboard);
+    const auto layer = std::make_shared<const std::vector<TextDecoration>>(std::vector<TextDecoration>{{{0, 2}}});
+    f.ed->set_decorations(layer); other.set_decorations(layer);
+    REQUIRE(f.doc->insert(0, "x")); CHECK(f.ed->decorations().empty()); CHECK(other.decorations().empty());
+    f.ed->set_decorations(layer); other.set_decorations(layer);
+    REQUIRE(f.doc->undo()); CHECK(f.ed->decorations().empty()); CHECK(other.decorations().empty());
+}
+
 TEST_CASE("controller: typing and newline with auto-indent") {
     Fixture f("    foo\nbar");
     f.caret(7);
