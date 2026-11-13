@@ -301,6 +301,22 @@ void EditorController::after_edit() {
 }
 
 void EditorController::type(std::string_view text) {
+    if (options_.auto_match_enabled && text.size() == 1 && !doc_->read_only()) {
+        align_selections();
+        if (type_bracket(text.front())) {
+            preedit_.clear();
+            preedit_cursor_ = 0;
+            return;
+        }
+    }
+    insert_literal(text, editing::kTypingGroup);
+}
+
+void EditorController::insert(std::string_view text) {
+    insert_literal(text, kNoUndoGroup);
+}
+
+void EditorController::insert_literal(std::string_view text, UndoGroup group) {
     preedit_.clear();
     preedit_cursor_ = 0;
     if (text.empty()) {
@@ -309,7 +325,62 @@ void EditorController::type(std::string_view text) {
     }
     if (!doc_->read_only()) align_selections();
     const ScopedFlag own(own_edit_);
-    commit(editing::insert_text(*doc_, sels_, text, editing::kTypingGroup));
+    commit(editing::insert_text(*doc_, sels_, text, group));
+}
+
+bool EditorController::type_bracket(char c) {
+    const char close = closing_bracket(c);
+    if (close == '\0' && c != ')' && c != ']' && c != '}') return false;
+    if (close != '\0' && !doc_->auto_pairs().can_add(sels_.size())) return false;
+    const auto& t = doc_->text();
+    const char pair_text[] = {c, close};
+    const std::string_view typed(pair_text, 1);
+    std::vector<TextEdit> edits;
+    std::vector<Selection> after;
+    std::vector<AutoPair> pairs;
+    edits.reserve(sels_.size() * 2);
+    after.reserve(sels_.size());
+    pairs.reserve(sels_.size());
+    std::size_t removed = 0;
+    std::size_t inserted = 0;
+    bool handled = false;
+    for (const auto& s : sels_) {
+        const auto start = s.start() - removed + inserted;
+        const auto next = s.end() < t.size() ? t.at(s.end()) : '\0';
+        const bool before_separator = next == '\0' || next == ' ' || next == '\t' || next == '\n' ||
+            next == ')' || next == ']' || next == '}' || next == ',' || next == ';' || next == ':';
+        if (close != '\0' && (!s.empty() || before_separator)) {
+            if (s.empty()) {
+                edits.push_back({s.start(), 0, std::string_view(pair_text, 2)});
+                after.push_back(Selection::caret(start + 1));
+            } else {
+                // Две вставки вместо копирования выделенного текста (он может быть огромным).
+                edits.push_back({s.start(), 0, typed});
+                edits.push_back({s.end(), 0, std::string_view(pair_text + 1, 1)});
+                const auto end = start + 1 + s.length();
+                after.push_back(s.reversed() ? Selection::range(end, start + 1) : Selection::range(start + 1, end));
+            }
+            pairs.push_back({start, start + s.length() + 1});
+            inserted += 2;
+            handled = true;
+        } else if (s.empty() && next == c && doc_->auto_pairs().at_closer(s.head) &&
+                   grapheme::is_boundary(t, s.head + 1)) {
+            after.push_back(Selection::caret(start + 1));
+            handled = true;
+        } else {
+            edits.push_back({s.start(), s.length(), typed});
+            after.push_back(Selection::caret(start + 1));
+            inserted += 1;
+            removed += s.length();
+        }
+    }
+    if (!handled) return false;
+    SelectionSet selections(std::move(after), sels_.primary_index());
+    const ScopedFlag own(own_edit_);
+    const auto status = doc_->apply(edits, {.selections_before = sels_, .selections_after = selections, .auto_pairs = pairs});
+    if (status) sels_ = std::move(selections);
+    commit(status);
+    return true;
 }
 
 void EditorController::set_preedit(std::string text, int cursor) {
@@ -393,6 +464,10 @@ void EditorController::newline() {
     const TextSnapshot& t = doc_->text();
     std::vector<std::string> texts;
     texts.reserve(sels_.size());
+    std::vector<Selection> after;
+    after.reserve(sels_.size());
+    std::size_t removed = 0;
+    std::size_t inserted = 0;
     for (const Selection& s : sels_) {
         std::string text = "\n";
         if (options_.auto_indent) {
@@ -400,12 +475,34 @@ void EditorController::newline() {
             // Отступ — не дальше позиции курсора (Enter внутри отступа не удваивает его).
             text += t.substr(ws.start, std::min(ws.end, s.start()) - ws.start);
         }
+        const auto caret = s.start() - removed + inserted + text.size();
+        const bool expand_pair = options_.auto_indent && options_.indent_brackets && s.empty() && s.head > 0 &&
+            s.head < t.size() && closing_bracket(t.at(s.head - 1)) != '\0' &&
+            closing_bracket(t.at(s.head - 1)) == t.at(s.head) && grapheme::is_boundary(t, s.head + 1);
+        if (expand_pair) {
+            const std::string unit = options_.indent.unit();
+            const std::string outer = text;
+            text += unit + outer;
+            after.push_back(Selection::caret(caret + unit.size()));
+        } else {
+            after.push_back(Selection::caret(caret));
+        }
+        removed += s.length();
+        inserted += text.size();
         texts.push_back(std::move(text));
     }
-    std::vector<std::string_view> views(texts.begin(), texts.end());
+    std::vector<TextEdit> edits;
+    edits.reserve(sels_.size());
+    for (std::size_t i = 0; i < sels_.size(); ++i)
+        edits.push_back({sels_[i].start(), sels_[i].length(), texts[i]});
+    SelectionSet selections(std::move(after), sels_.primary_index());
     doc_->seal_undo_group();  // перевод строки — новый шаг undo
     const ScopedFlag own(own_edit_);
-    commit(editing::insert_texts(*doc_, sels_, views, editing::kTypingGroup));
+    const auto status = doc_->apply(edits, {.group = editing::kTypingGroup,
+        .selections_before = sels_, .selections_after = selections,
+    });
+    if (status) sels_ = std::move(selections);
+    commit(status);
 }
 
 void EditorController::indent() {
@@ -630,7 +727,7 @@ bool EditorController::execute(EditorCommand cmd) {
         case C::DeleteBackward: {
             const ScopedFlag own(own_edit_);
             const int width = options_.smart_backspace ? std::max(1, options_.indent.width) : 0;
-            return commit(editing::delete_backward(*doc_, sels_, width));
+            return commit(editing::delete_backward(*doc_, sels_, width, options_.auto_match_enabled));
         }
         case C::DeleteForward: { const ScopedFlag own(own_edit_); return commit(editing::delete_forward(*doc_, sels_)); }
         case C::DeleteWordBackward: { const ScopedFlag own(own_edit_); return commit(editing::delete_word_backward(*doc_, sels_)); }

@@ -105,6 +105,19 @@ const SettingsSchema& builtin_schema() {
                .per_language = true,
         });
 
+        s.add({.key = "auto_match_enabled",
+               .default_value = true,
+               .description = "Automatically close (), [] and {} when typing; wrap selections, skip generated\n"
+                              "closing brackets and delete empty generated pairs with Backspace.",
+               .per_language = true,
+        });
+        s.add({.key = "indent_brackets",
+               .default_value = true,
+               .description = "Enter between adjacent matching brackets inserts an indented line\n"
+                              "and puts the closing bracket on its own line. Requires auto_indent.",
+               .per_language = true,
+        });
+
         // ---- файлы
         s.add({.key = "auto_save",
                .default_value = "off",

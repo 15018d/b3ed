@@ -116,6 +116,8 @@ inline ui::EditorOptions editor_options_from_settings(const TextSnapshot& text,
         .scroll_margin_lines = static_cast<float>(s.get_int("scroll_margin", language)),
         .scroll_beyond_last_line = s.get_bool("scroll_past_end", language),
         .word_wrap = s.get_bool("word_wrap", language),
+        .auto_match_enabled = s.get_bool("auto_match_enabled", language),
+        .indent_brackets = s.get_bool("indent_brackets", language),
     };
 }
 

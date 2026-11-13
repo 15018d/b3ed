@@ -241,10 +241,16 @@ Status insert_texts(Document& doc, SelectionSet& sels, std::span<const std::stri
     return apply_replacements(doc, sels, std::move(reps), group);
 }
 
-Status delete_backward(Document& doc, SelectionSet& sels, int indent_width) {
+Status delete_backward(Document& doc, SelectionSet& sels, int indent_width, bool delete_pairs) {
     const TextSnapshot& t = doc.text();
     return delete_ranges(doc, sels, kDeleteBackwardGroup,
                          [&](std::size_t h) {
+                             if (delete_pairs) {
+                                 if (const auto* pair = doc.auto_pairs().at_closer(h);
+                                     pair && pair->open + 1 == h && grapheme::is_boundary(t, pair->open) &&
+                                     grapheme::is_boundary(t, h) && grapheme::is_boundary(t, h + 1))
+                                     return TextRange{pair->open, h + 1};
+                             }
                              if (indent_width > 0) {
                                  const auto stop = previous_indent_stop(t, h, indent_width);
                                  if (stop < h && grapheme::floor(t, h) == h) return TextRange{stop, h};

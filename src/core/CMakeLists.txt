@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 add_library(b3ed_core STATIC
   assert.cpp
+  auto_pairs.cpp
   case_fold.cpp
   comments.cpp
   line_diff.cpp

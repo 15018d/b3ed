@@ -53,7 +53,7 @@ Status register_editor_commands(commands::CommandRegistry& registry, const std::
         if (!ed) return Error{0, "editor.insert: no active editor"};
         const json::Value* text = args.find("text");
         if (!text || !text->as_string()) return Error{0, R"(editor.insert: "text" (string) is required)"};
-        ed->type(*text->as_string());
+        ed->insert(*text->as_string());
         return {};
     });
 }

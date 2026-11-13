@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "core/encoding.hpp"
+#include "core/auto_pairs.hpp"
 #include "core/history.hpp"
 #include "core/line_endings.hpp"
 #include "core/piece_tree.hpp"
@@ -74,6 +75,8 @@ struct EditOptions {
     // Выделения вида, сделавшего правку, — чтобы undo/redo вернули курсоры.
     std::optional<SelectionSet> selections_before = std::nullopt;
     std::optional<SelectionSet> selections_after = std::nullopt;
+    // Новые метки в координатах ПОСЛЕ всей правки. Применяются до уведомления видов.
+    std::span<const AutoPair> auto_pairs = {};  // NOLINT(readability-redundant-member-init)
 };
 
 class Document {
@@ -116,6 +119,7 @@ public:
     // Следующая правка начнёт новый шаг undo (курсор переместился и т. п.).
     void seal_undo_group() noexcept { history_.seal(); }
     const History& history() const noexcept { return history_; }
+    const AutoPairs& auto_pairs() const noexcept { return auto_pairs_; }
 
     // ---- формат файла
     LineEnding line_ending() const noexcept { return line_ending_; }
@@ -151,6 +155,7 @@ private:
 
     PieceTree text_;
     History history_;
+    AutoPairs auto_pairs_;
     std::uint64_t version_ = 0;
 
     LineEnding line_ending_;

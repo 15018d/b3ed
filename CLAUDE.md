@@ -74,6 +74,7 @@ run-clang-tidy -p build/debug -quiet "^$PWD/src/"   # должно быть 0 з
 
 bash tools/e2e/graphemes.sh                 # Unicode: графемы, ввод/мышь, Undo, переносы и внешние правки
 bash tools/e2e/indentation.sh               # отступы: Backspace/Tab/Shift+Tab, смешанные табы, настройки, Undo и сплиты
+bash tools/e2e/brackets.sh                  # скобки: пары, выделения, Enter, буквальные вставки, Undo/Redo и сплиты
 bash tools/e2e/comments.sh                  # Ctrl+/: языки, выделения, Undo, Set Syntax/Save As и reload
 bash tools/e2e/completion.sh                # LSP e2e с управляемым Python-сервером (без clangd)
 bash tools/e2e/navigation.sh                # ссылки, определения, отмена и UTF-16
@@ -153,6 +154,9 @@ tools/e2e/run.sh build/tsan/src/app/b3ed    # e2e на TSan-сборке (дол
   подавлены в `tools/sanitizers/tsan.supp` (только `deadlock:` и только для этих библиотек).
 - Параллельным GUI-прогонам нужны разные X-дисплеи: `xvfb-run -a` при одновременном
   старте может выбрать один номер. Запускайте последовательно или задавайте разные `-n`.
+- Для e2e одновременно со сборкой используйте отдельную копию готового бинарника
+  (например, в `/tmp`): следующий запуск перелинковываемого файла может получить
+  `Permission denied`. Передайте путь к копии аргументом `tools/e2e/run.sh`.
 - e2e `autosave_toggle` однажды падал под сильной нагрузкой (цикл событий не просыпался
   ~2 с); причина не найдена, запас времени увеличен — если повторится, расследовать.
 - Сессия (`hot_exit`): выход **не спрашивает** о несохранённом. В e2e, проверяющих вопрос при

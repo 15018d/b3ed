@@ -4,6 +4,7 @@ add_executable(b3ed_tests
   config/settings_file_test.cpp
   config/settings_test.cpp
   core/document_test.cpp
+  core/auto_pairs_test.cpp
   core/editing_test.cpp
   core/encoding_test.cpp
   core/line_endings_test.cpp

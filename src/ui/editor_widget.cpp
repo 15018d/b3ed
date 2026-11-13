@@ -68,7 +68,7 @@ bool EditorWidget::on_mouse_down(const platform::MouseButtonEvent& e) {
         if (!text.empty()) {
             controller_.mouse_down(x, y, 1, platform::kModNone);
             controller_.mouse_up();
-            controller_.type(text);
+            controller_.insert(text);
         }
         return false;
     }

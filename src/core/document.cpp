@@ -109,6 +109,14 @@ Status Document::apply(std::span<const TextEdit> edits, const EditOptions& optio
 
     history_.record({before, text_.snapshot(), changes, options.selections_before,
                      options.selections_after, options.group, options.time.value_or(Clock::now())});
+    // Принимаем только диапазоны настоящих скобок в новом тексте.
+    std::vector<AutoPair> valid_pairs;
+    for (const auto& pair : options.auto_pairs)
+        if (pair.open < pair.close && pair.close < text_.size() &&
+            closing_bracket(text_.at(pair.open)) != '\0' &&
+            closing_bracket(text_.at(pair.open)) == text_.at(pair.close))
+            valid_pairs.push_back(pair);
+    auto_pairs_.edit(changes, valid_pairs, history_.current_state());
     notify(ChangeCause::Edit, changes, before,
            options.selections_after ? &*options.selections_after : nullptr);
     return {};
@@ -136,6 +144,7 @@ bool Document::undo() {
     if (!e) return false;
     const TextSnapshot before = text_.snapshot();
     text_.restore(e->before);
+    auto_pairs_.restore(history_.current_state());
     const std::vector<TextChange> inv = inverse_changes(e->changes);
     notify(ChangeCause::Undo, inv, before, e->selections_before ? &*e->selections_before : nullptr);
     return true;
@@ -147,6 +156,7 @@ bool Document::redo() {
     if (!e) return false;
     const TextSnapshot before = text_.snapshot();
     text_.restore(e->after);
+    auto_pairs_.restore(history_.current_state());
     notify(ChangeCause::Redo, e->changes, before, e->selections_after ? &*e->selections_after : nullptr);
     return true;
 }

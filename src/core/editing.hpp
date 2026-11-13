@@ -67,7 +67,8 @@ Status insert_texts(Document& doc, SelectionSet& sels, std::span<const std::stri
 
 // Backspace: indent_width > 0 удаляет ведущий отступ до предыдущей позиции;
 // вне отступа — одну графему, непустое выделение удаляется целиком.
-Status delete_backward(Document& doc, SelectionSet& sels, int indent_width = 0);
+// delete_pairs — удалить обе скобки пустой автоматически вставленной пары.
+Status delete_backward(Document& doc, SelectionSet& sels, int indent_width = 0, bool delete_pairs = false);
 Status delete_forward(Document& doc, SelectionSet& sels);        // Delete
 Status delete_word_backward(Document& doc, SelectionSet& sels);  // Ctrl+Backspace
 Status delete_word_forward(Document& doc, SelectionSet& sels);   // Ctrl+Delete

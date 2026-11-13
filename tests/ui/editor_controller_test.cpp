@@ -230,6 +230,148 @@ TEST_CASE("controller: multiline indentation touches shared lines once and exclu
     CHECK(f.ed->selections() == before);
 }
 
+TEST_CASE("controller brackets: generated closers skip without editing, including after redo") {
+    for (const auto pair : {"()", "[]", "{}"}) {
+        Fixture f("", {.auto_match_enabled = true});
+        f.ed->type(std::string_view(pair, 1));
+        CHECK(f.text() == pair); CHECK(f.head() == 1);
+        const auto version = f.doc->version();
+        f.ed->type(std::string_view(pair + 1, 1));
+        CHECK(f.text() == pair); CHECK(f.head() == 2); CHECK(f.doc->version() == version);
+        REQUIRE(f.ed->execute(C::Undo)); CHECK(f.text().empty()); CHECK(f.head() == 0);
+        REQUIRE(f.ed->execute(C::Redo)); CHECK(f.text() == pair); CHECK(f.head() == 1);
+        f.ed->type(std::string_view(pair + 1, 1)); CHECK(f.text() == pair); CHECK(f.head() == 2);
+    }
+}
+
+TEST_CASE("controller brackets: literal closers, words, quotes and bulk input stay literal") {
+    Fixture f(")word", {.auto_match_enabled = true});
+    f.ed->type(")"); CHECK(f.text() == "))word");
+    f.caret(2); f.ed->type("("); CHECK(f.text() == "))(word");
+    f.ed->type("[]{}"); CHECK(f.text() == "))([]{}word");
+    f.ed->type("\""); CHECK(f.text() == "))([]{}\"word");
+}
+
+TEST_CASE("controller brackets: wrapping preserves Unicode, reversed selections and primary") {
+    Fixture f("ά\nZ", {.auto_match_enabled = true});
+    const SelectionSet before({Selection::range(4, 0), Selection::caret(6)}, 1);
+    f.ed->set_selections(before);
+    f.ed->type("[");
+    CHECK(f.text() == "[ά]\nZ[]");
+    CHECK(f.ed->selections()[0] == Selection::range(5, 1));
+    CHECK(f.ed->selections().primary() == Selection::caret(9));
+    REQUIRE(f.ed->execute(C::Undo)); CHECK(f.ed->selections() == before); CHECK(f.text() == "ά\nZ");
+    REQUIRE(f.ed->execute(C::Redo)); CHECK(f.text() == "[ά]\nZ[]");
+}
+
+TEST_CASE("controller brackets: Backspace removes only empty generated pairs atomically") {
+    Fixture f("", {.auto_match_enabled = true});
+    f.ed->type("("); f.ed->type("[");
+    CHECK(f.text() == "([])");
+    REQUIRE(f.ed->execute(C::DeleteBackward)); CHECK(f.text() == "()"); CHECK(f.head() == 1);
+    REQUIRE(f.ed->execute(C::Undo)); CHECK(f.text() == "([])"); CHECK(f.head() == 2);
+    REQUIRE(f.ed->execute(C::Redo)); CHECK(f.text() == "()");
+    REQUIRE(f.ed->execute(C::DeleteBackward)); CHECK(f.text().empty());
+    Fixture literal("()", {.auto_match_enabled = true});
+    literal.caret(1); REQUIRE(literal.ed->execute(C::DeleteBackward)); CHECK(literal.text() == ")");
+}
+
+TEST_CASE("controller brackets: skips and literal insertions coexist in one multicursor edit") {
+    Fixture f("\n)", {.auto_match_enabled = true});
+    f.ed->type("(");
+    const SelectionSet before({Selection::caret(1), Selection::caret(3)}, 1);
+    f.ed->set_selections(before); f.ed->type(")");
+    CHECK(f.text() == "()\n))"); CHECK(f.heads() == std::vector<std::size_t>{2, 4});
+    CHECK(f.ed->selections().primary_index() == 1);
+    REQUIRE(f.ed->execute(C::Undo)); CHECK(f.text() == "()\n)"); CHECK(f.ed->selections() == before);
+    REQUIRE(f.doc->auto_pairs().at_closer(1));
+}
+
+TEST_CASE("controller brackets: pasted and programmatic input do not generate or skip pairs") {
+    Fixture f("", {.auto_match_enabled = true});
+    f.clipboard.set_text("("); REQUIRE(f.ed->execute(C::Paste)); CHECK(f.text() == "(");
+    f.ed->insert("["); CHECK(f.text() == "([");
+    CHECK(f.doc->auto_pairs().all().empty());
+    f.ed->type("{"); CHECK(f.text() == "([{}");
+    f.ed->insert("}"); CHECK(f.text() == "([{}}");
+    REQUIRE(f.ed->execute(C::Undo)); CHECK(f.text() == "([{}");
+}
+
+TEST_CASE("controller brackets: split views share ownership and foreign edits move it") {
+    const EditorOptions options{.auto_match_enabled = true};
+    Fixture f("", options);
+    EditorController other(f.doc, f.measurer, f.clipboard, options);
+    f.ed->type("("); other.set_selections(SelectionSet(Selection::caret(1)));
+    other.type(")"); CHECK(f.text() == "()"); CHECK(other.selections().primary().head == 2);
+    REQUIRE(f.doc->insert(0, "α"));
+    CHECK(f.head() == 3); f.ed->type(")"); CHECK(f.text() == "α()"); CHECK(f.head() == 4);
+    REQUIRE(other.execute(C::Undo)); CHECK(f.text() == "()");
+    REQUIRE(f.doc->auto_pairs().at_closer(1));
+}
+
+TEST_CASE("controller brackets: read-only input preserves text, selections and ownership") {
+    Fixture f("", {.auto_match_enabled = true, .indent_brackets = true});
+    f.ed->type("{"); const auto before = f.ed->selections();
+    f.doc->set_read_only(true); const auto version = f.doc->version();
+    f.ed->type("}"); CHECK(f.ed->selections() == before); CHECK_FALSE(f.ed->last_error().empty());
+    CHECK_FALSE(f.ed->execute(C::DeleteBackward));
+    f.ed->execute(C::Newline);
+    CHECK(f.text() == "{}"); CHECK(f.doc->version() == version); CHECK(f.ed->selections() == before);
+    REQUIRE(f.doc->auto_pairs().at_closer(1));
+}
+
+TEST_CASE("controller brackets: disabled matching leaves generated closers literal") {
+    Fixture f("", {.auto_match_enabled = true});
+    f.ed->type("(");
+    f.ed->set_options({.auto_match_enabled = false});
+    f.ed->type(")"); CHECK(f.text() == "())");
+    f.ed->type("["); CHECK(f.text() == "()[)");
+}
+
+TEST_CASE("controller brackets: Enter expands adjacent pairs with the configured indentation") {
+    for (const bool tabs : {false, true}) {
+        const std::string base = tabs ? "\t" : "    ";
+        const std::string unit = base;
+        Fixture f(base + "{}", {.indent = {.use_tabs = tabs, .width = 4}, .indent_brackets = true});
+        f.caret(base.size() + 1);
+        REQUIRE(f.ed->execute(C::Newline));
+        CHECK(f.text() == base + "{\n" + base + unit + "\n" + base + "}");
+        CHECK(f.head() == base.size() + 2 + base.size() + unit.size());
+        REQUIRE(f.ed->execute(C::Undo)); CHECK(f.text() == base + "{}");
+        CHECK(f.head() == base.size() + 1);
+        REQUIRE(f.ed->execute(C::Redo)); CHECK(f.doc->text().line_of_offset(f.head()) == 1);
+    }
+}
+
+TEST_CASE("controller brackets: Enter options and selections preserve literal newline behavior") {
+    for (const auto& options : {EditorOptions{.auto_indent = false, .indent_brackets = true},
+                               EditorOptions{.indent_brackets = false}}) {
+        Fixture f("{}", options); f.caret(1); f.ed->execute(C::Newline); CHECK(f.text() == "{\n}");
+    }
+    Fixture f("{x}", {.indent_brackets = true});
+    f.ed->set_selections(SelectionSet(Selection::range(1, 2)));
+    f.ed->execute(C::Newline); CHECK(f.text() == "{\n}");
+}
+
+TEST_CASE("controller brackets: Enter at multiple pairs preserves primary and atomic undo") {
+    Fixture f("{}\n  []", {.indent_brackets = true});
+    const SelectionSet before({Selection::caret(1), Selection::caret(6)}, 1);
+    f.ed->set_selections(before); f.ed->execute(C::Newline);
+    CHECK(f.text() == "{\n    \n}\n  [\n      \n  ]");
+    CHECK(f.heads() == std::vector<std::size_t>{6, 19});
+    CHECK(f.ed->selections().primary_index() == 1);
+    REQUIRE(f.ed->execute(C::Undo)); CHECK(f.ed->selections() == before); CHECK(f.text() == "{}\n  []");
+}
+
+TEST_CASE("controller brackets: generated endpoints joining other graphemes are not split") {
+    Fixture f("", {.auto_match_enabled = true});
+    f.ed->type("("); REQUIRE(f.doc->insert(2, "́"));
+    REQUIRE(f.ed->execute(C::DeleteBackward)); CHECK(f.text() == ")́");
+    Fixture prefix("؀", {.auto_match_enabled = true});
+    prefix.caret(prefix.doc->text().size()); prefix.ed->type("(");
+    REQUIRE(prefix.ed->execute(C::DeleteBackward)); CHECK(prefix.text() == ")");
+}
+
 TEST_CASE("controller: delete and duplicate lines") {
     Fixture f("a\nb\nc");
     f.caret(2);

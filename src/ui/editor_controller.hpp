@@ -67,6 +67,10 @@ struct EditorOptions {
     float scroll_margin_lines = 3;  // сколько строк держать между курсором и краем при прокрутке
     bool scroll_beyond_last_line = true;
     bool word_wrap = false;  // мягкий перенос по ширине области текста
+    // Встроенные поля ввода используют буквальный ввод; виды документов включают
+    // эти опции из пользовательских/языковых настроек.
+    bool auto_match_enabled = false;
+    bool indent_brackets = false;
     // NOLINTNEXTLINE(readability-redundant-member-init): совместимость агрегатных вызовов
     std::string line_comment = {};  // маркер из данных языка, независимо от подсветки
 };
@@ -121,6 +125,8 @@ public:
     bool execute(EditorCommand cmd);
     // Набранный текст (клавиатура, завершённая композиция IME).
     void type(std::string_view text);
+    // Буквальная вставка командой/из первичного выделения, одним шагом Undo.
+    void insert(std::string_view text);
     // Незавершённая композиция IME: показывается у курсора, в документ не попадает.
     void set_preedit(std::string text, int cursor);
     const std::string& preedit() const noexcept { return preedit_; }
@@ -201,6 +207,8 @@ private:
     void drag_to(float x, float y, std::optional<float> reveal_margin);
 
     void newline();
+    bool type_bracket(char c);
+    void insert_literal(std::string_view text, UndoGroup group);
     void indent();
     void outdent();
     void delete_lines();
