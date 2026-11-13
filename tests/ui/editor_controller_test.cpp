@@ -147,12 +147,87 @@ TEST_CASE("controller: tab and shift+tab") {
         f.ed->execute(C::Outdent);  // отступать нечего — ничего не меняется
         CHECK(f.text() == "one\n\ntwo\nthree");
     }
-    SUBCASE("outdent removes one tab or up to one indent of spaces") {
+    SUBCASE("outdent removes to the previous visual indentation stop") {
         Fixture f("\t\tx\n      y");
         f.ed->set_selections(SelectionSet(Selection::range(0, f.doc->text().size())));
         f.ed->execute(C::Outdent);
-        CHECK(f.text() == "\tx\n  y");
+        CHECK(f.text() == "\tx\n    y");
     }
+}
+
+TEST_CASE("controller: outdent preserves mixed whitespace, selection direction and undo") {
+    Fixture f("\t  α\n      β\n\nlast");
+    const SelectionSet before({Selection::range(15, 0)}, 0);
+    f.ed->set_selections(before);
+    REQUIRE(f.ed->execute(C::Outdent));
+    CHECK(f.text() == "\tα\n    β\n\nlast");
+    CHECK(f.ed->selections().primary().head == 0);
+    CHECK(f.ed->selections().primary().anchor == 11);
+    REQUIRE(f.ed->execute(C::Undo));
+    CHECK(f.text() == "\t  α\n      β\n\nlast");
+    CHECK(f.ed->selections() == before);
+    REQUIRE(f.ed->execute(C::Redo));
+    CHECK(f.text() == "\tα\n    β\n\nlast");
+}
+
+TEST_CASE("controller: indentation commands preserve whitespace graphemes") {
+    Fixture f("    ́x");
+    f.caret(f.doc->text().size());
+    REQUIRE(f.ed->execute(C::Outdent));
+    CHECK(f.text() == " ́x");  // последний пробел со знаком — часть текста
+    REQUIRE(f.ed->execute(C::Outdent));
+    CHECK(f.text() == " ́x");
+}
+
+TEST_CASE("controller: smart Backspace follows view options, tabs and irregular stops") {
+    Fixture f("\t      x", {.indent = {.use_tabs = true, .width = 4}});
+    f.caret(7);  // визуальная колонка 10
+    REQUIRE(f.ed->execute(C::DeleteBackward));
+    CHECK(f.text() == "\t    x");
+    CHECK(f.head() == 5);
+    REQUIRE(f.ed->execute(C::DeleteBackward));
+    CHECK(f.text() == "\tx");
+    CHECK(f.head() == 1);
+    REQUIRE(f.ed->execute(C::Undo));
+    CHECK(f.text() == "\t      x");
+    CHECK(f.head() == 7);
+    auto options = f.ed->options();
+    options.smart_backspace = false;
+    f.ed->set_options(options);
+    REQUIRE(f.ed->execute(C::DeleteBackward));
+    CHECK(f.text() == "\t     x");
+    options.smart_backspace = true;
+    options.indent.width = 2;
+    f.ed->set_options(options);
+    REQUIRE(f.ed->execute(C::DeleteBackward));
+    CHECK(f.text() == "\t    x");
+}
+
+TEST_CASE("controller: each Tab has its own undo step between typed words") {
+    Fixture f("a");
+    f.caret(1);
+    f.ed->type("b");
+    REQUIRE(f.ed->execute(C::Indent));
+    f.ed->type("c");
+    CHECK(f.text() == "ab  c");
+    REQUIRE(f.ed->execute(C::Undo));
+    CHECK(f.text() == "ab  ");
+    REQUIRE(f.ed->execute(C::Undo));
+    CHECK(f.text() == "ab");
+    REQUIRE(f.ed->execute(C::Undo));
+    CHECK(f.text() == "a");
+}
+
+TEST_CASE("controller: multiline indentation touches shared lines once and excludes the end line") {
+    Fixture f("one\ntwo\nlast");
+    const SelectionSet before({Selection::range(0, 1), Selection::range(2, 8)}, 1);
+    f.ed->set_selections(before);
+    REQUIRE(f.ed->execute(C::Indent));
+    CHECK(f.text() == "    one\n    two\nlast");
+    CHECK(f.ed->selections().primary_index() == 1);
+    REQUIRE(f.ed->execute(C::Undo));
+    CHECK(f.text() == "one\ntwo\nlast");
+    CHECK(f.ed->selections() == before);
 }
 
 TEST_CASE("controller: delete and duplicate lines") {

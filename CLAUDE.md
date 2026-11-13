@@ -73,6 +73,7 @@ build/tsan/tests/b3ed_tests
 run-clang-tidy -p build/debug -quiet "^$PWD/src/"   # должно быть 0 замечаний
 
 bash tools/e2e/graphemes.sh                 # Unicode: графемы, ввод/мышь, Undo, переносы и внешние правки
+bash tools/e2e/indentation.sh               # отступы: Backspace/Tab/Shift+Tab, смешанные табы, настройки, Undo и сплиты
 bash tools/e2e/comments.sh                  # Ctrl+/: языки, выделения, Undo, Set Syntax/Save As и reload
 bash tools/e2e/completion.sh                # LSP e2e с управляемым Python-сервером (без clangd)
 bash tools/e2e/navigation.sh                # ссылки, определения, отмена и UTF-16

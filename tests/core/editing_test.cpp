@@ -287,3 +287,48 @@ TEST_CASE("editing graphemes: word movement and deletion never stop between punc
     Document doc(".́abc"); SelectionSet selections(Selection::caret(0));
     REQUIRE(delete_word_forward(doc, selections)); CHECK(doc.text().text() == "abc");
 }
+
+TEST_CASE("editing: smart Backspace combines indentation, graphemes and selections atomically") {
+    Document doc("      x\n\t  y\né\nend");
+    SelectionSet sels({Selection::caret(6), Selection::caret(11),
+                       Selection::caret(16), Selection::range(20, 18)}, 2);
+    const auto before = sels;
+    REQUIRE(delete_backward(doc, sels, 4));
+    CHECK(doc.text().text() == "    x\n\ty\n\ne");
+    CHECK(heads(sels) == std::vector<std::size_t>{4, 7, 9, 11});
+    CHECK(sels.primary_index() == 2);
+    REQUIRE(undo(doc, sels));
+    CHECK(doc.text().text() == "      x\n\t  y\né\nend");
+    CHECK(sels == before);
+    REQUIRE(redo(doc, sels));
+    CHECK(doc.text().text() == "    x\n\ty\n\ne");
+}
+
+TEST_CASE("editing: overlapping indentation deletions preserve the primary cursor") {
+    Document doc("        x");
+    SelectionSet sels({Selection::caret(5), Selection::caret(7), Selection::caret(8)}, 1);
+    const auto before = sels;
+    REQUIRE(delete_backward(doc, sels, 4));
+    CHECK(doc.text().text() == "    x");
+    REQUIRE(sels.size() == 1);
+    CHECK(sels.primary().head == 4);
+    REQUIRE(undo(doc, sels));
+    CHECK(sels == before);
+}
+
+TEST_CASE("editing: smart Backspace preserves whitespace graphemes and deletes newlines normally") {
+    for (const auto pos : {std::size_t{4}, std::size_t{6}}) {
+        Document doc("    ́x");
+        SelectionSet sels(Selection::caret(pos));
+        REQUIRE(delete_backward(doc, sels, 4));
+        CHECK(doc.text().text() == "   x");
+    }
+    Document doc("a\n    b");
+    SelectionSet sels(Selection::caret(2));
+    REQUIRE(delete_backward(doc, sels, 4));
+    CHECK(doc.text().text() == "a    b");
+    REQUIRE(delete_backward(doc, sels, 4));
+    CHECK(doc.text().text() == "    b");
+    REQUIRE(delete_backward(doc, sels, 4));
+    CHECK(doc.text().text() == "    b");
+}

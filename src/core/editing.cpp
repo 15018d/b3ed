@@ -9,6 +9,7 @@
 
 #include "core/text_nav.hpp"
 #include "core/grapheme.hpp"
+#include "core/indent.hpp"
 #include "core/utf8.hpp"
 
 namespace b3ed::editing {
@@ -240,10 +241,16 @@ Status insert_texts(Document& doc, SelectionSet& sels, std::span<const std::stri
     return apply_replacements(doc, sels, std::move(reps), group);
 }
 
-Status delete_backward(Document& doc, SelectionSet& sels) {
+Status delete_backward(Document& doc, SelectionSet& sels, int indent_width) {
     const TextSnapshot& t = doc.text();
     return delete_ranges(doc, sels, kDeleteBackwardGroup,
-                         [&](std::size_t h) { return grapheme::backward_range(t, h); });
+                         [&](std::size_t h) {
+                             if (indent_width > 0) {
+                                 const auto stop = previous_indent_stop(t, h, indent_width);
+                                 if (stop < h && grapheme::floor(t, h) == h) return TextRange{stop, h};
+                             }
+                             return grapheme::backward_range(t, h);
+                         });
 }
 
 Status delete_forward(Document& doc, SelectionSet& sels) {

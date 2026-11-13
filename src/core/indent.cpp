@@ -8,6 +8,28 @@
 
 namespace b3ed {
 
+std::size_t previous_indent_stop(const TextSnapshot& text, std::size_t pos, int width) {
+    pos = std::min(pos, text.size());
+    const std::size_t start = line_start_at(text, pos);
+    const auto step = static_cast<std::size_t>(std::max(1, width));
+    std::size_t column = 0;
+    std::size_t offset = start;
+    std::size_t stop = start;
+    text.for_each_chunk(start, pos - start, [&](std::string_view chunk) {
+        for (const char c : chunk) {
+            if (c != ' ' && c != '\t') {
+                stop = pos;  // вне ведущего отступа — обычное удаление символа
+                return false;
+            }
+            if (column % step == 0) stop = offset;
+            column += c == '\t' ? step - (column % step) : 1;
+            ++offset;
+        }
+        return true;
+    });
+    return stop;
+}
+
 TextRange leading_whitespace(const TextSnapshot& text, std::size_t line) {
     const std::size_t start = text.line_start(line);
     const std::size_t end = text.line_end(line);

@@ -436,23 +436,18 @@ void EditorController::indent() {
         texts.emplace_back(static_cast<std::size_t>(w - (column % w)), ' ');
     }
     std::vector<std::string_view> views(texts.begin(), texts.end());
-    commit(editing::insert_texts(*doc_, sels_, views, editing::kTypingGroup));
+    commit(editing::insert_texts(*doc_, sels_, views));
 }
 
 void EditorController::outdent() {
     const TextSnapshot& t = doc_->text();
     std::vector<TextReplacement> plan;
-    const auto w = static_cast<std::size_t>(std::max(1, options_.indent.width));
     for (const std::size_t line : touched_lines()) {
         const TextRange ws = leading_whitespace(t, line);
-        if (ws.empty()) continue;
-        std::size_t remove = 0;
-        if (t.at(ws.start) == '\t') {
-            remove = 1;
-        } else {
-            while (remove < w && remove < ws.length() && t.at(ws.start + remove) == ' ') ++remove;
-        }
-        plan.push_back({{ws.start, ws.start + remove}, {}});
+        // Пробел с комбинируемым знаком — уже часть графемы текста, не отступ.
+        const auto end = grapheme::floor(t, ws.end);
+        const auto start = previous_indent_stop(t, end, options_.indent.width);
+        if (start < end) plan.push_back({{start, end}, {}});
     }
     if (plan.empty()) return;
     const ScopedFlag own(own_edit_);
@@ -632,7 +627,11 @@ bool EditorController::execute(EditorCommand cmd) {
             return true;
         }
 
-        case C::DeleteBackward: { const ScopedFlag own(own_edit_); return commit(editing::delete_backward(*doc_, sels_)); }
+        case C::DeleteBackward: {
+            const ScopedFlag own(own_edit_);
+            const int width = options_.smart_backspace ? std::max(1, options_.indent.width) : 0;
+            return commit(editing::delete_backward(*doc_, sels_, width));
+        }
         case C::DeleteForward: { const ScopedFlag own(own_edit_); return commit(editing::delete_forward(*doc_, sels_)); }
         case C::DeleteWordBackward: { const ScopedFlag own(own_edit_); return commit(editing::delete_word_backward(*doc_, sels_)); }
         case C::DeleteWordForward: { const ScopedFlag own(own_edit_); return commit(editing::delete_word_forward(*doc_, sels_)); }

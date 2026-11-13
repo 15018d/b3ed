@@ -63,6 +63,7 @@ private:
 struct EditorOptions {
     IndentStyle indent = {};        // отступ (обычно — detect_indentation по файлу)
     bool auto_indent = true;        // Enter повторяет отступ текущей строки
+    bool smart_backspace = true;    // Backspace в отступе — до предыдущей позиции
     float scroll_margin_lines = 3;  // сколько строк держать между курсором и краем при прокрутке
     bool scroll_beyond_last_line = true;
     bool word_wrap = false;  // мягкий перенос по ширине области текста

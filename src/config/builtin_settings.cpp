@@ -98,6 +98,12 @@ const SettingsSchema& builtin_schema() {
                .default_value = true,
                .description = "Keep the indentation of the current line when pressing Enter.",
                .per_language = true});
+        s.add({.key = "smart_backspace",
+               .default_value = true,
+               .description = "Backspace in leading whitespace deletes to the previous indentation stop.\n"
+                              "Disable to delete one character at a time.",
+               .per_language = true,
+        });
 
         // ---- файлы
         s.add({.key = "auto_save",

@@ -65,7 +65,9 @@ Status insert_text(Document& doc, SelectionSet& sels, std::string_view text,
 Status insert_texts(Document& doc, SelectionSet& sels, std::span<const std::string_view> texts,
                     UndoGroup group = kNoUndoGroup);
 
-Status delete_backward(Document& doc, SelectionSet& sels);       // Backspace
+// Backspace: indent_width > 0 удаляет ведущий отступ до предыдущей позиции;
+// вне отступа — одну графему, непустое выделение удаляется целиком.
+Status delete_backward(Document& doc, SelectionSet& sels, int indent_width = 0);
 Status delete_forward(Document& doc, SelectionSet& sels);        // Delete
 Status delete_word_backward(Document& doc, SelectionSet& sels);  // Ctrl+Backspace
 Status delete_word_forward(Document& doc, SelectionSet& sels);   // Ctrl+Delete

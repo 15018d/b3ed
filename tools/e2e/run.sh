@@ -444,6 +444,7 @@ tabs tab_drag_reorder '' 'r.txt s.txt t.txt' drag:210,52,5,52 sleep:0.3 ctrl+Tab
 
 bash "$HERE/comments.sh" "$B3ED" || failed=1
 bash "$HERE/graphemes.sh" "$B3ED" || failed=1
+bash "$HERE/indentation.sh" "$B3ED" || failed=1
 
 # Управляемый LSP-сервер: дополнение, сниппеты, диапазоны, отмена, подсказки параметров.
 bash "$HERE/completion.sh" "$B3ED" || failed=1

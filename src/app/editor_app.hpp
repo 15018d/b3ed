@@ -112,6 +112,7 @@ inline ui::EditorOptions editor_options_from_settings(const TextSnapshot& text,
         .indent = s.get_bool("detect_indentation", language) ? detect_indentation(text, configured)
                                                              : configured,
         .auto_indent = s.get_bool("auto_indent", language),
+        .smart_backspace = s.get_bool("smart_backspace", language),
         .scroll_margin_lines = static_cast<float>(s.get_int("scroll_margin", language)),
         .scroll_beyond_last_line = s.get_bool("scroll_past_end", language),
         .word_wrap = s.get_bool("word_wrap", language),

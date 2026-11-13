@@ -31,4 +31,9 @@ IndentStyle detect_indentation(const TextSnapshot& text, IndentStyle fallback,
 // Ведущие пробелы и табы строки line.
 TextRange leading_whitespace(const TextSnapshot& text, std::size_t line);
 
+// Предыдущая позиция отступа перед pos по визуальным колонкам (табы — до ближайшей
+// кратной width). Если перед pos в строке есть не пробел/таб или pos в начале строки,
+// возвращает pos. Ширина меньше 1 считается равной 1. Текст не копируется.
+std::size_t previous_indent_stop(const TextSnapshot& text, std::size_t pos, int width);
+
 }  // namespace b3ed
