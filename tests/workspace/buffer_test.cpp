@@ -385,3 +385,81 @@ TEST_CASE("buffer: a filesystem error is not reported as external deletion") {
     CHECK(b.document().text().text() == "original");
 }
 #endif
+
+TEST_CASE("buffer: replacements with preserved mtime are external changes") {
+    test::TempDir dir;
+    const auto path = dir.path() / "preserved.txt";
+    write(path, "original");
+    auto opened = Buffer::open(path);
+    REQUIRE(opened);
+    Buffer& b = **opened;
+    const auto mtime = std::filesystem::last_write_time(path);
+    REQUIRE(fs::write_file_atomic(path, "external"));
+    std::filesystem::last_write_time(path, mtime);
+    CHECK(b.changed_on_disk());
+    REQUIRE(b.document().insert(8, "!"));
+    CHECK(b.auto_save_now(Buffer::Clock::now(), false).result == R::kConflict);
+    CHECK(read(path) == "external");
+}
+
+TEST_CASE("buffer: reload and explicit save establish a new disk revision") {
+    test::TempDir dir;
+    const auto path = dir.path() / "revision.txt";
+    write(path, "original");
+    auto opened = Buffer::open(path);
+    REQUIRE(opened);
+    Buffer& b = **opened;
+    const auto mtime = std::filesystem::last_write_time(path);
+    REQUIRE(fs::write_file_atomic(path, "external"));
+    std::filesystem::last_write_time(path, mtime);
+    CHECK(b.changed_on_disk());
+    REQUIRE(b.reload());
+    CHECK(b.document().text().text() == "external");
+    CHECK_FALSE(b.changed_on_disk());
+    REQUIRE(b.document().insert(8, "!"));
+    REQUIRE(b.save());
+    CHECK_FALSE(b.changed_on_disk());
+    // Переименование редактором обновляет метаданные, но не создаёт конфликт.
+    const auto renamed = dir.path() / "renamed.txt";
+    REQUIRE(fs::rename_no_replace(path, renamed));
+    b.set_path(renamed);
+    CHECK_FALSE(b.changed_on_disk());
+}
+
+TEST_CASE("buffer: recovery retains the original disk revision across repeated restarts") {
+    test::TempDir dir;
+    const auto path = dir.path() / "revision.txt";
+    write(path, "original");
+    auto opened = Buffer::open(path);
+    REQUIRE(opened);
+    auto revision = (*opened)->disk_revision();
+    REQUIRE(revision);
+    const auto mtime = std::filesystem::last_write_time(path);
+    REQUIRE(fs::write_file_atomic(path, "external"));
+    std::filesystem::last_write_time(path, mtime);
+    for (int restart = 0; restart < 2; ++restart) {
+        auto restored = Buffer::open(path);
+        REQUIRE(restored);
+        Buffer& b = **restored;
+        REQUIRE(b.restore_unsaved("original!", LineEnding::LF, Encoding::Utf8, false, false, revision));
+        CHECK(b.changed_on_disk());
+        CHECK(b.auto_save_now(Buffer::Clock::now(), false).result == R::kConflict);
+        CHECK(read(path) == "external");
+        revision = b.disk_revision();
+    }
+    // Известное отсутствие файла тоже сохраняется как исходная версия.
+    auto created = Buffer::open(path);
+    REQUIRE(created);
+    REQUIRE((*created)->restore_unsaved("draft", LineEnding::LF, Encoding::Utf8, false, false, std::string{}));
+    CHECK((*created)->changed_on_disk());
+    CHECK_FALSE((*created)->disk_revision());
+}
+
+#ifndef _WIN32
+TEST_CASE("buffer: opening a symlink loop returns an error instead of an empty new file") {
+    test::TempDir dir;
+    const auto path = dir.path() / "loop.txt";
+    std::filesystem::create_symlink(path.filename(), path);
+    CHECK_FALSE(Buffer::open(path));
+}
+#endif

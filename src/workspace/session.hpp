@@ -84,6 +84,8 @@ struct SessionText {
     std::optional<std::int64_t> disk_mtime = std::nullopt;
     // Удалённый файл тоже требует сохранения, включая пустой текст без изменений.
     bool disk_missing = false;
+    // nullopt — старая сессия (только mtime), пустая строка — файла изначально не было.
+    std::optional<std::string> disk_revision = std::nullopt;
 };
 
 struct SessionBuffer {

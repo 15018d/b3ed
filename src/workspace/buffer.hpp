@@ -62,6 +62,8 @@ public:
     const std::optional<std::filesystem::file_time_type>& disk_mtime() const noexcept { return disk_mtime_; }
     // Файл на диске изменён (или удалён/создан) не нами после загрузки/сохранения.
     bool changed_on_disk() const;
+    // Исходная версия диска, включая восстановленную из сессии до разрешения конфликта.
+    const std::optional<std::string>& disk_revision() const noexcept { return disk_revision_; }
 
     // Явное сохранение (решение пользователя: перезаписывает и изменённый на диске файл).
     Status save();
@@ -76,8 +78,9 @@ public:
     // Восстановить несохранённые правки (hot exit): текст становится одной правкой поверх
     // загруженного (Ctrl+Z вернёт версию с диска), формат — как был при выходе. Буфер —
     // «изменён» при отличиях текста/формата или подтверждённом удалении (disk_missing).
+    // disk_revision: nullopt — без смены исходной версии, пустая строка — файла не было.
     Status restore_unsaved(std::string_view text, LineEnding line_ending, Encoding encoding, bool bom,
-                           bool disk_missing = false);
+                           bool disk_missing = false, std::optional<std::string> disk_revision = std::nullopt);
     // Файл удалён с диска (после загрузки/сохранения он был).
     bool deleted_on_disk() const;
     // Подтверждённое удаление делает буфер несохранённым, даже если текст не менялся.
@@ -116,6 +119,7 @@ private:
     // (курсоры видов остаются на месте).
     Status replace_text(std::string_view fresh);
     void after_save(const std::filesystem::path& path);
+    void update_disk_revision();
 
     std::uint64_t id_;
     std::shared_ptr<Document> doc_;
@@ -125,6 +129,7 @@ private:
     bool scratch_ = false;
     bool disk_missing_ = false;
     std::optional<std::filesystem::file_time_type> disk_mtime_;  // при последней загрузке/сохранении
+    std::optional<std::string> disk_revision_;
     std::string load_warning_;
     AutoSave auto_save_;
     Connection doc_changed_;

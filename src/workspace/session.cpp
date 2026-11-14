@@ -204,6 +204,7 @@ json::Value session_to_json(const Session& s) {
             t.set("bom", u->bom);
             if (u->disk_mtime) t.set("disk_mtime", *u->disk_mtime);
             if (u->disk_missing) t.set("disk_missing", true);
+            if (u->disk_revision) t.set("disk_revision", *u->disk_revision);
             o.set("unsaved", std::move(t));
         }
         buffers.emplace_back(std::move(o));
@@ -271,6 +272,9 @@ Result<Session> session_from_json(const json::Value& v, std::vector<std::string>
                     t.bom = as_bool(u->find("bom"), false);
                     if (const json::Value* m = u->find("disk_mtime")) t.disk_mtime = m->as_integer();
                     t.disk_missing = as_bool(u->find("disk_missing"), false);
+                    if (const auto* revision = u->find("disk_revision"); revision && revision->as_string() &&
+                        revision->as_string()->size() <= 512)
+                        t.disk_revision = *revision->as_string();
                     out.unsaved = std::move(t);
                 }
             }

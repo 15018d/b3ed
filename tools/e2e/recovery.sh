@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 The b3ed Authors
-# Внешнее удаление: резервная копия, перезапуск, автосохранение и явное решение.
+# Внешнее удаление/замена: резервная копия, перезапуск, автосохранение и явное решение.
 set -euo pipefail
 if [[ -z "${B3ED_E2E_IN_XVFB:-}" ]]; then
     export B3ED_E2E_IN_XVFB=1
@@ -196,3 +196,122 @@ keys ctrl+s
 check_file ''
 quit
 echo 'ok   recovery_deleted_between_launches_empty_edit'
+
+# Размер и mtime совпадают с прежними; меняется inode или только ctime.
+rewrite_preserving_mtime() {
+    python3 - "$FILE" "$1" <<'PY'
+from pathlib import Path
+import os,sys
+p=Path(sys.argv[1]);s=p.stat()
+if sys.argv[2]=='replace':
+ tmp=p.with_suffix('.tmp');tmp.write_text('external')
+ os.utime(tmp,ns=(s.st_atime_ns,s.st_mtime_ns));os.replace(tmp,p)
+else:
+ p.write_text('external');os.utime(p,ns=(s.st_atime_ns,s.st_mtime_ns))
+assert p.stat().st_mtime_ns==s.st_mtime_ns
+PY
+}
+auto_save_after_restart() {
+    python3 - "$XDG_CONFIG_HOME/b3ed/settings.json" <<'PY'
+import json,sys
+from pathlib import Path
+p=Path(sys.argv[1]);s=json.loads(p.read_text())
+s.update(auto_save='after_delay',auto_save_delay=250);p.write_text(json.dumps(s))
+PY
+}
+for mode in replace inplace; do
+ setup "preserved_mtime_$mode" 'original' "{$BASE,\"hot_exit\":true}"
+ start "$FILE"
+ rewrite_preserving_mtime "$mode"
+ sleep 0.5
+ keys End text:! ctrl+s
+ check_file 'external!'
+ quit
+ echo "ok   recovery_preserved_mtime_$mode"
+done
+
+setup preserved_mtime_dirty 'original' "{$BASE,\"hot_exit\":true,\"auto_save\":\"after_delay\",\"auto_save_delay\":2500}"
+start "$FILE"
+keys End text:!
+rewrite_preserving_mtime replace
+sleep 3
+check_file external
+quit
+check_file external
+auto_save_after_restart
+start
+sleep 0.7
+check_file external
+quit
+start
+sleep 0.7
+check_file external
+keys ctrl+s
+check_file 'original!'
+quit
+echo 'ok   recovery_preserved_mtime_dirty_restarts'
+
+setup preserved_mtime_offline 'original' "{$BASE,\"hot_exit\":true}"
+start "$FILE"
+keys End text:!
+quit
+rewrite_preserving_mtime replace
+auto_save_after_restart
+start
+sleep 0.7
+check_file external
+quit
+start
+sleep 0.7
+check_file external
+keys ctrl+s
+check_file 'original!'
+quit
+echo 'ok   recovery_preserved_mtime_offline_restarts'
+
+setup new_file_offline '' "{$BASE,\"hot_exit\":true}"
+rm "$FILE"
+start "$FILE"
+keys text:draft
+quit
+[[ ! -e "$FILE" ]]
+printf external > "$FILE"
+auto_save_after_restart
+start
+sleep 0.7
+check_file external
+quit
+start
+sleep 0.7
+check_file external
+keys ctrl+s
+check_file draft
+quit
+echo 'ok   recovery_new_file_created_offline'
+
+setup legacy_conflict 'original' "{$BASE,\"hot_exit\":true}"
+start "$FILE"
+keys End text:!
+quit
+python3 - "$XDG_STATE_HOME" "$FILE" <<'PY'
+from pathlib import Path
+import json,os,sys
+for p in Path(sys.argv[1]).rglob('session.json'):
+ s=json.loads(p.read_text())
+ for b in s.get('buffers',[]): b.get('unsaved',{}).pop('disk_revision',None)
+ p.write_text(json.dumps(s))
+f=Path(sys.argv[2]);before=f.stat();f.write_text('external')
+os.utime(f,ns=(before.st_atime_ns,before.st_mtime_ns+2_000_000_000))
+PY
+auto_save_after_restart
+start
+sleep 0.7
+check_file external
+quit
+start
+sleep 0.7
+check_file external
+keys ctrl+s
+check_file 'original!'
+quit
+echo 'ok   recovery_legacy_conflict_restarts'

@@ -44,8 +44,9 @@ Result<FileLoader::Buffers> FileLoader::load(const Job& job, const std::stop_tok
         std::error_code file_error;
         if (!std::filesystem::is_regular_file(path, file_error))
             return Error{0, "Only existing regular files can be edited"};
-        const auto before = fs::modification_time(path);
-        if (!before) return Error{0, "A file to edit no longer exists"};
+        const auto before = fs::file_revision(path);
+        if (!before) return before.error();
+        if (!*before) return Error{0, "A file to edit no longer exists"};
         for (const auto& existing : buffers) {
             std::error_code error;
             if (existing->path() && std::filesystem::equivalent(*existing->path(), path, error))
@@ -55,7 +56,7 @@ Result<FileLoader::Buffers> FileLoader::load(const Job& job, const std::stop_tok
         if (!buffer) return buffer.error();
         if (warnings_ == WarningPolicy::kReject && !(*buffer)->load_warning().empty())
             return Error{0, (*buffer)->load_warning()};
-        if ((*buffer)->disk_mtime() != before || (*buffer)->changed_on_disk())
+        if ((*buffer)->disk_revision() != *before || (*buffer)->changed_on_disk())
             return Error{0, "A file changed while loading"};
         buffers.push_back(std::move(*buffer));
     }

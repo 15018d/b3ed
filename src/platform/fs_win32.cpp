@@ -61,6 +61,44 @@ HANDLE as_handle(void* h) noexcept { return static_cast<HANDLE>(h); }
 
 }  // namespace
 
+Result<std::optional<std::string>> file_revision(const stdfs::path& path) {
+    const HANDLE handle = ::CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        const auto error = ::GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
+            return std::optional<std::string>{};
+        return win_error(error, "cannot stat", path);
+    }
+    FILE_BASIC_INFO basic{};
+    FILE_STANDARD_INFO standard{};
+    bool ok = ::GetFileInformationByHandleEx(handle, FileBasicInfo, &basic, sizeof(basic)) &&
+        ::GetFileInformationByHandleEx(handle, FileStandardInfo, &standard, sizeof(standard));
+    auto error = ok ? ERROR_SUCCESS : ::GetLastError();
+    std::string id;
+    if (ok) {
+        FILE_ID_INFO identity{};
+        if (::GetFileInformationByHandleEx(handle, FileIdInfo, &identity, sizeof(identity))) {
+            id = std::format("128:{}:", identity.VolumeSerialNumber);
+            for (const auto byte : identity.FileId.Identifier) id += std::format("{:02x}", byte);
+        } else {
+            error = ::GetLastError();
+            // Старые системы и некоторые ФС не поддерживают 128-битный FileIdInfo.
+            BY_HANDLE_FILE_INFORMATION legacy{};
+            ok = (error == ERROR_INVALID_PARAMETER || error == ERROR_INVALID_FUNCTION || error == ERROR_NOT_SUPPORTED) &&
+                ::GetFileInformationByHandle(handle, &legacy);
+            if (ok) id = std::format("64:{}:{}:{}", legacy.dwVolumeSerialNumber, legacy.nFileIndexHigh, legacy.nFileIndexLow);
+            else error = ::GetLastError();
+        }
+    }
+    ::CloseHandle(handle);
+    if (!ok) return win_error(error, "cannot stat", path);
+    if (standard.Directory) return win_error(ERROR_DIRECTORY_NOT_SUPPORTED, "not a regular file", path);
+    return std::optional<std::string>{std::format("win1:{}:{}:{}:{}", id,
+        standard.EndOfFile.QuadPart, basic.LastWriteTime.QuadPart, basic.ChangeTime.QuadPart)};
+}
+
 Result<std::string> read_file(const stdfs::path& path) {
     const DWORD attrs = ::GetFileAttributesW(path.c_str());
     if (attrs == INVALID_FILE_ATTRIBUTES) return win_error(::GetLastError(), "cannot open", path);

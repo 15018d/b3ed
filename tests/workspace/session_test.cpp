@@ -328,3 +328,24 @@ TEST_CASE("session: deletion recovery flag survives empty text and repeated save
     REQUIRE(back->buffers[0].unsaved);
     CHECK_FALSE(back->buffers[0].unsaved->disk_missing);
 }
+
+TEST_CASE("session: optional file revisions distinguish legacy, absent and existing baselines") {
+    for (const auto& revision : {std::optional<std::string>{}, std::optional<std::string>{""},
+                                 std::optional<std::string>{"posix1:1:2:3:4:5:6:7"}}) {
+        Session s = sample();
+        s.buffers[0].unsaved->disk_revision = revision;
+        std::vector<std::string> warnings;
+        const auto restored = session_from_json(session_to_json(s), warnings);
+        REQUIRE(restored);
+        CHECK(warnings.empty());
+        REQUIRE(restored->buffers[0].unsaved);
+        CHECK(restored->buffers[0].unsaved->disk_revision == revision);
+    }
+    Session s = sample();
+    s.buffers[0].unsaved->disk_revision = std::string(513, 'x');
+    std::vector<std::string> warnings;
+    const auto bounded = session_from_json(session_to_json(s), warnings);
+    REQUIRE(bounded);
+    REQUIRE(bounded->buffers[0].unsaved);
+    CHECK_FALSE(bounded->buffers[0].unsaved->disk_revision);
+}

@@ -37,17 +37,24 @@ Buffer::Buffer(std::shared_ptr<Document> doc, int untitled_number)
 Buffer::Buffer(std::shared_ptr<Document> doc, const std::filesystem::path& path)
     : id_(next_id()), doc_(std::move(doc)), path_(absolute_path(path)) {
     disk_mtime_ = fs::modification_time(*path_);
+    update_disk_revision();
     connect_document();
 }
 
 Result<std::unique_ptr<Buffer>> Buffer::open(const std::filesystem::path& path) {
-    std::error_code ec;
-    if (!std::filesystem::exists(path, ec)) {
-        return std::make_unique<Buffer>(std::make_shared<Document>(), path);  // создастся при сохранении
+    const auto before = fs::file_revision(path);
+    if (!before) return before.error();
+    if (!*before) {
+        auto buffer = std::make_unique<Buffer>(std::make_shared<Document>(), path);
+        if (buffer->disk_revision() != *before || buffer->changed_on_disk())
+            return Error{0, std::format("{} appeared while opening", fs::to_utf8(path))};
+        return buffer;  // создастся при сохранении
     }
     auto loaded = load_document(path);
     if (!loaded) return Error{loaded.error()};
     auto buffer = std::make_unique<Buffer>(std::make_shared<Document>(std::move(loaded->document)), path);
+    if (buffer->disk_revision() != *before || buffer->changed_on_disk())
+        return Error{0, std::format("{} changed while loading", fs::to_utf8(path))};
     if (loaded->info.binary) {
         buffer->load_warning_ = std::format("{} looks like a binary file", fs::to_utf8(path.filename()));
     } else if (loaded->info.lossy) {
@@ -69,7 +76,18 @@ std::string Buffer::name() const {
     return untitled_number_ <= 1 ? std::string("untitled") : std::format("untitled {}", untitled_number_);
 }
 
-bool Buffer::changed_on_disk() const { return path_ && (disk_missing_ || fs::modification_time(*path_) != disk_mtime_); }
+bool Buffer::changed_on_disk() const {
+    if (!path_) return false;
+    const auto revision = fs::file_revision(*path_);
+    return disk_missing_ || !revision || *revision != disk_revision_;
+}
+
+void Buffer::update_disk_revision() {
+    if (!path_) return;
+    // Ошибку не принимаем за известное отсутствие файла; последующая проверка
+    // либо снова сообщит конфликт, либо сравнит с последней известной версией.
+    if (auto revision = fs::file_revision(*path_); revision) disk_revision_ = std::move(*revision);
+}
 
 Status Buffer::save() {
     if (!path_) return Error{0, std::format("{} has no file name", name())};
@@ -82,6 +100,7 @@ Status Buffer::save() {
 void Buffer::set_path(const std::filesystem::path& path) {
     path_ = absolute_path(path);
     disk_mtime_ = fs::modification_time(*path_);  // rename время изменения не меняет — для нас это тот же файл
+    update_disk_revision();
 }
 
 Status Buffer::save_as(const std::filesystem::path& path) {
@@ -95,6 +114,7 @@ Status Buffer::save_as(const std::filesystem::path& path) {
 
 void Buffer::after_save(const std::filesystem::path& path) {
     disk_mtime_ = fs::modification_time(path);
+    update_disk_revision();
     disk_missing_ = false;
     auto_save_.on_saved();
     saved_.emit(path);
@@ -135,24 +155,37 @@ Status Buffer::replace_text(std::string_view fresh) {
 
 Status Buffer::reload() {
     if (!path_) return Error{0, std::format("{} has no file name", name())};
-    auto loaded = load_document(*path_);
+    const std::filesystem::path path = *path_;
+    const auto before = fs::file_revision(path);
+    if (!before) return before.error();
+    auto loaded = load_document(path);
     if (!loaded) return Error{loaded.error()};
+    const auto after = fs::file_revision(path);
+    if (!after) return after.error();
+    if (*before != *after) return Error{0, std::format("{} changed while loading", name())};
     if (auto st = replace_text(loaded->document.text().text()); !st) return st;
     doc_->set_line_ending(loaded->document.line_ending());
     doc_->set_encoding(loaded->document.encoding(), loaded->document.has_bom());
     doc_->mark_saved();
-    disk_mtime_ = fs::modification_time(*path_);
+    disk_mtime_ = fs::modification_time(path);
+    disk_revision_ = *after;
     disk_missing_ = false;
     auto_save_.on_saved();  // с диском совпадаем: конфликт и ожидание сняты
     return {};
 }
 
 Status Buffer::restore_unsaved(std::string_view text, LineEnding line_ending, Encoding encoding, bool bom,
-                               bool disk_missing) {
+                               bool disk_missing, std::optional<std::string> disk_revision) {
     if (auto st = replace_text(text); !st) return st;
     doc_->seal_undo_group();  // следующий набор — отдельный шаг: Ctrl+Z сначала отменит его
     doc_->set_line_ending(line_ending);
     doc_->set_encoding(encoding, bom);
+    // Сохраняем исходную версию, поверх которой пользователь правил текст. Иначе
+    // второй перезапуск принял бы конфликтную версию диска за уже согласованную.
+    if (disk_revision) {
+        if (disk_revision->empty()) disk_revision_.reset();
+        else disk_revision_ = std::move(*disk_revision);
+    }
     if (disk_missing && path_) {
         disk_missing_ = true;
         auto_save_.on_disk_conflict();

@@ -65,6 +65,25 @@ int fsync_dir(const stdfs::path& dir) noexcept {
 
 }  // namespace
 
+Result<std::optional<std::string>> file_revision(const stdfs::path& path) {
+    struct stat st {};
+    if (::stat(path.c_str(), &st) != 0) {
+        const int error = errno;
+        if (error == ENOENT) return std::optional<std::string>{};
+        return errno_error(error, "cannot stat", path);
+    }
+    if (!S_ISREG(st.st_mode)) return errno_error(EINVAL, "not a regular file", path);
+#ifdef __APPLE__
+    const auto modified = st.st_mtimespec;
+    const auto changed = st.st_ctimespec;
+#else
+    const auto modified = st.st_mtim;
+    const auto changed = st.st_ctim;
+#endif
+    return std::optional<std::string>{std::format("posix1:{}:{}:{}:{}:{}:{}:{}", st.st_dev,
+        st.st_ino, st.st_size, modified.tv_sec, modified.tv_nsec, changed.tv_sec, changed.tv_nsec)};
+}
+
 Result<std::string> read_file(const stdfs::path& path) {
     const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);  // NOLINT(cppcoreguidelines-pro-type-vararg): POSIX API
     if (fd < 0) return errno_error(errno, "cannot open", path);

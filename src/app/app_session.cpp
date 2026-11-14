@@ -139,7 +139,8 @@ Session EditorApp::capture_session() const {
                 .encoding = doc.encoding(),
                 .bom = doc.has_bom(),
                 .disk_mtime = mtime_ticks(b->disk_mtime()),
-                .disk_missing = b->disk_missing(),};
+                .disk_missing = b->disk_missing(),
+                .disk_revision = b->disk_revision().value_or(""),};
         }
         index[b.get()] = s.buffers.size();
         s.buffers.push_back(std::move(sb));
@@ -270,12 +271,21 @@ Buffer* EditorApp::restore_buffer(const SessionBuffer& sb, std::vector<std::stri
         // Удаление между запусками тоже сохраняем. У нового именованного файла
         // disk_mtime отсутствовал изначально: автосоздание для него остаётся доступным.
         const bool missing = b->path() && (u->disk_missing || (u->disk_mtime && !b->disk_mtime()));
+        // Новые сессии замечают замену с сохранённым mtime; старые читаются как раньше.
+        const bool changed_on_disk = u->disk_revision
+            ? b->disk_revision().value_or("") != *u->disk_revision
+            : mtime_ticks(b->disk_mtime()) != u->disk_mtime;
+        auto revision = u->disk_revision;
+        // У старой конфликтной сессии исходная версия уже неизвестна. Метка,
+        // которую не выдаёт fs::file_revision, сохраняет необходимость явного
+        // решения и после миграции; текущее состояние диска не становится исходным.
+        if (!revision && changed_on_disk) revision = "legacy-conflict1";
         if (const Status st =
-                b->restore_unsaved(u->text.text(), u->line_ending, u->encoding, u->bom, missing);
+                b->restore_unsaved(u->text.text(), u->line_ending, u->encoding, u->bom, missing, std::move(revision));
             !st) {
             warnings.push_back(std::format("{}: {}", b->name(), st.error().message));
         } else if (b->path() && b->is_modified() &&
-                   (missing || mtime_ticks(fs::modification_time(*b->path())) != u->disk_mtime)) {
+                   (missing || changed_on_disk || b->changed_on_disk())) {
             // Файл изменили, пока редактор был закрыт: правки сохраняем, перезапись — только явно.
             b->auto_save().on_disk_conflict();
             changed.push_back(b->name());

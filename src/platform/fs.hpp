@@ -81,6 +81,12 @@ std::optional<std::filesystem::path> home_dir();
 // Время последнего изменения файла (для перезагрузки конфигов при изменении).
 std::optional<std::filesystem::file_time_type> modification_time(const std::filesystem::path& path);
 
+// Непрозрачная версия обычного файла по метаданным: идентичность, размер, mtime,
+// время изменения метаданных. Проверка не читает содержимое и не учитывает atime.
+// nullopt — файла нет; ошибка доступа/необычный тип — Error. Симлинки разрешаются.
+// Версию можно хранить в сессии и сравнивать после перезапуска на той же платформе.
+Result<std::optional<std::string>> file_revision(const std::filesystem::path& path);
+
 // ---- операции с файлами дерева проекта
 // Код ошибки «цель уже существует» (у операций, которые ничего не перезаписывают).
 inline constexpr int kErrorExists = -2;

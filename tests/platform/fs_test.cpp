@@ -7,6 +7,7 @@
 #include <fstream>
 #include <random>
 #include <string>
+#include <thread>
 
 #include "platform/fs.hpp"
 #include "tests/temp_dir.hpp"
@@ -231,5 +232,55 @@ TEST_CASE("fs: move to trash (freedesktop layout)") {
         ::unsetenv("XDG_DATA_HOME");
     }
     // NOLINTEND(concurrency-mt-unsafe)
+}
+#endif
+
+TEST_CASE("fs: revisions distinguish missing files, regular files and metadata errors") {
+    test::TempDir dir;
+    const auto path = dir.path() / "revision.txt";
+    const auto missing = fs::file_revision(path);
+    REQUIRE(missing);
+    CHECK_FALSE(*missing);
+    CHECK_FALSE(fs::file_revision(dir.path()));
+    REQUIRE(fs::write_file_atomic(path, "original"));
+    const auto before = fs::file_revision(path);
+    REQUIRE(before);
+    REQUIRE(*before);
+    CHECK((**before).size() <= 512);
+    REQUIRE(fs::read_file(path));  // atime не должен вызывать ложный конфликт
+    const auto read = fs::file_revision(path);
+    REQUIRE(read);
+    CHECK(*read == *before);
+    const auto mtime = stdfs::last_write_time(path);
+    REQUIRE(fs::write_file_atomic(path, "external"));
+    stdfs::last_write_time(path, mtime);
+    const auto replaced = fs::file_revision(path);
+    REQUIRE(replaced);
+    CHECK(*replaced != *before);
+}
+
+#ifndef _WIN32
+TEST_CASE("fs: revisions notice in-place changes with restored mtime and follow symlinks") {
+    test::TempDir dir;
+    const auto path = dir.path() / "revision.txt";
+    REQUIRE(fs::write_file_atomic(path, "original"));
+    const auto before = fs::file_revision(path);
+    REQUIRE(before);
+    const auto mtime = stdfs::last_write_time(path);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));  // отдельный тик ctime
+    { std::ofstream(path, std::ios::binary) << "external"; }
+    stdfs::last_write_time(path, mtime);
+    const auto after = fs::file_revision(path);
+    REQUIRE(after);
+    CHECK(*after != *before);
+    const auto link = dir.path() / "link.txt";
+    stdfs::create_symlink(path.filename(), link);
+    const auto linked = fs::file_revision(link);
+    REQUIRE(linked);
+    CHECK(*linked == *after);
+    stdfs::remove(link);
+    stdfs::create_symlink(link.filename(), link);
+    CHECK_FALSE(fs::file_revision(link));
+    CHECK_FALSE(fs::file_revision(path / "child"));  // ENOTDIR — ошибка пути
 }
 #endif
