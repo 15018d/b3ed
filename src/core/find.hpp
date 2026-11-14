@@ -3,8 +3,8 @@
 
 #pragma once
 // Поиск «как в панели поиска»: один запрос (текст или регулярное выражение, регистр,
-// целое слово) поверх search/regex/replace. Чистые функции над снапшотом — их зовут и
-// панель поиска в файле (UI-поток), и поиск по проекту (фоновый поток).
+// целое слово) поверх search/regex/replace. Поиск и планы замен работают над
+// снапшотом (UI/фон); замена выделения меняет Document в вызывающем потоке.
 
 #include <cstddef>
 #include <optional>
@@ -41,6 +41,12 @@ public:
     // План замены совпадений в range (regex: $1, \U…\E; иначе — буквально).
     Result<std::vector<TextReplacement>> plan_replace(const TextSnapshot& text, std::string_view replacement,
                                                       TextRange range, std::size_t limit = kNoLimit) const;
+    // Заменить только точное совпадение в основном выделении. Regex видит полный
+    // контекст документа; выделения и история переносятся из исходных координат.
+    // Основное выделение становится кареткой в конце вставки; остальные переносятся.
+    // false — выделение не совпадает с запросом, текст и история не меняются.
+    Result<bool> replace_selected(Document& document, SelectionSet& selections,
+                                  std::string_view replacement) const;
 
 private:
     FindQuery query_;

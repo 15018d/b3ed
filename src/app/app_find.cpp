@@ -167,25 +167,14 @@ void EditorApp::replace_next() {
     ui::EditorController* target = find_target();
     const Finder* finder = target ? compile_find() : nullptr;
     if (!finder) return;
-    const TextSnapshot& text = target->document().text();
-    const Selection& s = target->selections().primary();
-    auto at = finder->find_next(text, s.start(), false);
-    if (at && *at == std::optional<TextRange>(TextRange{s.start(), s.end()})) {
-        auto plan =
-            finder->plan_replace(text, layout_->find_panel().text(ui::FindPanel::Field::kReplace),
-                                 {s.start(), s.end()}, 1);
-        if (!plan) {
-            set_status(plan.error().message, true);
-            return;
-        }
-        SelectionSet sels(
-            Selection::caret(s.start() + (plan->empty() ? 0 : plan->front().text.size())));
-        if (auto st = apply_replacements(*target->document_ptr(), sels, *plan); !st) {
-            set_status(st.error().message, true);
-            return;
-        }
-        target->set_selections(sels);
+    SelectionSet selections = target->selections();
+    const auto replaced = finder->replace_selected(
+        *target->document_ptr(), selections, layout_->find_panel().text(ui::FindPanel::Field::kReplace));
+    if (!replaced) {
+        set_status(replaced.error().message, true);
+        return;
     }
+    if (*replaced) target->set_selections(std::move(selections));
     find_step(true);
 }
 

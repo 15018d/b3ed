@@ -94,6 +94,36 @@ Result<std::vector<TextReplacement>> Finder::plan_replace(const TextSnapshot& te
     return b3ed::plan_replace(text, query_.pattern, replacement, plain_options(query_), range, limit);
 }
 
+Result<bool> Finder::replace_selected(Document& document, SelectionSet& selections,
+                                      std::string_view replacement) const {
+    const auto text = document.snapshot();
+    const auto& selection = selections.primary();
+    const TextRange selected{selection.start(), selection.end()};
+    const auto match = find_next(text, selected.start, false);
+    if (!match) return match.error();
+    if (!*match || **match != selected) return false;
+    // Конец выделения не является концом regex-субъекта: lookahead, $, \b и
+    // группы за пределами потреблённого совпадения должны видеть оставшийся текст.
+    const auto plan = plan_replace(text, replacement, {selected.start, text.size()}, 1);
+    if (!plan) return plan.error();
+    if (plan->size() != 1 || plan->front().range != selected) return false;
+    // Каретка задаётся в исходных координатах и переносится ровно один раз.
+    // В Undo остаётся исходное выделение, в Redo — каретка после вставки.
+    const auto& edit = plan->front();
+    const auto primary = selections.primary_index();
+    std::vector<Selection> mapped(selections.begin(), selections.end());
+    mapped[primary] = Selection::caret(selected.end);
+    SelectionSet after(std::move(mapped), primary);
+    const TextChange change{edit.range.start, edit.range.length(), edit.text.size()};
+    after.map_through(std::span(&change, 1));
+    const TextEdit replacement_edit{edit.range.start, edit.range.length(), edit.text};
+    if (const auto status = document.apply(std::span(&replacement_edit, 1),
+            {.selections_before = selections, .selections_after = after}); !status)
+        return status.error();
+    selections = std::move(after);
+    return true;
+}
+
 std::vector<LineHit> line_hits(const TextSnapshot& text, const std::vector<TextRange>& matches) {
     std::vector<LineHit> out;
     out.reserve(matches.size());

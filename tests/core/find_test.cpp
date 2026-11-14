@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "core/document.hpp"
+#include "core/editing.hpp"
 #include "core/find.hpp"
 
 using namespace b3ed;
@@ -79,4 +80,123 @@ TEST_CASE("find: line hits for results lists") {
     REQUIRE(h.size() == 1);
     CHECK(h[0].line_text.size() <= 300);
     CHECK(h[0].line_text.substr(h[0].text_offset, 3) == "XYZ");
+}
+
+TEST_CASE("find: replacing a selected match moves the caret once and preserves undo selections") {
+    Document doc("cat cat cat", LineEnding::LF);
+    const auto finder = Finder::create({.pattern = "cat"});
+    REQUIRE(finder);
+    const SelectionSet before(Selection::range(0, 3));
+    auto selections = before;
+    const auto replaced = finder->replace_selected(doc, selections, "elephant");
+    REQUIRE(replaced);
+    CHECK(*replaced);
+    CHECK(doc.text().text() == "elephant cat cat");
+    CHECK(selections.primary() == Selection::caret(8));
+    CHECK(finder->find_next(doc.text(), selections.primary().head, true)->value() == TextRange{9, 12});
+    const auto after = selections;
+    REQUIRE(editing::undo(doc, selections));
+    CHECK(selections == before);
+    CHECK(doc.text().text() == "cat cat cat");
+    REQUIRE(editing::redo(doc, selections));
+    CHECK(selections == after);
+    CHECK(doc.text().text() == "elephant cat cat");
+}
+
+TEST_CASE("find: selected regex replacement retains right context and captures") {
+    struct Example {
+        std::string pattern;
+        std::string text;
+        std::string replacement;
+        std::string expected;
+    };
+    const std::vector<Example> examples{
+        {R"(foo(?=bar))", "foobar foobar", "X", "Xbar foobar"},
+        {R"(foo(?=(bar)))", "foobar foobar", "$1", "barbar foobar"},
+        {R"(foo(?!$))", "foo foo", "X", "X foo"},
+        {R"((foo$)|(foo(?= )))", "foo foo", "$1-$2", "-foo foo"},
+        {R"(foo(?=\nbar))", "foo\nbar", "X", "X\nbar"},
+    };
+    for (const auto& ex : examples) {
+        INFO(ex.pattern);
+        Document doc(ex.text, LineEnding::LF);
+        const auto finder = Finder::create({.pattern = ex.pattern, .regex = true});
+        REQUIRE(finder);
+        SelectionSet selections(Selection::range(0, 3));
+        const auto result = finder->replace_selected(doc, selections, ex.replacement);
+        REQUIRE(result);
+        CHECK(*result);
+        CHECK(doc.text().text() == ex.expected);
+    }
+}
+
+TEST_CASE("find: selected regex replacement retains left context and unicode bytes") {
+    Document doc("préfoo préfoo", LineEnding::LF);
+    const auto finder = Finder::create({.pattern = R"((?<=pré)foo)", .regex = true});
+    REQUIRE(finder);
+    SelectionSet selections(Selection::range(4, 7));
+    const auto result = finder->replace_selected(doc, selections, "é🙂");
+    REQUIRE(result);
+    CHECK(*result);
+    CHECK(doc.text().text() == "préé🙂 préfoo");
+    CHECK(selections.primary() == Selection::caret(10));
+    CHECK(finder->find_next(doc.text(), 10, true)->value() == TextRange{15, 18});
+}
+
+TEST_CASE("find: selected replacement leaves an unrelated selection and history unchanged") {
+    Document doc("cat cat", LineEnding::LF);
+    const auto finder = Finder::create({.pattern = "cat"});
+    REQUIRE(finder);
+    for (const auto selection : {Selection::caret(0), Selection::range(0, 2), Selection::range(0, 7),
+                                 Selection::range(3, 6)}) {
+        SelectionSet selections(selection);
+        const auto result = finder->replace_selected(doc, selections, "X");
+        REQUIRE(result);
+        CHECK_FALSE(*result);
+        CHECK(selections.primary() == selection);
+        CHECK(doc.text().text() == "cat cat");
+        CHECK_FALSE(doc.can_undo());
+    }
+}
+
+TEST_CASE("find: selected replacement rejects read-only documents and invalid expansion atomically") {
+    Document doc("cat cat", LineEnding::LF);
+    const auto finder = Finder::create({.pattern = "(cat)", .regex = true});
+    REQUIRE(finder);
+    const SelectionSet before(Selection::range(0, 3));
+    auto selections = before;
+    doc.set_read_only(true);
+    CHECK_FALSE(finder->replace_selected(doc, selections, "longer"));
+    CHECK(selections == before);
+    CHECK(doc.text().text() == "cat cat");
+    CHECK_FALSE(doc.can_undo());
+    doc.set_read_only(false);
+    CHECK_FALSE(finder->replace_selected(doc, selections, "$99"));
+    CHECK(selections == before);
+    CHECK(doc.text().text() == "cat cat");
+    CHECK_FALSE(doc.can_undo());
+}
+
+TEST_CASE("find: replacement deletion, reversed selection and other cursors use original coordinates") {
+    Document doc("cat cat cat", LineEnding::LF);
+    const auto finder = Finder::create({.pattern = "cat"});
+    REQUIRE(finder);
+    SelectionSet selections({Selection::range(3, 0), Selection::caret(11)});
+    const auto result = finder->replace_selected(doc, selections, "");
+    REQUIRE(result);
+    CHECK(*result);
+    CHECK(doc.text().text() == " cat cat");
+    REQUIRE(selections.size() == 2);
+    CHECK(selections[0] == Selection::caret(0));
+    CHECK(selections[1] == Selection::caret(8));
+
+    Document second("cat cat", LineEnding::LF);
+    SelectionSet primary_last({Selection::caret(0), Selection::range(4, 7)}, 1);
+    const auto last = finder->replace_selected(second, primary_last, "long");
+    REQUIRE(last);
+    CHECK(*last);
+    CHECK(second.text().text() == "cat long");
+    CHECK(primary_last.primary_index() == 1);
+    CHECK(primary_last[0] == Selection::caret(0));
+    CHECK(primary_last.primary() == Selection::caret(8));
 }
