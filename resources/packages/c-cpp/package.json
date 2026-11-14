@@ -5,6 +5,7 @@
     "languages": [
         {
             "id": "c",
+            "indentation": "c_cpp",
             "line_comment": "//",
             "name": "C",
             "scope": "source.c",
@@ -21,6 +22,7 @@
         },
         {
             "id": "cpp",
+            "indentation": "c_cpp",
             "line_comment": "//",
             "name": "C++",
             "scope": "source.c++",

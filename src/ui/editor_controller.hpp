@@ -25,6 +25,7 @@
 #include "core/document.hpp"
 #include "core/text_decoration.hpp"
 #include "core/indent.hpp"
+#include "core/syntax_indent.hpp"
 #include "core/selection.hpp"
 #include "core/signal.hpp"
 #include "platform/window/window.hpp"
@@ -71,6 +72,8 @@ struct EditorOptions {
     // эти опции из пользовательских/языковых настроек.
     bool auto_match_enabled = false;
     bool indent_brackets = false;
+    bool smart_indent = true;
+    IndentSyntax indent_syntax = IndentSyntax::None;
     // NOLINTNEXTLINE(readability-redundant-member-init): совместимость агрегатных вызовов
     std::string line_comment = {};  // маркер из данных языка, независимо от подсветки
 };
@@ -209,6 +212,7 @@ private:
     void newline();
     bool type_bracket(char c);
     void insert_literal(std::string_view text, UndoGroup group);
+    bool single_selection_on_line(std::size_t index) const;
     void indent();
     void outdent();
     void delete_lines();
@@ -222,6 +226,7 @@ private:
     TextMeasurer* measurer_;
     Clipboard* clipboard_;
     EditorOptions options_;
+    SyntaxIndent syntax_indent_;
     WrapMap wrap_;
     SelectionSet sels_;
     std::vector<TextRange> highlights_;

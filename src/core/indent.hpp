@@ -13,6 +13,8 @@
 
 namespace b3ed {
 
+enum class IndentSyntax { None, Cpp, Python };
+
 struct IndentStyle {
     bool use_tabs = false;
     int width = 4;  // ширина отступа в колонках (и ширина таба при отображении)
@@ -30,6 +32,8 @@ IndentStyle detect_indentation(const TextSnapshot& text, IndentStyle fallback,
 
 // Ведущие пробелы и табы строки line.
 TextRange leading_whitespace(const TextSnapshot& text, std::size_t line);
+// Только префикс до pos: не читает длинный остаток пробельной строки справа.
+TextRange leading_whitespace_to(const TextSnapshot& text, std::size_t pos);
 
 // Предыдущая позиция отступа перед pos по визуальным колонкам (табы — до ближайшей
 // кратной width). Если перед pos в строке есть не пробел/таб или pos в начале строки,

@@ -55,9 +55,11 @@ EditorController::EditorController(std::shared_ptr<Document> doc, TextMeasurer& 
                                    EditorOptions options)
     : doc_(std::move(doc)), measurer_(&measurer), clipboard_(&clipboard), options_(options), wrap_(measurer) {
     wrap_.reset(doc_->text());
+    syntax_indent_.reset(options.indent_syntax);
     doc_changed_ = doc_->on_change().connect([this](const DocumentChange& c) {
         // Карту переноса обновляем при ЛЮБОЙ правке (и своей тоже)...
         wrap_.on_change(c.before, c.after, c.changes);
+        syntax_indent_.invalidate(c.changes);
         decorations_.reset();
         if (!highlights_.empty()) map_highlights(c.changes);
         // Подчёркивания: позиция внутри удалённого — к краю правки (начало — к её началу,
@@ -126,6 +128,7 @@ void EditorController::set_selections(SelectionSet sels) {
 void EditorController::set_options(const EditorOptions& options) {
     const bool wrap_changed = options.word_wrap != options_.word_wrap;
     const bool tab_changed = options.indent.width != options_.indent.width;
+    if (options.indent_syntax != options_.indent_syntax) syntax_indent_.reset(options.indent_syntax);
     options_ = options;
     if (tab_changed) {
         // Таб рисуется шириной отступа вида: раскладка и перенос — заново.
@@ -301,7 +304,11 @@ void EditorController::after_edit() {
 }
 
 void EditorController::type(std::string_view text) {
-    if (options_.auto_match_enabled && text.size() == 1 && !doc_->read_only()) {
+    syntax_indent_.begin_input();
+    const bool smart = options_.auto_indent && options_.smart_indent && options_.indent_syntax != IndentSyntax::None;
+    if (smart && !text.empty() && !doc_->read_only() && text != ")" && text != "]" && text != "}")
+        syntax_indent_.warm(doc_->text(), sels_.primary().start());
+    if ((options_.auto_match_enabled || smart) && text.size() == 1 && !doc_->read_only()) {
         align_selections();
         if (type_bracket(text.front())) {
             preedit_.clear();
@@ -331,20 +338,23 @@ void EditorController::insert_literal(std::string_view text, UndoGroup group) {
 bool EditorController::type_bracket(char c) {
     const char close = closing_bracket(c);
     if (close == '\0' && c != ')' && c != ']' && c != '}') return false;
-    if (close != '\0' && !doc_->auto_pairs().can_add(sels_.size())) return false;
+    if (close != '\0' && (!options_.auto_match_enabled || !doc_->auto_pairs().can_add(sels_.size()))) return false;
     const auto& t = doc_->text();
     const char pair_text[] = {c, close};
     const std::string_view typed(pair_text, 1);
     std::vector<TextEdit> edits;
     std::vector<Selection> after;
     std::vector<AutoPair> pairs;
+    std::vector<std::string> replacements;
+    replacements.reserve(sels_.size());
     edits.reserve(sels_.size() * 2);
     after.reserve(sels_.size());
     pairs.reserve(sels_.size());
     std::size_t removed = 0;
     std::size_t inserted = 0;
     bool handled = false;
-    for (const auto& s : sels_) {
+    for (std::size_t i = 0; i < sels_.size(); ++i) {
+        const auto& s = sels_[i];
         const auto start = s.start() - removed + inserted;
         const auto next = s.end() < t.size() ? t.at(s.end()) : '\0';
         const bool before_separator = next == '\0' || next == ' ' || next == '\t' || next == '\n' ||
@@ -363,11 +373,27 @@ bool EditorController::type_bracket(char c) {
             pairs.push_back({start, start + s.length() + 1});
             inserted += 2;
             handled = true;
-        } else if (s.empty() && next == c && doc_->auto_pairs().at_closer(s.head) &&
-                   grapheme::is_boundary(t, s.head + 1)) {
-            after.push_back(Selection::caret(start + 1));
-            handled = true;
         } else {
+            const bool skip = options_.auto_match_enabled && s.empty() && next == c &&
+                doc_->auto_pairs().at_closer(s.head) && grapheme::is_boundary(t, s.head + 1);
+            std::optional<std::string> aligned;
+            if (close == '\0' && s.empty() && options_.auto_indent && options_.smart_indent && single_selection_on_line(i))
+                aligned = syntax_indent_.closing_indent(t, s.head, c);
+            const auto line_start = line_start_at(t, s.start());
+            if (aligned && *aligned != t.substr(line_start, s.start() - line_start)) {
+                replacements.push_back(*aligned + (skip ? std::string{} : std::string(typed)));
+                edits.push_back({line_start, s.start() - line_start, replacements.back()});
+                after.push_back(Selection::caret(line_start - removed + inserted + aligned->size() + 1));
+                removed += s.start() - line_start;
+                inserted += replacements.back().size();
+                handled = true;
+                continue;
+            }
+            if (skip) {
+                after.push_back(Selection::caret(start + 1));
+                handled = true;
+                continue;
+            }
             edits.push_back({s.start(), s.length(), typed});
             after.push_back(Selection::caret(start + 1));
             inserted += 1;
@@ -381,6 +407,13 @@ bool EditorController::type_bracket(char c) {
     if (status) sels_ = std::move(selections);
     commit(status);
     return true;
+}
+
+bool EditorController::single_selection_on_line(std::size_t index) const {
+    const auto& text = doc_->text();
+    const auto line = text.line_of_offset(sels_[index].start());
+    return (index == 0 || text.line_of_offset(sels_[index - 1].end()) < line) &&
+        (index + 1 == sels_.size() || text.line_of_offset(sels_[index + 1].start()) > line);
 }
 
 void EditorController::set_preedit(std::string text, int cursor) {
@@ -461,25 +494,38 @@ std::vector<std::size_t> EditorController::touched_lines() const {
 }
 
 void EditorController::newline() {
+    syntax_indent_.begin_input();
     const TextSnapshot& t = doc_->text();
     std::vector<std::string> texts;
     texts.reserve(sels_.size());
     std::vector<Selection> after;
     after.reserve(sels_.size());
+    std::vector<std::size_t> ends;
+    ends.reserve(sels_.size());
     std::size_t removed = 0;
     std::size_t inserted = 0;
-    for (const Selection& s : sels_) {
+    for (std::size_t i = 0; i < sels_.size(); ++i) {
+        const auto& s = sels_[i];
         std::string text = "\n";
         if (options_.auto_indent) {
-            const TextRange ws = leading_whitespace(t, t.line_of_offset(s.start()));
+            const TextRange ws = leading_whitespace_to(t, s.start());
             // Отступ — не дальше позиции курсора (Enter внутри отступа не удваивает его).
             text += t.substr(ws.start, std::min(ws.end, s.start()) - ws.start);
         }
+        auto end = s.end();
+        const bool smart = options_.auto_indent && options_.smart_indent && options_.indent_syntax != IndentSyntax::None;
+        const auto plan = smart && s.empty() && single_selection_on_line(i)
+            ? syntax_indent_.newline(t, s.start(), options_.indent, options_.indent_brackets) : std::nullopt;
+        if (plan) text = "\n" + plan->indent;
         const auto caret = s.start() - removed + inserted + text.size();
-        const bool expand_pair = options_.auto_indent && options_.indent_brackets && s.empty() && s.head > 0 &&
+        const bool expand_pair = !smart && options_.auto_indent && options_.indent_brackets && s.empty() && s.head > 0 &&
             s.head < t.size() && closing_bracket(t.at(s.head - 1)) != '\0' &&
             closing_bracket(t.at(s.head - 1)) == t.at(s.head) && grapheme::is_boundary(t, s.head + 1);
-        if (expand_pair) {
+        if (plan && plan->closing_indent && grapheme::is_boundary(t, plan->trim_end + 1)) {
+            text += "\n" + *plan->closing_indent;
+            end = plan->trim_end;
+            after.push_back(Selection::caret(caret));
+        } else if (expand_pair) {
             const std::string unit = options_.indent.unit();
             const std::string outer = text;
             text += unit + outer;
@@ -487,14 +533,15 @@ void EditorController::newline() {
         } else {
             after.push_back(Selection::caret(caret));
         }
-        removed += s.length();
+        removed += end - s.start();
         inserted += text.size();
+        ends.push_back(end);
         texts.push_back(std::move(text));
     }
     std::vector<TextEdit> edits;
     edits.reserve(sels_.size());
     for (std::size_t i = 0; i < sels_.size(); ++i)
-        edits.push_back({sels_[i].start(), sels_[i].length(), texts[i]});
+        edits.push_back({sels_[i].start(), ends[i] - sels_[i].start(), texts[i]});
     SelectionSet selections(std::move(after), sels_.primary_index());
     doc_->seal_undo_group();  // перевод строки — новый шаг undo
     const ScopedFlag own(own_edit_);

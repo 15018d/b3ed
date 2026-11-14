@@ -14,6 +14,7 @@ add_library(b3ed_core STATIC
   grapheme.cpp
   history.cpp
   indent.cpp
+  syntax_indent.cpp
   json.cpp
   line_endings.cpp
   log.cpp

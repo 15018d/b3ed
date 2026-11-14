@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <functional>
 
 #include "packages/registry.hpp"
@@ -238,4 +239,22 @@ TEST_CASE("packages: optional line comment tokens are bounded data and reject in
                                json::Value("a\tb"), json::Value(std::string(33, '/'))}) {
         CHECK_FALSE(parse_manifest(change_manifest([&](auto& root) { (*root.find("languages")->as_array())[0].as_object()->set("line_comment", prefix); })));
     }
+}
+
+TEST_CASE("packages: indentation modes are optional validated language data") {
+    const auto plain = parse_manifest(kManifest); REQUIRE(plain);
+    CHECK(plain->languages[0].indentation == IndentSyntax::None);
+    for (const auto& [name, mode] : std::array{std::pair{"none", IndentSyntax::None},
+                                              std::pair{"c_cpp", IndentSyntax::Cpp},
+                                              std::pair{"python", IndentSyntax::Python}}) {
+        const auto parsed = parse_manifest(change_manifest([&](auto& root) {
+            (*root.find("languages")->as_array())[0].as_object()->set("indentation", name);
+        }));
+        REQUIRE(parsed); CHECK(parsed->languages[0].indentation == mode);
+    }
+    for (const auto& value : {json::Value(true), json::Value(nullptr), json::Value("cpp"),
+                              json::Value("Python"), json::Value(json::Object{})})
+        CHECK_FALSE(parse_manifest(change_manifest([&](auto& root) {
+            (*root.find("languages")->as_array())[0].as_object()->set("indentation", value);
+        })));
 }

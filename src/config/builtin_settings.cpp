@@ -111,6 +111,12 @@ const SettingsSchema& builtin_schema() {
                               "closing brackets and delete empty generated pairs with Backspace.",
                .per_language = true,
         });
+        s.add({.key = "smart_indent",
+               .default_value = true,
+               .description = "Use the language package's indentation rules for Enter and typed closing brackets.\n"
+                              "Requires auto_indent; literal inserts and paste keep their text.",
+               .per_language = true,
+        });
         s.add({.key = "indent_brackets",
                .default_value = true,
                .description = "Enter between adjacent matching brackets inserts an indented line\n"

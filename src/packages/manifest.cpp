@@ -72,7 +72,7 @@ bool argument(std::string_view text) { return text.empty() || single_line(text, 
 Result<LanguageDefinition> language(const json::Value& value) {
     const auto* object = value.as_object();
     if (!object) return Error{0, "Language definition must be an object"};
-    const auto fields = keys(*object, {"id", "name", "scope", "extensions", "filenames", "interpreters", "grammar", "highlights", "line_comment"});
+    const auto fields = keys(*object, {"id", "name", "scope", "extensions", "filenames", "interpreters", "grammar", "highlights", "line_comment", "indentation"});
     if (!fields) return fields.error();
     auto id = text_field(*object, "id");
     auto name = text_field(*object, "name");
@@ -99,8 +99,16 @@ Result<LanguageDefinition> language(const json::Value& value) {
             return Error{0, "line_comment must be a token of at most 32 UTF-8 bytes, or empty"};
         line_comment = *delimiter->as_string();
     }
+    auto indentation = IndentSyntax::None;
+    if (const auto* rule = object->find("indentation")) {
+        const auto* rule_name = rule->as_string();
+        if (!rule_name || (*rule_name != "none" && *rule_name != "c_cpp" && *rule_name != "python"))
+            return Error{0, "indentation must be none, c_cpp or python"};
+        if (*rule_name == "c_cpp") indentation = IndentSyntax::Cpp;
+        if (*rule_name == "python") indentation = IndentSyntax::Python;
+    }
     return LanguageDefinition{std::move(*id), std::move(*name), std::move(*scope), std::move(*extensions),
-        std::move(*filenames), std::move(*interpreters), std::move(*grammar), std::move(*highlights), std::move(line_comment),};
+        std::move(*filenames), std::move(*interpreters), std::move(*grammar), std::move(*highlights), std::move(line_comment), indentation,};
 }
 Result<LanguageServer> server(const json::Value& value, const std::set<std::string, std::less<>>& languages) {
     const auto* object = value.as_object();

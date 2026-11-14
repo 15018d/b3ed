@@ -12,6 +12,7 @@ add_executable(b3ed_tests
   core/fuzzy_test.cpp
   core/grapheme_test.cpp
   core/indent_test.cpp
+  core/syntax_indent_test.cpp
   core/json_test.cpp
   core/line_diff_test.cpp
   core/log_test.cpp

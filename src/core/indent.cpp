@@ -30,9 +30,8 @@ std::size_t previous_indent_stop(const TextSnapshot& text, std::size_t pos, int 
     return stop;
 }
 
-TextRange leading_whitespace(const TextSnapshot& text, std::size_t line) {
-    const std::size_t start = text.line_start(line);
-    const std::size_t end = text.line_end(line);
+namespace {
+TextRange whitespace_range(const TextSnapshot& text, std::size_t start, std::size_t end) {
     std::size_t pos = start;
     // Отступ короткий: читаем кусками, без копирования всей строки.
     text.for_each_chunk(start, end - start, [&](std::string_view chunk) {
@@ -43,6 +42,16 @@ TextRange leading_whitespace(const TextSnapshot& text, std::size_t line) {
         return true;
     });
     return {start, pos};
+}
+}
+
+TextRange leading_whitespace(const TextSnapshot& text, std::size_t line) {
+    return whitespace_range(text, text.line_start(line), text.line_end(line));
+}
+
+TextRange leading_whitespace_to(const TextSnapshot& text, std::size_t pos) {
+    pos = std::min(pos, text.size());
+    return whitespace_range(text, line_start_at(text, pos), pos);
 }
 
 IndentStyle detect_indentation(const TextSnapshot& text, IndentStyle fallback, std::size_t max_lines) {

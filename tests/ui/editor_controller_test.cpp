@@ -372,6 +372,89 @@ TEST_CASE("controller brackets: generated endpoints joining other graphemes are 
     REQUIRE(prefix.ed->execute(C::DeleteBackward)); CHECK(prefix.text() == ")");
 }
 
+TEST_CASE("controller syntax indent: Python suites, comments, return and Undo") {
+    Fixture f("  if ready: # comment", {.indent_syntax = IndentSyntax::Python});
+    f.caret(f.doc->text().size()); f.ed->execute(C::Newline);
+    CHECK(f.text() == "  if ready: # comment\n      ");
+    f.ed->type("return value"); f.ed->execute(C::Newline);
+    CHECK(f.text() == "  if ready: # comment\n      return value\n  ");
+    REQUIRE(f.ed->execute(C::Undo)); CHECK(f.text() == "  if ready: # comment\n      return value");
+    REQUIRE(f.ed->execute(C::Redo)); CHECK(f.text().ends_with("\n  "));
+}
+
+TEST_CASE("controller syntax indent: spaced empty pairs expand atomically with cursor restoration") {
+    Fixture f("  {  }", {.indent_brackets = true, .indent_syntax = IndentSyntax::Cpp});
+    f.caret(3); f.ed->execute(C::Newline);
+    CHECK(f.text() == "  {\n      \n  }"); CHECK(f.head() == 10);
+    REQUIRE(f.ed->execute(C::Undo)); CHECK(f.text() == "  {  }"); CHECK(f.head() == 3);
+    REQUIRE(f.ed->execute(C::Redo)); CHECK(f.text() == "  {\n      \n  }"); CHECK(f.head() == 10);
+}
+
+TEST_CASE("controller syntax indent: typed closing brackets align with literal input and paired skips") {
+    Fixture f("  if (x) {\n        ", {.indent_syntax = IndentSyntax::Cpp});
+    f.caret(f.doc->text().size()); const auto before = f.ed->selections();
+    f.ed->type("}"); CHECK(f.text() == "  if (x) {\n  }");
+    REQUIRE(f.ed->execute(C::Undo)); CHECK(f.text() == "  if (x) {\n        "); CHECK(f.ed->selections() == before);
+    Fixture paired("", {.auto_match_enabled = true, .indent_brackets = true, .indent_syntax = IndentSyntax::Cpp});
+    paired.ed->type("{"); paired.ed->execute(C::Newline);
+    paired.ed->execute(C::CursorDown); paired.ed->execute(C::CursorHome); paired.ed->execute(C::Indent);
+    CHECK(paired.text() == "{\n    \n    }");
+    paired.ed->type("}"); CHECK(paired.text() == "{\n    \n}"); CHECK(paired.head() == paired.doc->text().size());
+    REQUIRE(paired.ed->execute(C::Undo)); CHECK(paired.text() == "{\n    \n    }");
+    REQUIRE(paired.doc->auto_pairs().at_closer(11));
+}
+
+TEST_CASE("controller syntax indent: multicursor closing alignment is one undo with primary preservation") {
+    Fixture f("{\n        \n}\n  (\n        ", {.indent_syntax = IndentSyntax::Cpp});
+    const SelectionSet before({Selection::caret(10), Selection::caret(25)}, 1);
+    f.ed->set_selections(before); f.ed->type("}");
+    CHECK(f.text() == "{\n}\n}\n  (\n        }");
+    CHECK(f.ed->selections().primary_index() == 1);
+    REQUIRE(f.ed->execute(C::Undo)); CHECK(f.ed->selections() == before);
+    Fixture lines("if x:\nif y:", {.indent = {.width = 2}, .indent_syntax = IndentSyntax::Python});
+    lines.caret(5); lines.ed->execute(C::AddCursorBelow);
+    REQUIRE(lines.ed->selections().size() == 2);
+    lines.ed->execute(C::Newline);
+    CHECK(lines.text() == "if x:\n  \nif y:\n  ");
+    REQUIRE(lines.ed->execute(C::Undo)); CHECK(lines.text() == "if x:\nif y:");
+}
+
+TEST_CASE("controller syntax indent: same-line cursors keep their edits disjoint") {
+    Fixture f("{\n        ", {.indent_syntax = IndentSyntax::Cpp});
+    f.carets({4, 8}); f.ed->type("}");
+    CHECK(f.text() == "{\n  }    }  ");
+    REQUIRE(f.ed->execute(C::Undo)); CHECK(f.text() == "{\n        ");
+}
+
+TEST_CASE("controller syntax indent: foreign edits and split undo invalidate lexical checkpoints") {
+    const EditorOptions options{.indent_syntax = IndentSyntax::Python};
+    Fixture f("if ready:", options); EditorController other(f.doc, f.measurer, f.clipboard, options);
+    f.caret(f.doc->text().size()); f.ed->execute(C::Newline);
+    REQUIRE(other.execute(C::Undo)); CHECK(f.text() == "if ready:");
+    REQUIRE(f.doc->insert(0, "# ")); f.caret(f.doc->text().size());
+    f.ed->execute(C::Newline); CHECK(f.text() == "# if ready:\n");
+}
+
+TEST_CASE("controller syntax indent: language changes, disabled options and literal inserts") {
+    Fixture f("if ready:", {.indent_syntax = IndentSyntax::Cpp});
+    f.caret(f.doc->text().size()); f.ed->execute(C::Newline); CHECK(f.text() == "if ready:\n");
+    f.ed->execute(C::Undo); f.ed->set_options({.indent_syntax = IndentSyntax::Python});
+    f.ed->execute(C::Newline); CHECK(f.text() == "if ready:\n    ");
+    f.ed->execute(C::Undo); f.ed->set_options({.smart_indent = false, .indent_syntax = IndentSyntax::Python});
+    f.ed->execute(C::Newline); CHECK(f.text() == "if ready:\n");
+    Fixture literal("{\n        ", {.indent_syntax = IndentSyntax::Cpp});
+    literal.caret(literal.doc->text().size()); literal.ed->insert("}");
+    CHECK(literal.text() == "{\n        }");
+}
+
+TEST_CASE("controller syntax indent: strings and comments suppress structural pair expansion") {
+    for (const auto& source : {std::string("// {}"), std::string("auto s = \"{}\";"), std::string("/* {} */")}) {
+        Fixture f(source, {.indent_brackets = true, .indent_syntax = IndentSyntax::Cpp});
+        f.caret(source.find('{') + 1); f.ed->execute(C::Newline);
+        auto expected = source; expected.insert(source.find('{') + 1, "\n"); CHECK(f.text() == expected);
+    }
+}
+
 TEST_CASE("controller: delete and duplicate lines") {
     Fixture f("a\nb\nc");
     f.caret(2);

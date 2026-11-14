@@ -118,6 +118,7 @@ inline ui::EditorOptions editor_options_from_settings(const TextSnapshot& text,
         .word_wrap = s.get_bool("word_wrap", language),
         .auto_match_enabled = s.get_bool("auto_match_enabled", language),
         .indent_brackets = s.get_bool("indent_brackets", language),
+        .smart_indent = s.get_bool("smart_indent", language),
     };
 }
 

@@ -22,6 +22,7 @@
 #include "core/piece_tree.hpp"
 #include "core/regex.hpp"
 #include "core/text_style.hpp"
+#include "core/indent.hpp"
 
 struct TSLanguage;
 struct TSQuery;
@@ -55,6 +56,7 @@ struct LanguageSpec {
     std::shared_ptr<const void> grammar_owner;
     // NOLINTNEXTLINE(readability-redundant-member-init): совместимость агрегатных вызовов
     std::string line_comment = {};
+    IndentSyntax indentation = IndentSyntax::None;
 };
 
 class Language {
