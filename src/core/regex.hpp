@@ -18,6 +18,7 @@
 // расширяется и сопоставление повторяется — жадные a+, .* и $ на границе корректны.
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -37,6 +38,8 @@ struct RegexOptions {
     bool case_sensitive = true;
     bool whole_word = false;  // совпадение не должно граничить с символами класса Word
     bool dot_all = false;     // '.' совпадает и с '\n'
+    bool multiline = true;
+    std::uint32_t match_limit = 0;  // 0 — предел PCRE2; интерактивные преобразования задают свой
 };
 
 class Regex {

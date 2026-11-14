@@ -48,6 +48,13 @@ Status register_editor_commands(commands::CommandRegistry& registry, const std::
                                });
         if (!st) return st;
     }
+    if (const auto status = registry.add({"editor.insert_snippet", "Insert Snippet", true}, [active](const json::Object& args) -> Status {
+        auto* editor = active();
+        const auto* value = args.find("text");
+        if (!editor) return Error{0, "editor.insert_snippet: no active editor"};
+        if (!value || !value->as_string()) return Error{0, "editor.insert_snippet requires text"};
+        return editor->insert_snippet(*value->as_string());
+    }); !status) return status;
     return registry.add({"editor.insert", "Insert Text", true}, [active](const json::Object& args) -> Status {
         EditorController* ed = active();
         if (!ed) return Error{0, "editor.insert: no active editor"};

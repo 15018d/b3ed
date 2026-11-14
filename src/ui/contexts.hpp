@@ -12,6 +12,8 @@
 //   following_text          string  текст строки после конца выделения
 //   text                    string  выделенный текст
 //   word_wrap               bool    включён мягкий перенос
+//   snippet_active          bool    курсоры в текущем заполнителе сниппета
+//   snippet_has_choices     bool    у заполнителя есть варианты выбора
 // SettingsContext — "setting.<имя>": значение настройки.
 // LanguageContext — язык файла в активном редакторе:
 //   language  string  id языка ("cpp", "python"; "plain" — без языка), как в "[cpp]" и file_associations

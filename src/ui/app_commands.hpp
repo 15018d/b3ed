@@ -168,8 +168,8 @@ namespace b3ed::ui {
 // Ключи состояния окна для "context" в кеймапе и "checkbox" в меню (StateContext
 // приложения). Единый список: приложение при старте проверяет, что все заданы, а тесты
 // проверяют встроенные кеймап и меню против него.
-inline constexpr std::array<std::string_view, 22> kAppStateKeys{
-    "overlay_visible",      "overlay_name",       "sidebar_visible",      "sidebar_has_focus",
+inline constexpr std::array<std::string_view, 23> kAppStateKeys{
+    "overlay_visible",      "overlay_name",       "sidebar_visible",      "sidebar_has_focus", "editor_has_focus",
     "folder_open",          "find_panel_visible", "find_panel_has_focus", "find_panel_field",
     "find_panel_mode",      "find_regex",         "find_case_sensitive",  "find_whole_word",
     "view_is_find_results", "completion_visible", "completion_active",    "signature_help_visible",

@@ -36,6 +36,7 @@ struct CompletionItem {
     std::string sort;    // порядок при равной оценке (sortText или label)
     std::string insert;  // что вставить (сниппет уже развёрнут)
     std::optional<std::pair<std::size_t, std::size_t>> placeholder;  // выделить в insert
+    std::optional<std::string> snippet_source;
     // Начало заменяемого (textEdit; смещение в тексте запроса); nullopt — начало слова.
     std::optional<std::size_t> edit_start;
     std::optional<std::size_t> edit_end;

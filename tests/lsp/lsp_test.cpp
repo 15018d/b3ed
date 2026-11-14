@@ -331,7 +331,7 @@ TEST_CASE("lsp: snippets expand to text and a placeholder to select") {
     CHECK(s.placeholder == std::pair<std::size_t, std::size_t>{2, 6});
 
     s = expand_snippet("${1|one,two|} \\$x ${TM_FILENAME:file} $HOME");
-    CHECK(s.text == "one $x file ");
+    CHECK(s.text == "one $x file HOME");
     CHECK(expand_snippet("foo()$0").placeholder ==
           std::nullopt);  // $0 в конце — просто каретка в конце
     CHECK(expand_snippet("price $ 5").text == "price $ 5");

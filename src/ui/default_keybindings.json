@@ -197,6 +197,13 @@
     { "keys": ["ctrl+d"], "command": "file.duplicate", "context": [{ "key": "sidebar_has_focus" }, { "key": "terminal_has_focus", "operand": false }] },
     { "keys": ["shift+f10"], "command": "sidebar.context_menu", "context": [{ "key": "sidebar_has_focus" }, { "key": "terminal_has_focus", "operand": false }] },
 
+    // ---- поля сниппета в сфокусированном документе
+    { "keys": ["tab"], "command": "editor.snippet_next", "context": [{ "key": "snippet_active" }, { "key": "editor_has_focus" }] },
+    { "keys": ["shift+tab"], "command": "editor.snippet_previous", "context": [{ "key": "snippet_active" }, { "key": "editor_has_focus" }] },
+    { "keys": ["escape"], "command": "editor.snippet_cancel", "context": [{ "key": "snippet_active" }, { "key": "editor_has_focus" }] },
+    { "keys": ["alt+down"], "command": "editor.snippet_next_choice", "context": [{ "key": "snippet_has_choices" }, { "key": "editor_has_focus" }] },
+    { "keys": ["alt+up"], "command": "editor.snippet_previous_choice", "context": [{ "key": "snippet_has_choices" }, { "key": "editor_has_focus" }] },
+
     // ---- overlays (command palette, built-in dialogs, menus): active while one is open
     { "keys": ["down"], "command": "overlay.select_next", "context": [{ "key": "overlay_visible" }] },
     { "keys": ["up"], "command": "overlay.select_previous", "context": [{ "key": "overlay_visible" }] },

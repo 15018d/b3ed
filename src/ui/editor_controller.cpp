@@ -35,20 +35,6 @@ std::vector<std::string_view> split_lines(std::string_view text) {
     return out;
 }
 
-// RAII-флаг «правка идёт от нас» — чтобы не переносить свои же курсоры дважды.
-class ScopedFlag {
-public:
-    explicit ScopedFlag(bool& f) noexcept : f_(&f) { *f_ = true; }
-    ScopedFlag(const ScopedFlag&) = delete;
-    ScopedFlag& operator=(const ScopedFlag&) = delete;
-    ScopedFlag(ScopedFlag&&) = delete;
-    ScopedFlag& operator=(ScopedFlag&&) = delete;
-    ~ScopedFlag() { *f_ = false; }
-
-private:
-    bool* f_;
-};
-
 }  // namespace
 
 EditorController::EditorController(std::shared_ptr<Document> doc, TextMeasurer& measurer, Clipboard& clipboard,
@@ -60,6 +46,10 @@ EditorController::EditorController(std::shared_ptr<Document> doc, TextMeasurer& 
         // Карту переноса обновляем при ЛЮБОЙ правке (и своей тоже)...
         wrap_.on_change(c.before, c.after, c.changes);
         syntax_indent_.invalidate(c.changes);
+        if (!snippet_.applying()) {
+            if (own_edit_ && c.cause != ChangeCause::Edit) snippet_.restore(doc_->history().current_state());
+            else snippet_.cancel();
+        }
         decorations_.reset();
         if (!highlights_.empty()) map_highlights(c.changes);
         // Подчёркивания: позиция внутри удалённого — к краю правки (начало — к её началу,
@@ -304,6 +294,7 @@ void EditorController::after_edit() {
 }
 
 void EditorController::type(std::string_view text) {
+    if (!text.empty() && snippet_edit(SnippetEdit::Insert, std::span(&text, 1))) return;
     syntax_indent_.begin_input();
     const bool smart = options_.auto_indent && options_.smart_indent && options_.indent_syntax != IndentSyntax::None;
     if (smart && !text.empty() && !doc_->read_only() && text != ")" && text != "]" && text != "}")
@@ -330,6 +321,7 @@ void EditorController::insert_literal(std::string_view text, UndoGroup group) {
         touch();
         return;
     }
+    if (snippet_edit(SnippetEdit::Insert, std::span(&text, 1))) return;
     if (!doc_->read_only()) align_selections();
     const ScopedFlag own(own_edit_);
     commit(editing::insert_text(*doc_, sels_, text, group));
@@ -494,6 +486,15 @@ std::vector<std::size_t> EditorController::touched_lines() const {
 }
 
 void EditorController::newline() {
+    if (snippet_active()) {
+        std::vector<std::string> texts;
+        for (const auto& selection : sels_) {
+            const auto ws = leading_whitespace_to(doc_->text(), selection.start());
+            texts.push_back("\n" + (options_.auto_indent ? doc_->text().substr(ws.start, ws.length()) : std::string{}));
+        }
+        const std::vector<std::string_view> views(texts.begin(), texts.end());
+        if (snippet_edit(SnippetEdit::Insert, views)) return;
+    }
     syntax_indent_.begin_input();
     const TextSnapshot& t = doc_->text();
     std::vector<std::string> texts;
@@ -664,6 +665,8 @@ void EditorController::copy(bool cut) {
         delete_lines();
         return;
     }
+    const std::string_view empty;
+    if (snippet_edit(SnippetEdit::Insert, std::span(&empty, 1))) return;
     std::vector<TextReplacement> plan;
     for (const Selection& s : sels_)
         if (!s.empty()) plan.push_back({{s.start(), s.end()}, {}});
@@ -700,8 +703,11 @@ void EditorController::paste() {
         if (auto lines = split_lines(text); lines.size() == sels_.size()) parts = std::move(lines);
     }
     if (!parts.empty()) {
+        if (snippet_edit(SnippetEdit::Insert, parts)) return;
         commit(editing::insert_texts(*doc_, sels_, parts, kNoUndoGroup));
     } else {
+        const std::string_view view(text);
+        if (snippet_edit(SnippetEdit::Insert, std::span(&view, 1))) return;
         commit(editing::insert_text(*doc_, sels_, text, kNoUndoGroup));
     }
 }
@@ -772,13 +778,19 @@ bool EditorController::execute(EditorCommand cmd) {
         }
 
         case C::DeleteBackward: {
+            if (snippet_edit(SnippetEdit::Backspace)) return true;
             const ScopedFlag own(own_edit_);
             const int width = options_.smart_backspace ? std::max(1, options_.indent.width) : 0;
             return commit(editing::delete_backward(*doc_, sels_, width, options_.auto_match_enabled));
         }
-        case C::DeleteForward: { const ScopedFlag own(own_edit_); return commit(editing::delete_forward(*doc_, sels_)); }
-        case C::DeleteWordBackward: { const ScopedFlag own(own_edit_); return commit(editing::delete_word_backward(*doc_, sels_)); }
-        case C::DeleteWordForward: { const ScopedFlag own(own_edit_); return commit(editing::delete_word_forward(*doc_, sels_)); }
+        case C::DeleteForward: { if (snippet_edit(SnippetEdit::Delete)) return true; const ScopedFlag own(own_edit_); return commit(editing::delete_forward(*doc_, sels_)); }
+        case C::DeleteWordBackward: { if (snippet_edit(SnippetEdit::WordBackspace)) return true; const ScopedFlag own(own_edit_); return commit(editing::delete_word_backward(*doc_, sels_)); }
+        case C::DeleteWordForward: { if (snippet_edit(SnippetEdit::WordDelete)) return true; const ScopedFlag own(own_edit_); return commit(editing::delete_word_forward(*doc_, sels_)); }
+        case C::SnippetNext: return snippet_move(false);
+        case C::SnippetPrevious: return snippet_move(true);
+        case C::SnippetNextChoice: return snippet_choose(false);
+        case C::SnippetPreviousChoice: return snippet_choose(true);
+        case C::SnippetCancel: { const bool active = snippet_.active(); snippet_.cancel(); touch(); return active; }
         case C::DeleteLine: delete_lines(); return true;
         case C::ToggleLineComment: {
             if (options_.line_comment.empty()) return commit(Error{0, "Line comments are not configured for this language"});

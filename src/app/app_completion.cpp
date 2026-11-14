@@ -6,8 +6,8 @@
 // Дополнение: запрос — при наборе символа слова (или символа-триггера сервера: ".", "->",
 // "::") и по Ctrl+Space; дальше набор фильтрует полученный список на месте (сервер
 // спрашивается заново, только если отдал не всё — isIncomplete). Принятие — одна правка
-// (вместе с additionalTextEdits, например #include), сниппет — текстом с выделенным первым
-// параметром. Подсказка параметров — над кареткой, после "(" и ",", обновляется при наборе.
+// (вместе с additionalTextEdits, например #include), сниппет включает общий режим
+// заполнения полей. Подсказка параметров — над кареткой, после "(" и ",", обновляется при наборе.
 
 #include "app/editor_app.hpp"
 
@@ -73,6 +73,10 @@ void EditorApp::close_popups() {
 
 void EditorApp::completion_request(bool explicit_invoke, std::string_view trigger) {
     if (host_->focus() != group_->active()) return;
+    if (auto* editor = active_editor(); editor && editor->snippet_active()) {
+        if (!explicit_invoke) return;
+        editor->execute(ui::EditorCommand::SnippetCancel);
+    }
     const auto t = lsp_target();  // и отправить серверу текущий текст
     if (!t || !t->server->client->has_capability("completionProvider")) {
         if (explicit_invoke && t)
@@ -186,6 +190,14 @@ void EditorApp::completion_accept(std::size_t row) {
     const std::size_t end = item.edit_end.value_or(caret);
     if (end < start || end > b->document().text().size()) return;
 
+    std::optional<ExpandedSnippet> expanded;
+    if (item.snippet_source) {
+        auto result = ctl.prepare_snippet(*item.snippet_source, ctl.selections().primary());
+        if (!result) { set_status(result.error().message, true); return; }
+        expanded = std::move(*result);
+    }
+    const auto& inserted = expanded ? expanded->text : item.insert;
+
     // Правки по возрастанию, без пересечений с основной (иначе — только основная).
     std::vector<lsp::CompletionItem::Edit> extra;
     for (const auto& e : item.additional)
@@ -196,18 +208,16 @@ void EditorApp::completion_accept(std::size_t row) {
     bool main_added = false;
     for (const auto& e : extra) {
         if (!main_added && e.start >= end) {
-            edits.push_back({start, end - start, item.insert});
+            edits.push_back({start, end - start, inserted});
             main_added = true;
         }
         edits.push_back({e.start, e.end - e.start, e.text});
         if (e.end <= start) shift += e.text.size() - (e.end - e.start);
     }
-    if (!main_added) edits.push_back({start, end - start, item.insert});
+    if (!main_added) edits.push_back({start, end - start, inserted});
     const std::size_t new_start = start + shift;
-    const Selection after = item.placeholder
-                                ? Selection::range(new_start + item.placeholder->first,
-                                                   new_start + item.placeholder->second)
-                                : Selection::caret(new_start + item.insert.size());
+    const Selection after = expanded ? snippet_initial_selection(*expanded, new_start)
+        : Selection::caret(new_start + inserted.size());
     if (const Status st = b->document().apply(edits,
                                               EditOptions{
                                                   .selections_before = ctl.selections(),
@@ -218,6 +228,11 @@ void EditorApp::completion_accept(std::size_t row) {
         return;
     }
     ctl.set_selections(SelectionSet(after));
+    if (expanded) {
+        std::vector<PlacedSnippet> placements;
+        placements.push_back({std::move(*expanded), new_start});
+        ctl.begin_snippet(std::move(placements));
+    }
     ctl.reveal_primary();
     // Вставили вызов — подсказка параметров.
     if (item.insert.find('(') != std::string::npos && settings_->get_bool("signature_help"))

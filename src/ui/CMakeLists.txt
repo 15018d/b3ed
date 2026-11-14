@@ -9,6 +9,7 @@ add_library(b3ed_ui STATIC
   contexts.cpp
   editor_commands.cpp
   editor_controller.cpp
+  editor_snippets.cpp
   editor_group.cpp
   editor_view.cpp
   editor_widget.cpp

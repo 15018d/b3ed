@@ -875,3 +875,251 @@ TEST_CASE("controller graphemes: soft wrapping and rectangular dragging cannot s
         CHECK(grapheme::is_boundary(f.doc->text(), selection.anchor)); CHECK(grapheme::is_boundary(f.doc->text(), selection.head));
     }
 }
+
+TEST_CASE("snippets: tab order, plain mirrors and a single atomic undo") {
+    Fixture f("");
+    REQUIRE(f.ed->insert_snippet("${2:second} ${1:first} $1 $0!"));
+    CHECK(f.text() == "second first first !");
+    REQUIRE(f.ed->snippet_active());
+    CHECK(f.ed->selections().size() == 1);
+    CHECK(f.ed->selections().primary().start() == 7);
+    f.ed->type("é");
+    CHECK(f.text() == "second é é !");
+    REQUIRE(f.ed->execute(C::Undo));
+    CHECK(f.text() == "second first first !");
+    CHECK(f.ed->snippet_active());
+    REQUIRE(f.ed->execute(C::Redo));
+    CHECK(f.text() == "second é é !");
+    CHECK(f.ed->snippet_active());
+    REQUIRE(f.ed->execute(C::SnippetNext));
+    CHECK(f.ed->selections().primary().start() == 0);
+    f.ed->type("two");
+    CHECK(f.text() == "two é é !");
+    REQUIRE(f.ed->execute(C::SnippetPrevious));
+    f.ed->type("one");
+    CHECK(f.text() == "two one one !");
+    f.ed->execute(C::SnippetNext);
+    f.ed->execute(C::SnippetNext);
+    CHECK_FALSE(f.ed->snippet_active());
+    f.ed->type("end");
+    CHECK(f.text() == "two one one end!");
+}
+
+TEST_CASE("snippets: adjacent empty mirrors and later fields keep independent markers") {
+    Fixture f("");
+    REQUIRE(f.ed->insert_snippet("$1$1${2:}$0!"));
+    f.ed->type("a");
+    CHECK(f.text() == "aa!");
+    f.ed->type("b");
+    CHECK(f.text() == "abab!");
+    f.ed->execute(C::SnippetNext);
+    f.ed->type("X");
+    CHECK(f.text() == "ababX!");
+    f.ed->execute(C::SnippetNext);
+    f.ed->type("Z");
+    CHECK(f.text() == "ababXZ!");
+}
+
+TEST_CASE("snippets: nested edits synchronize parent mirrors and preserve parent navigation") {
+    Fixture f("");
+    REQUIRE(f.ed->insert_snippet("${1:pre ${2:old} post} / $1 / $2$0"));
+    f.ed->execute(C::SnippetNext);
+    f.ed->type("new");
+    CHECK(f.text() == "pre new post / pre new post / new");
+    f.ed->execute(C::SnippetPrevious);
+    CHECK(f.ed->selections().primary().length() == 12);
+    f.ed->type("whole");
+    CHECK(f.text() == "whole / whole / new");
+    f.ed->execute(C::SnippetNext);
+    CHECK(f.ed->selections().primary().start() == 16);
+    f.ed->type("child");
+    CHECK(f.text() == "whole / whole / child");
+}
+
+TEST_CASE("snippets: replacing a parent removes its obsolete nested tabstops") {
+    Fixture f("");
+    REQUIRE(f.ed->insert_snippet("${1:outer ${2:inner}}-${3:last}$0"));
+    f.ed->type("new");
+    f.ed->execute(C::SnippetNext);
+    f.ed->type("end");
+    CHECK(f.text() == "new-end");
+    f.ed->execute(C::SnippetNext);
+    CHECK_FALSE(f.ed->snippet_active());
+}
+
+TEST_CASE("snippets: transforms update on navigation including nested transform dependencies") {
+    Fixture f("");
+    REQUIRE(f.ed->insert_snippet(R"(${1:old} ${1/(.*)/${1:/upcase}/} ${2:end}$0)"));
+    f.ed->type("new_name");
+    CHECK(f.text() == "new_name OLD end");
+    f.ed->execute(C::SnippetNext);
+    CHECK(f.text() == "new_name NEW_NAME end");
+    CHECK(f.ed->selections().primary().start() == 18);
+    f.ed->type("done");
+    f.ed->execute(C::SnippetPrevious);
+    f.ed->type("x");
+    f.ed->execute(C::SnippetNext);
+    CHECK(f.text() == "x X done");
+    Fixture nested("");
+    REQUIRE(nested.ed->insert_snippet(R"(${1:pre ${2:v} ${2/(.*)/${1:/upcase}/}} | ${1/(.*)/${1:/upcase}/}$0)"));
+    nested.ed->execute(C::SnippetNext);
+    nested.ed->type("other");
+    nested.ed->execute(C::SnippetNext);
+    CHECK(nested.text() == "pre other OTHER | PRE OTHER OTHER");
+}
+
+TEST_CASE("snippets: choice cycling, mirrors and redo preserve the whole selection") {
+    Fixture f("");
+    REQUIRE(f.ed->insert_snippet("${1|one,two,three|}-$1$0"));
+    REQUIRE(f.ed->snippet_choices());
+    f.ed->execute(C::SnippetNextChoice);
+    CHECK(f.text() == "two-two");
+    f.ed->execute(C::SnippetPreviousChoice);
+    CHECK(f.text() == "one-one");
+    f.ed->execute(C::Undo);
+    CHECK(f.text() == "two-two");
+    f.ed->execute(C::Redo);
+    CHECK(f.ed->snippet_active());
+    CHECK(f.ed->selections().primary().length() == 3);
+    f.ed->type("custom");
+    CHECK(f.text() == "custom-custom");
+}
+
+TEST_CASE("snippets: each original cursor gets its own variables, fields and mirrors") {
+    Fixture f("alpha\nbeta");
+    f.ed->set_selections(SelectionSet({Selection::range(0,5), Selection::range(6,10)}, 1));
+    REQUIRE(f.ed->insert_snippet("$CURSOR_NUMBER:${1:$TM_SELECTED_TEXT}=$1$0"));
+    CHECK(f.text() == "1:alpha=alpha\n2:beta=beta");
+    CHECK(f.ed->selections().primary_index() == 1);
+    f.ed->type("x");
+    CHECK(f.text() == "1:x=x\n2:x=x");
+    f.ed->execute(C::SnippetNext);
+    CHECK_FALSE(f.ed->snippet_active());
+    CHECK(f.heads() == std::vector<std::size_t>{5,11});
+    f.ed->type("!");
+    CHECK(f.text() == "1:x=x!\n2:x=x!");
+}
+
+TEST_CASE("snippets: typing, literal paste, cut, grapheme deletion and newline mirror") {
+    Fixture f("");
+    REQUIRE(f.ed->insert_snippet("${1:é} | $1$0"));
+    f.ed->execute(C::CursorRight);
+    f.ed->execute(C::DeleteBackward);
+    CHECK(f.text() == " | ");
+    f.ed->type("e\xcc\x81");
+    f.ed->execute(C::DeleteBackward);
+    CHECK(f.text() == " | ");
+    f.clipboard.set_text("(value)");
+    f.ed->execute(C::Paste);
+    CHECK(f.text() == "(value) | (value)");
+    f.ed->execute(C::SnippetPrevious);
+    f.ed->execute(C::Cut);
+    CHECK(f.text() == " | ");
+    f.ed->type("x");
+    f.ed->execute(C::Newline);
+    f.ed->type("y");
+    CHECK(f.text() == "x\ny | x\ny");
+}
+
+TEST_CASE("snippets: external edits, escaping caret and explicit cancel end a session") {
+    Fixture f("");
+    REQUIRE(f.ed->insert_snippet("${1:x}-$1"));
+    EditorController other(f.doc, f.measurer, f.clipboard);
+    other.type("!");
+    CHECK_FALSE(f.ed->snippet_active());
+    REQUIRE(f.ed->insert_snippet("${1:x}-$1"));
+    f.ed->execute(C::SnippetCancel);
+    CHECK_FALSE(f.ed->snippet_active());
+    REQUIRE(f.ed->insert_snippet("${1:x}-$1"));
+    f.caret(f.doc->text().size());
+    CHECK_FALSE(f.ed->snippet_active());
+}
+
+TEST_CASE("snippets: context, indentation, malformed input and read-only documents") {
+    Fixture f("  word"); f.caret(6);
+    f.ed->set_snippet_variables([] { return SnippetVariables{{"TM_FILENAME", "demo.cpp"}}; });
+    REQUIRE(f.ed->insert_snippet("$TM_FILENAME:$TM_LINE_NUMBER:$TM_CURRENT_WORD\n\t${1:body}$0"));
+    CHECK(f.text() == "  worddemo.cpp:1:word\n      body");
+    const auto before = f.text();
+    CHECK_FALSE(f.ed->insert_snippet("${1"));
+    CHECK(f.text() == before);
+    CHECK(f.ed->snippet_active());
+    f.doc->set_read_only(true);
+    CHECK_FALSE(f.ed->insert_snippet("${1:x}"));
+    f.ed->type("X");
+    CHECK(f.text() == before);
+}
+
+TEST_CASE("snippets: undo insertion, redo and nested-field restoration") {
+    Fixture f("");
+    REQUIRE(f.ed->insert_snippet("${1:outer ${2:inner}} ${3:last}$0"));
+    f.ed->execute(C::Undo);
+    CHECK(f.text().empty());
+    CHECK_FALSE(f.ed->snippet_active());
+    f.ed->execute(C::Redo);
+    REQUIRE(f.ed->snippet_active());
+    f.ed->type("replacement");
+    f.ed->execute(C::Undo);
+    REQUIRE(f.ed->snippet_active());
+    f.ed->execute(C::SnippetNext);
+    f.ed->type("child");
+    CHECK(f.text() == "outer child last");
+}
+
+TEST_CASE("snippets: transformed mirrors before the source and empty adjacent transforms") {
+    Fixture f("");
+    REQUIRE(f.ed->insert_snippet(R"(${1/(.*)/${1:/upcase}/}:${1:old}$0)"));
+    f.ed->type("new");
+    f.ed->execute(C::SnippetNext);
+    CHECK(f.text() == "NEW:new");
+    CHECK(f.head() == 7);
+    Fixture empty("");
+    REQUIRE(empty.ed->insert_snippet(R"(${1/(.*)/${1:/upcase}/}$1${2:}$0!)"));
+    empty.ed->type("ab");
+    empty.ed->execute(C::SnippetNext);
+    CHECK(empty.text() == "ABab!");
+    empty.ed->type("X");
+    CHECK(empty.text() == "ABabX!");
+    empty.ed->execute(C::SnippetNext);
+    CHECK(empty.head() == 5);
+}
+
+TEST_CASE("snippets: distributed paste keeps each cursor's mirrors independent") {
+    Fixture f("\n"); f.carets({0,1});
+    REQUIRE(f.ed->insert_snippet("${1:x}=$1$0"));
+    f.clipboard.set_text("alpha\nbeta");
+    f.ed->execute(C::Paste);
+    CHECK(f.text() == "alpha=alpha\nbeta=beta");
+    f.ed->execute(C::Undo);
+    CHECK(f.text() == "x=x\nx=x");
+    REQUIRE(f.ed->snippet_active());
+    f.ed->execute(C::Redo);
+    REQUIRE(f.ed->snippet_active());
+    f.ed->execute(C::DeleteWordBackward);
+    CHECK(f.text() == "=\n=");
+    f.ed->type("z");
+    CHECK(f.text() == "z=z\nz=z");
+}
+
+TEST_CASE("snippets: oversized mirrored edits fail without partial text or marker changes") {
+    Fixture f("");
+    REQUIRE(f.ed->insert_snippet("${1:old}-$1$0"));
+    f.ed->type(std::string(kMaxSnippetBytes / 2 + 1, 'x'));
+    CHECK(f.text() == "old-old");
+    REQUIRE(f.ed->snippet_active());
+    f.ed->type("new");
+    CHECK(f.text() == "new-new");
+    f.ed->execute(C::Indent);
+    CHECK_FALSE(f.ed->snippet_active());
+}
+
+TEST_CASE("snippets: a no-op backspace preserves empty nested fields") {
+    Fixture f("");
+    REQUIRE(f.ed->insert_snippet("${1:${2:}}!$0"));
+    f.ed->execute(C::DeleteBackward);
+    CHECK(f.text() == "!");
+    f.ed->execute(C::SnippetNext);
+    REQUIRE(f.ed->snippet_active());
+    f.ed->type("child");
+    CHECK(f.text() == "child!");
+}

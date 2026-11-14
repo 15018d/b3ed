@@ -21,6 +21,7 @@ add_executable(b3ed_tests
   core/result_test.cpp
   core/search_test.cpp
   core/selection_test.cpp
+  core/snippet_test.cpp
   core/signal_test.cpp
   core/text_nav_test.cpp
   core/text_position_test.cpp

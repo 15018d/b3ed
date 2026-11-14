@@ -47,12 +47,14 @@ std::optional<bool> EditorContext::evaluate(const ContextCondition& c) const {
     if (c.key == "num_selections") return test_condition(c, json::Value(static_cast<std::int64_t>(sels.size())));
     if (c.key == "has_multiple_selections") return test_condition(c, json::Value(sels.size() > 1));
     if (c.key == "word_wrap") return test_condition(c, json::Value(editor->word_wrap_active()));
+    if (c.key == "snippet_active") return test_condition(c, json::Value(editor->snippet_active()));
+    if (c.key == "snippet_has_choices") return test_condition(c, json::Value(editor->snippet_choices()));
     return std::nullopt;
 }
 
 std::vector<std::string> EditorContext::keys() const {
     return {"selection_empty", "num_selections", "has_multiple_selections", "preceding_text",
-            "following_text", "text", "word_wrap"};
+            "following_text", "text", "word_wrap", "snippet_active", "snippet_has_choices",};
 }
 
 std::optional<bool> SettingsContext::evaluate(const ContextCondition& c) const {

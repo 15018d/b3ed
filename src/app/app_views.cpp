@@ -188,6 +188,10 @@ std::vector<ui::EditorWidget*> EditorApp::all_views() const {
 }
 
 void EditorApp::register_contexts() {
+    state_context_.add("editor_has_focus", [this] {
+        const auto* view = dynamic_cast<const ui::EditorWidget*>(host_->focus());
+        return json::Value(view && buffer_of(view));
+    });
     state_context_.add("plugin_panel_visible", [this] { return json::Value(layout_->output_panel().visible()); });
     state_context_.add("plugin_panel_has_focus", [this] { return json::Value(layout_->output_panel().visible() && host_->focus() && host_->focus()->is_within(layout_->output_panel())); });
     state_context_.add("navigation_pending", [this] { return json::Value(navigation_request_.has_value()); });
@@ -302,6 +306,23 @@ ui::EditorWidget& EditorApp::open_view(Buffer& b, std::optional<std::size_t> ind
         b.document_ptr(), measurer_, clipboard_, glyphs_,
         editor_options(b));
     editor->set_caret_blink(settings_->get_bool("caret_blink"));
+    editor->controller().set_snippet_variables([this, id = b.id()] {
+        SnippetVariables variables;
+        const auto* buffer = workspace_.find(id);
+        if (!buffer) return variables;
+        const auto path = buffer->path().value_or(std::filesystem::path{});
+        variables["TM_FILENAME"] = buffer->name();
+        variables["TM_FILENAME_BASE"] = std::filesystem::path(buffer->name()).stem().string();
+        variables["TM_DIRECTORY"] = path.parent_path().string();
+        variables["TM_FILEPATH"] = path.string();
+        if (project_) {
+            const auto root = project_->root_path();
+            variables["WORKSPACE_FOLDER"] = root.string();
+            variables["WORKSPACE_NAME"] = root.filename().string();
+            variables["RELATIVE_FILEPATH"] = path.lexically_relative(root).string();
+        }
+        return variables;
+    });
     editor->view().set_theme(theme_);
     ui::EditorWidget* view = editor.get();
     if (b.id() == results_buffer_id_) {

@@ -62,6 +62,11 @@ namespace b3ed::ui {
     X(Copy, "editor.copy", "Copy")                              \
     X(Cut, "editor.cut", "Cut")                                \
     X(Paste, "editor.paste", "Paste")                            \
+    X(SnippetNext, "editor.snippet_next", "Next Snippet Field")            \
+    X(SnippetPrevious, "editor.snippet_previous", "Previous Snippet Field") \
+    X(SnippetCancel, "editor.snippet_cancel", "Exit Snippet")               \
+    X(SnippetNextChoice, "editor.snippet_next_choice", "Next Snippet Choice") \
+    X(SnippetPreviousChoice, "editor.snippet_previous_choice", "Previous Snippet Choice") \
     X(ToggleWordWrap, "editor.toggle_word_wrap", "Toggle Word Wrap")        \
     X(ScrollLineUp, "editor.scroll_line_up", "Scroll Line Up")            \
     X(ScrollLineDown, "editor.scroll_line_down", "Scroll Line Down")

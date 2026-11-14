@@ -26,6 +26,7 @@ cat > "$XDG_CONFIG_HOME/b3ed/keybindings.json" <<'JSON'
 JSON
 check() {
     local name=$1 mode=$2 initial=$3 expected=$4; shift 4
+    if [[ -n "${B3ED_E2E_FILTER:-}" && "$name" != *"$B3ED_E2E_FILTER"* ]]; then return; fi
     local file="$WORK/$name.c" log="$WORK/$name.log"
     printf '%s' "$initial" > "$file"
     python3 - "$HERE/completion_server.py" "$mode" "$XDG_CONFIG_HOME/b3ed/settings.json" <<'PY'
@@ -64,3 +65,7 @@ check completion_member automatic '' 'obj.square(42)' text:obj text:. sleep:1 Ta
 check completion_navigation choices '' 'squash' text:squ ctrl+space sleep:1 Down Tab
 check completion_signature_close normal '' 'square(int x)' text:squ ctrl+space sleep:1 Tab sleep:1 End Left Right sleep:1 F6
 check completion_incomplete_pending incomplete_delay '' 'square(42)' text:squ ctrl+space text:ar sleep:2.5 Tab text:42
+
+check completion_snippet_navigation snippet '' 'square(x, x, two)X!' text:squ ctrl+space sleep:1 Tab text:x Tab alt+Down Tab text:!
+check completion_snippet_extra_edits snippet_edits '' $'// include\nsquare(x, x, two)X!\n// imported' text:squ ctrl+space sleep:1 Tab text:x Tab alt+Down Tab text:!
+check completion_snippet_utf16 snippet_utf16 '😀 squ' $'// include\n😀 square(x, x, one)X!\n// imported' End ctrl+space sleep:1 Tab text:x Tab Tab text:!

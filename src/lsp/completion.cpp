@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "core/selection.hpp"
+#include "core/snippet_session.hpp"
 #include "core/utf8.hpp"
 
 namespace b3ed::lsp {
@@ -61,109 +62,6 @@ std::string string_of(const json::Value* v) {
     return s ? *s : std::string();
 }
 
-// Разбор сниппета: рекурсивно (заполнители вкладываются), позиции табуляции — в stops.
-class SnippetParser {
-public:
-    explicit SnippetParser(std::string_view s) : s_(s) {}
-
-    void parse(std::string& out, char stop) {
-        if (depth_ >= 64) {
-            i_ = s_.size();  // ограничение для повреждённых/враждебных сниппетов
-            return;
-        }
-        ++depth_;
-        while (i_ < s_.size()) {
-            const char c = s_[i_];
-            if (c == stop) break;
-            if (c == '\\' && i_ + 1 < s_.size() &&
-                std::string_view("$}\\,|").find(s_[i_ + 1]) != std::string_view::npos) {
-                out.push_back(s_[i_ + 1]);
-                i_ += 2;
-                continue;
-            }
-            if (c == '$') {
-                ++i_;
-                dollar(out);
-                continue;
-            }
-            out.push_back(c);
-            ++i_;
-        }
-        --depth_;
-    }
-
-    std::map<int, std::pair<std::size_t, std::size_t>> stops;
-
-private:
-    int number() {
-        int n = 0;
-        while (i_ < s_.size() && s_[i_] >= '0' && s_[i_] <= '9') {
-            const int digit = s_[i_++] - '0';
-            n = n > (std::numeric_limits<int>::max() - digit) / 10 ? std::numeric_limits<int>::max()
-                                                                   : (n * 10) + digit;
-        }
-        return n;
-    }
-    void record(int n, std::size_t start, std::size_t end) {
-        if (!stops.contains(n)) stops[n] = {start, end};
-    }
-    void dollar(std::string& out) {
-        if (i_ < s_.size() && s_[i_] >= '0' && s_[i_] <= '9') {  // $1
-            const int n = number();
-            const auto existing = stops.find(n);
-            if (existing != stops.end()) {
-                const auto [start, end] = existing->second;
-                const std::string value = out.substr(start, end - start);
-                out += value;
-            } else {
-                record(n, out.size(), out.size());
-            }
-            return;
-        }
-        if (i_ < s_.size() && s_[i_] == '{') {
-            ++i_;
-            if (i_ < s_.size() && s_[i_] >= '0' && s_[i_] <= '9') {
-                const int n = number();
-                const std::size_t start = out.size();
-                if (i_ < s_.size() && s_[i_] == ':') {  // ${1:заполнитель}
-                    ++i_;
-                    parse(out, '}');
-                } else if (i_ < s_.size() && s_[i_] == '|') {  // ${1|a,b|} — первый вариант
-                    ++i_;
-                    std::string choice;
-                    while (i_ < s_.size() && s_[i_] != ',' && s_[i_] != '|') {
-                        if (s_[i_] == '\\' && i_ + 1 < s_.size()) ++i_;
-                        choice.push_back(s_[i_++]);
-                    }
-                    while (i_ < s_.size() && s_[i_] != '}') ++i_;
-                    out += choice;
-                }
-                record(n, start, out.size());
-                if (i_ < s_.size() && s_[i_] == '}') ++i_;
-                return;
-            }
-            // ${VAR:по умолчанию} — переменные не знаем: значение по умолчанию.
-            while (i_ < s_.size() && s_[i_] != ':' && s_[i_] != '}') ++i_;
-            if (i_ < s_.size() && s_[i_] == ':') {
-                ++i_;
-                parse(out, '}');
-            }
-            if (i_ < s_.size() && s_[i_] == '}') ++i_;
-            return;
-        }
-        // $VAR — без значения; одинокий '$' — как есть.
-        const std::size_t start = i_;
-        while (i_ < s_.size() &&
-               (std::isalnum(static_cast<unsigned char>(s_[i_])) || s_[i_] == '_'))
-            ++i_;
-        if (i_ == start) out.push_back('$');
-    }
-
-    std::string_view s_;
-    std::size_t i_ = 0;
-    std::size_t depth_ = 0;
-};
-
 }  // namespace
 
 bool is_word_byte(char c) noexcept {
@@ -173,19 +71,13 @@ bool is_word_byte(char c) noexcept {
 }
 
 Snippet expand_snippet(std::string_view snippet) {
-    SnippetParser p(snippet);
-    Snippet out;
-    p.parse(out.text, '\0');
-    // Первая позиция: $1 (наименьшая > 0), иначе $0.
-    for (const auto& [n, range] : p.stops) {
-        if (n > 0) {
-            out.placeholder = range;
-            return out;
-        }
-    }
-    if (const auto it = p.stops.find(0); it != p.stops.end() && it->second.first < out.text.size())
-        out.placeholder = it->second;
-    return out;
+    const auto expanded = expand_snippet_text(snippet, {}, {.line_indent = {}, .indent = {.use_tabs = true}});
+    if (!expanded) return {};
+    Snippet result;
+    result.text = expanded->text;
+    const auto first = snippet_initial_selection(*expanded, 0);
+    if (first.start() != result.text.size() || !first.empty()) result.placeholder = std::pair{first.start(), first.end()};
+    return result;
 }
 
 CompletionList parse_completion(const json::Value& result, const TextSnapshot& text, Encoding enc) {
@@ -234,9 +126,13 @@ CompletionList parse_completion(const json::Value& result, const TextSnapshot& t
         }
         const json::Value* format = v.find("insertTextFormat");
         if (format && format->as_integer() == 2) {
-            Snippet sn = expand_snippet(insert);
-            item.insert = std::move(sn.text);
-            item.placeholder = sn.placeholder;
+            auto expanded = expand_snippet_text(insert, {}, {.line_indent = {}, .indent = {.use_tabs = true}});
+            if (!expanded) continue;
+            const auto first = snippet_initial_selection(*expanded, 0);
+            if (first.start() != expanded->text.size() || !first.empty())
+                item.placeholder = std::pair{first.start(), first.end()};
+            item.snippet_source = std::move(insert);
+            item.insert = std::move(expanded->text);
         } else {
             item.insert = std::move(insert);
         }

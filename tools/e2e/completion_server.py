@@ -19,7 +19,7 @@ def send(request, result):
 
 def position(offset):
     prefix = text[:offset]
-    return {"line": prefix.count("\n"), "character": len(prefix.rsplit("\n", 1)[-1].encode())}
+    return {"line": prefix.count("\n"), "character": len(prefix.rsplit("\n", 1)[-1].encode("utf-16-le")) // 2 if mode == "snippet_utf16" else len(prefix.rsplit("\n", 1)[-1].encode())}
 
 
 def edit(start, end, value):
@@ -38,7 +38,7 @@ while True:
     params = request.get("params", {})
     if method == "initialize":
         send(request, {"capabilities": {
-            "positionEncoding": "utf-8", "textDocumentSync": 1,
+            "positionEncoding": "utf-16" if mode == "snippet_utf16" else "utf-8", "textDocumentSync": 1,
             "completionProvider": {"triggerCharacters": ["."]},
             "signatureHelpProvider": {"triggerCharacters": ["(", ","]}}})
     elif method == "textDocument/didOpen":
@@ -49,7 +49,10 @@ while True:
         requests += 1
         pos = params["position"]
         lines = text.split("\n")
-        offset = sum(len(line) + 1 for line in lines[:pos["line"]]) + pos["character"]
+        column = pos["character"]
+        if mode == "snippet_utf16":
+            column = len(lines[pos["line"]].encode("utf-16-le")[:column * 2].decode("utf-16-le"))
+        offset = sum(len(line) + 1 for line in lines[:pos["line"]]) + column
         start = offset
         while start and (text[start - 1].isalnum() or text[start - 1] == "_"):
             start -= 1
@@ -60,7 +63,9 @@ while True:
             time.sleep(0.8)
         item = {"label": "square", "filterText": "square", "kind": 3,
                 "insertTextFormat": 2, "textEdit": edit(start, end, "square(${1:int x})")}
-        if mode == "edits":
+        if mode.startswith("snippet"):
+            item["textEdit"] = edit(start, end, "square(${1:name}, $1, ${2|one,two|})${1/(.*)/${1:/upcase}/}$0")
+        if mode in ("edits", "snippet_edits", "snippet_utf16"):
             item["additionalTextEdits"] = [edit(0, 0, "// include\n"), edit(len(text), len(text), "\n// imported")]
         incomplete = mode in ("incomplete", "incomplete_delay") and requests == 1
         # Повтор неполного списка обязан иметь причину TriggerForIncompleteCompletions.

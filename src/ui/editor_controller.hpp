@@ -15,6 +15,8 @@
 // мягкий перенос строк, менять придётся их, а не всю логику.
 
 #include <cstdint>
+#include <functional>
+#include <utility>
 #include <memory>
 #include <optional>
 #include <span>
@@ -26,6 +28,7 @@
 #include "core/text_decoration.hpp"
 #include "core/indent.hpp"
 #include "core/syntax_indent.hpp"
+#include "core/snippet_session.hpp"
 #include "core/selection.hpp"
 #include "core/signal.hpp"
 #include "platform/window/window.hpp"
@@ -130,6 +133,13 @@ public:
     void type(std::string_view text);
     // Буквальная вставка командой/из первичного выделения, одним шагом Undo.
     void insert(std::string_view text);
+    Status insert_snippet(std::string_view source);
+    Result<ExpandedSnippet> prepare_snippet(std::string_view source, const Selection& selection,
+                                            std::size_t cursor_index = 0) const;
+    void begin_snippet(std::vector<PlacedSnippet> snippets, std::size_t primary = 0);
+    bool snippet_active() const noexcept { return !doc_->read_only() && snippet_.valid_for(sels_); }
+    bool snippet_choices() const noexcept { return snippet_active() && snippet_.has_choices(); }
+    void set_snippet_variables(std::function<SnippetVariables()> provider) { snippet_variables_ = std::move(provider); }
     // Незавершённая композиция IME: показывается у курсора, в документ не попадает.
     void set_preedit(std::string text, int cursor);
     const std::string& preedit() const noexcept { return preedit_; }
@@ -177,6 +187,19 @@ public:
     std::size_t offset_at(float x, float y);
 
 private:
+    // Вложенные операции сохраняют внешний флаг: свои курсоры не переносятся дважды.
+    class ScopedFlag {
+    public:
+        explicit ScopedFlag(bool& flag) : flag_(&flag), previous_(std::exchange(flag, true)) {}
+        ScopedFlag(const ScopedFlag&) = delete;
+        ScopedFlag& operator=(const ScopedFlag&) = delete;
+        ScopedFlag(ScopedFlag&&) = delete;
+        ScopedFlag& operator=(ScopedFlag&&) = delete;
+        ~ScopedFlag() { *flag_ = previous_; }
+    private:
+        bool* flag_;
+        bool previous_;
+    };
     void map_highlights(std::span<const TextChange> changes);
     enum class DragMode { Char, Word, Line, Column };
     struct Drag {
@@ -200,7 +223,10 @@ private:
     std::size_t offset_at_row(std::size_t row, float x);
     void update_wrap_width();
 
-    void touch() noexcept { ++revision_; }
+    void touch() noexcept;
+    bool snippet_edit(SnippetEdit action, std::span<const std::string_view> texts = {});
+    bool snippet_move(bool previous);
+    bool snippet_choose(bool previous);
     void apply_motion(EditorCommand cmd, bool extend);
     void move_vertical(int rows, bool extend, std::optional<float> reveal_margin = std::nullopt);
     void add_cursor_vertical(int dir);
@@ -227,6 +253,8 @@ private:
     Clipboard* clipboard_;
     EditorOptions options_;
     SyntaxIndent syntax_indent_;
+    SnippetSession snippet_;
+    std::function<SnippetVariables()> snippet_variables_;
     WrapMap wrap_;
     SelectionSet sels_;
     std::vector<TextRange> highlights_;

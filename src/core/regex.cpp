@@ -29,6 +29,21 @@ struct MatchDataDeleter {
     void operator()(pcre2_match_data* md) const noexcept { pcre2_match_data_free(md); }
 };
 using MatchDataPtr = std::unique_ptr<pcre2_match_data, MatchDataDeleter>;
+struct ContextDeleter {
+    void operator()(pcre2_match_context* context) const noexcept { pcre2_match_context_free(context); }
+};
+using MatchContextPtr = std::unique_ptr<pcre2_match_context, ContextDeleter>;
+MatchContextPtr match_context(const RegexOptions& options) {
+    MatchContextPtr result;
+    if (options.match_limit != 0) {
+        result.reset(pcre2_match_context_create(nullptr));
+        if (result) {
+            pcre2_set_match_limit(result.get(), options.match_limit);
+            pcre2_set_depth_limit(result.get(), 128);
+        }
+    }
+    return result;
+}
 
 }  // namespace
 
@@ -60,13 +75,16 @@ bool Regex::jit() const noexcept { return impl_->jit; }
 bool Regex::search(std::string_view subject) const {
     const MatchDataPtr md(pcre2_match_data_create_from_pattern(impl_->code, nullptr));
     if (!md) return false;
-    const int rc = pcre2_match(impl_->code, as_sptr(subject), subject.size(), 0, 0, md.get(), nullptr);
+    const auto context = match_context(impl_->options);
+    if (impl_->options.match_limit != 0 && !context) return false;
+    const int rc = pcre2_match(impl_->code, as_sptr(subject), subject.size(), 0, 0, md.get(), context.get());
     return rc >= 0;
 }
 const RegexOptions& Regex::options() const noexcept { return impl_->options; }
 
 Result<Regex> Regex::compile(std::string_view pattern, const RegexOptions& options) {
-    uint32_t flags = PCRE2_UTF | PCRE2_UCP | PCRE2_MULTILINE | PCRE2_MATCH_INVALID_UTF;
+    uint32_t flags = PCRE2_UTF | PCRE2_UCP | PCRE2_MATCH_INVALID_UTF;
+    if (options.multiline) flags |= PCRE2_MULTILINE;
     if (!options.case_sensitive) flags |= PCRE2_CASELESS;
     if (options.dot_all) flags |= PCRE2_DOTALL;
 
@@ -144,6 +162,8 @@ Status for_each_regex_match(const TextSnapshot& text, const Regex& regex, TextRa
 
     const MatchDataPtr md(pcre2_match_data_create_from_pattern(re.code, nullptr));
     if (!md) return Error{0, "out of memory"};
+    const auto context_limit = match_context(re.options);
+    if (re.options.match_limit != 0 && !context_limit) return Error{0, "out of memory"};
 
     // Контекст перед окном: lookbehind (до 4 байт на символ) и предыдущий символ для \b и ^.
     const std::size_t context = (re.max_lookbehind + 1) * 4;
@@ -172,7 +192,7 @@ Status for_each_regex_match(const TextSnapshot& text, const Regex& regex, TextRa
 
         std::size_t off = pos - ctx_start;
         for (;;) {
-            const int rc = pcre2_match(re.code, as_sptr(buf), buf.size(), off, opts, md.get(), nullptr);
+            const int rc = pcre2_match(re.code, as_sptr(buf), buf.size(), off, opts, md.get(), context_limit.get());
             if (rc == PCRE2_ERROR_NOMATCH) {
                 if (final) return {};
                 pos = win_end;

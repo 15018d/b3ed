@@ -23,6 +23,9 @@ add_library(b3ed_core STATIC
   replace.cpp
   search.cpp
   selection.cpp
+  snippet.cpp
+  snippet_session.cpp
+  snippet_transform.cpp
   text_nav.cpp
   text_position.cpp
   utf8.cpp
