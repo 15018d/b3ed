@@ -40,7 +40,8 @@ void EditorApp::process_file_changes() {
 // Файл изменён снаружи: без несохранённых правок — перечитать (как Sublime/VS Code);
 // с правками — ничего не терять: предупредить, автосохранение на паузе.
 void EditorApp::check_external_change(Buffer& b) {
-    if (b.deleted_on_disk()) {
+    if (b.check_disk_deletion()) {
+        touch_session();  // даже без ввода резервная копия должна сохранить исчезнувший файл
         set_status(std::format("{} was deleted on disk; {} saves it again", b.name(),
                                key_hint("app.save")),
                    true);

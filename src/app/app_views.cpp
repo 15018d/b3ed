@@ -492,6 +492,7 @@ bool EditorApp::may_discard(const std::vector<Buffer*>& buffers, const std::stri
     const auto now = Clock::now();
     std::vector<const Buffer*> unsaved;
     for (Buffer* b : buffers) {
+        (void)b->check_disk_deletion();  // закрытие может опередить событие наблюдателя
         if (b->is_modified() && b->auto_save().enabled() && b->path() && !b->auto_save().conflict())
             report_auto_save(b->auto_save_now(now, composing(*b)));
         if (b->is_modified()) unsaved.push_back(b);

@@ -69,7 +69,7 @@ std::string Buffer::name() const {
     return untitled_number_ <= 1 ? std::string("untitled") : std::format("untitled {}", untitled_number_);
 }
 
-bool Buffer::changed_on_disk() const { return path_ && fs::modification_time(*path_) != disk_mtime_; }
+bool Buffer::changed_on_disk() const { return path_ && (disk_missing_ || fs::modification_time(*path_) != disk_mtime_); }
 
 Status Buffer::save() {
     if (!path_) return Error{0, std::format("{} has no file name", name())};
@@ -95,14 +95,23 @@ Status Buffer::save_as(const std::filesystem::path& path) {
 
 void Buffer::after_save(const std::filesystem::path& path) {
     disk_mtime_ = fs::modification_time(path);
+    disk_missing_ = false;
     auto_save_.on_saved();
     saved_.emit(path);
 }
 
 bool Buffer::deleted_on_disk() const {
-    if (!path_ || !disk_mtime_) return false;
+    if (!path_ || (!disk_mtime_ && !disk_missing_)) return false;
     std::error_code ec;
-    return !std::filesystem::exists(*path_, ec);
+    const bool exists = std::filesystem::exists(*path_, ec);
+    return !ec && !exists;
+}
+
+bool Buffer::check_disk_deletion() {
+    if (!deleted_on_disk()) return false;
+    disk_missing_ = true;
+    auto_save_.on_disk_conflict();
+    return true;
 }
 
 Status Buffer::replace_text(std::string_view fresh) {
@@ -133,20 +142,27 @@ Status Buffer::reload() {
     doc_->set_encoding(loaded->document.encoding(), loaded->document.has_bom());
     doc_->mark_saved();
     disk_mtime_ = fs::modification_time(*path_);
+    disk_missing_ = false;
     auto_save_.on_saved();  // с диском совпадаем: конфликт и ожидание сняты
     return {};
 }
 
-Status Buffer::restore_unsaved(std::string_view text, LineEnding line_ending, Encoding encoding, bool bom) {
+Status Buffer::restore_unsaved(std::string_view text, LineEnding line_ending, Encoding encoding, bool bom,
+                               bool disk_missing) {
     if (auto st = replace_text(text); !st) return st;
     doc_->seal_undo_group();  // следующий набор — отдельный шаг: Ctrl+Z сначала отменит его
     doc_->set_line_ending(line_ending);
     doc_->set_encoding(encoding, bom);
+    if (disk_missing && path_) {
+        disk_missing_ = true;
+        auto_save_.on_disk_conflict();
+    }
     return {};
 }
 
 Buffer::AutoSaveOutcome Buffer::auto_save_now(Clock::time_point now, bool composing) {
-    if (!doc_->is_modified()) {  // например, отменили правки до сохранённого текста
+    (void)check_disk_deletion();
+    if (!is_modified()) {  // например, отменили правки до сохранённого текста
         auto_save_.on_saved();
         return {AutoSaveResult::kClean};
     }

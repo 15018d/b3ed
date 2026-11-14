@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The b3ed Authors
+# Внешнее удаление: резервная копия, перезапуск, автосохранение и явное решение.
+set -euo pipefail
+if [[ -z "${B3ED_E2E_IN_XVFB:-}" ]]; then
+    export B3ED_E2E_IN_XVFB=1
+    exec xvfb-run -a -s '-screen 0 1600x1000x24' bash "$0" "$@"
+fi
+unset WAYLAND_DISPLAY
+export SDL_VIDEO_DRIVER=x11
+B3ED=${1:-build/debug/src/app/b3ed}
+HERE=$(cd "$(dirname "$0")" && pwd)
+WORK=$(mktemp -d)
+LIVE_PID=''
+cleanup() {
+    local code=$?
+    if [[ $code -ne 0 ]]; then find "$WORK" -name editor.log -exec cat {} +; fi
+    if [[ -n "$LIVE_PID" ]] && kill -0 "$LIVE_PID" 2>/dev/null; then
+        kill -TERM "$LIVE_PID" || true
+        wait "$LIVE_PID" 2>/dev/null || true
+    fi
+    rm -rf "$WORK"
+}
+trap cleanup EXIT
+keys() { python3 "$HERE/xkeys.py" "$@"; }
+setup() {
+    CASE="$WORK/$1"
+    export XDG_CONFIG_HOME="$CASE/config" XDG_STATE_HOME="$CASE/state" XDG_DATA_HOME="$CASE/data"
+    mkdir -p "$XDG_CONFIG_HOME/b3ed"
+    FILE="$CASE/source.txt"
+    printf '%s' "$2" > "$FILE"
+    printf '%s' "$3" > "$XDG_CONFIG_HOME/b3ed/settings.json"
+    cat > "$XDG_CONFIG_HOME/b3ed/keybindings.json" <<'JSON'
+[{"keys":["f4"],"command":"app.revert_file"}]
+JSON
+}
+start() {
+    "$B3ED" "$@" > "$CASE/editor.log" 2>&1 &
+    LIVE_PID=$!
+    sleep "${B3ED_E2E_STARTUP:-3}"
+    kill -0 "$LIVE_PID"
+}
+quit() {
+    keys ctrl+q
+    for _ in {1..30}; do kill -0 "$LIVE_PID" 2>/dev/null || break; sleep 0.1; done
+    if kill -0 "$LIVE_PID" 2>/dev/null; then echo 'FAIL did not quit'; return 1; fi
+    wait "$LIVE_PID"
+    LIVE_PID=''
+    if rg -q 'Sanitizer|runtime error:' "$CASE/editor.log"; then cat "$CASE/editor.log"; return 1; fi
+}
+check_file() {
+    python3 - "$FILE" "$1" <<'PY'
+from pathlib import Path
+import sys,time
+p=Path(sys.argv[1]);deadline=time.monotonic()+5
+while not p.exists() or p.read_text()!=sys.argv[2]:
+ assert time.monotonic()<deadline,(p,p.read_text() if p.exists() else '<missing>',sys.argv[2])
+ time.sleep(.02)
+PY
+}
+backup() {
+    python3 - "$XDG_STATE_HOME" "$FILE" "$1" <<'PY'
+import json,sys,time
+from pathlib import Path
+root,file,expected=Path(sys.argv[1]),sys.argv[2],sys.argv[3]
+deadline=time.monotonic()+6
+while True:
+ for path in root.rglob('session.json'):
+  try:
+   s=json.loads(path.read_text())
+   for b in s.get('buffers',[]):
+    u=b.get('unsaved',{})
+    if b.get('path')==file and u and u.get('disk_missing') is True:
+     content=(path.parent/'buffers'/(u['key']+'.txt')).read_text()
+     if content==expected: sys.exit(0)
+  except (OSError,ValueError,KeyError): pass
+ assert time.monotonic()<deadline,('deleted buffer has no recovery snapshot',file)
+ time.sleep(.05)
+PY
+}
+BASE='"caret_blink":false,"git":false,"lsp":false,"file_dialogs":"builtin"'
+setup deleted_clean 'original' "{$BASE,\"hot_exit\":true}"
+start "$FILE"
+rm "$FILE"
+backup original
+quit
+start
+keys ctrl+s
+check_file original
+quit
+echo 'ok   recovery_deleted_clean'
+
+setup deleted_empty '' "{$BASE,\"hot_exit\":true}"
+start "$FILE"
+rm "$FILE"
+backup ''
+quit
+start
+quit
+backup ''
+start
+keys ctrl+s
+check_file ''
+quit
+echo 'ok   recovery_deleted_empty_twice'
+
+setup deleted_autosave 'original' "{$BASE,\"hot_exit\":true,\"auto_save\":\"after_delay\",\"auto_save_delay\":250}"
+start "$FILE"
+rm "$FILE"
+backup original
+keys End text:! sleep:0.7
+[[ ! -e "$FILE" ]]
+quit
+[[ ! -e "$FILE" ]]
+start
+keys End text:? sleep:0.7
+[[ ! -e "$FILE" ]]
+keys ctrl+s
+check_file 'original!?'
+quit
+echo 'ok   recovery_deleted_autosave_paused'
+
+setup deleted_close 'keep' "{$BASE,\"hot_exit\":false}"
+start "$FILE"
+rm "$FILE"
+sleep 0.5
+keys ctrl+w ctrl+s
+check_file keep
+quit
+echo 'ok   recovery_deleted_close_confirmation'
+
+setup deleted_quit 'keep' "{$BASE,\"hot_exit\":false}"
+start "$FILE"
+rm "$FILE"
+sleep 0.5
+keys ctrl+q sleep:0.2
+kill -0 "$LIVE_PID"
+keys ctrl+s
+check_file keep
+quit
+echo 'ok   recovery_deleted_quit_confirmation'
+
+setup deleted_reappear 'original' "{$BASE,\"hot_exit\":true,\"auto_save\":\"after_delay\",\"auto_save_delay\":250}"
+start "$FILE"
+rm "$FILE"
+backup original
+printf 'external' > "$FILE"
+sleep 0.5
+quit
+check_file external
+start
+keys ctrl+s
+check_file original
+quit
+echo 'ok   recovery_deleted_reappeared_keeps_snapshot'
+
+setup deleted_revert 'original' "{$BASE,\"hot_exit\":true}"
+start "$FILE"
+rm "$FILE"
+backup original
+printf 'external' > "$FILE"
+sleep 0.5
+keys F4
+quit
+start
+keys End text:! ctrl+s
+check_file 'external!'
+quit
+echo 'ok   recovery_deleted_revert_accepts_disk'
+
+setup deleted_crash 'recover' "{$BASE,\"hot_exit\":true}"
+start "$FILE"
+rm "$FILE"
+backup recover
+kill -KILL "$LIVE_PID"
+wait "$LIVE_PID" 2>/dev/null || true
+LIVE_PID=''
+start
+keys ctrl+s
+check_file recover
+quit
+echo 'ok   recovery_deleted_idle_crash'
+
+setup deleted_between_launches 'original' "{$BASE,\"hot_exit\":true}"
+start "$FILE"
+keys ctrl+a BackSpace
+quit
+check_file original
+rm "$FILE"
+start
+quit
+backup ''
+start
+keys ctrl+s
+check_file ''
+quit
+echo 'ok   recovery_deleted_between_launches_empty_edit'

@@ -82,6 +82,8 @@ struct SessionText {
     // Время изменения файла, поверх которого сделаны правки (file_time_type, отсчёты): при
     // восстановлении другое время — файл изменили, пока редактор был закрыт.
     std::optional<std::int64_t> disk_mtime = std::nullopt;
+    // Удалённый файл тоже требует сохранения, включая пустой текст без изменений.
+    bool disk_missing = false;
 };
 
 struct SessionBuffer {

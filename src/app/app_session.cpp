@@ -102,9 +102,11 @@ void EditorApp::switch_session(const std::optional<std::filesystem::path>& folde
 
 // Автосохранение при уходе (выход, другая папка): файл на диске — как видел пользователь.
 void EditorApp::save_before_leaving() {
-    for (const auto& b : workspace_.buffers())
+    for (const auto& b : workspace_.buffers()) {
+        (void)b->check_disk_deletion();  // не зависим от доставки события перед выходом
         if (b->is_modified() && b->auto_save().enabled() && b->path() && !b->auto_save().conflict())
             report_auto_save(b->auto_save_now(Clock::now(), composing(*b)));
+    }
 }
 
 void EditorApp::touch_session() {
@@ -136,7 +138,8 @@ Session EditorApp::capture_session() const {
                 .line_ending = doc.line_ending(),
                 .encoding = doc.encoding(),
                 .bom = doc.has_bom(),
-                .disk_mtime = mtime_ticks(b->disk_mtime())};
+                .disk_mtime = mtime_ticks(b->disk_mtime()),
+                .disk_missing = b->disk_missing(),};
         }
         index[b.get()] = s.buffers.size();
         s.buffers.push_back(std::move(sb));
@@ -264,12 +267,15 @@ Buffer* EditorApp::restore_buffer(const SessionBuffer& sb, std::vector<std::stri
     }
     if (!sb.syntax.empty()) syntax_override_[b->id()] = sb.syntax;
     if (const auto& u = sb.unsaved) {
+        // Удаление между запусками тоже сохраняем. У нового именованного файла
+        // disk_mtime отсутствовал изначально: автосоздание для него остаётся доступным.
+        const bool missing = b->path() && (u->disk_missing || (u->disk_mtime && !b->disk_mtime()));
         if (const Status st =
-                b->restore_unsaved(u->text.text(), u->line_ending, u->encoding, u->bom);
+                b->restore_unsaved(u->text.text(), u->line_ending, u->encoding, u->bom, missing);
             !st) {
             warnings.push_back(std::format("{}: {}", b->name(), st.error().message));
         } else if (b->path() && b->is_modified() &&
-                   mtime_ticks(fs::modification_time(*b->path())) != u->disk_mtime) {
+                   (missing || mtime_ticks(fs::modification_time(*b->path())) != u->disk_mtime)) {
             // Файл изменили, пока редактор был закрыт: правки сохраняем, перезапись — только явно.
             b->auto_save().on_disk_conflict();
             changed.push_back(b->name());

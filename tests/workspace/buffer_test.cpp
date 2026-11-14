@@ -247,3 +247,141 @@ TEST_CASE("buffer: restored unsaved changes are one edit over the file on disk")
     CHECK(ws.closed().size() == Workspace::kMaxClosed);
     CHECK(ws.closed().back() == closed.back());
 }
+
+TEST_CASE("buffer: external deletion preserves clean text and pauses auto save") {
+    test::TempDir dir;
+    const auto path = dir.path() / "deleted.txt";
+    write(path, "original");
+    auto opened = Buffer::open(path);
+    REQUIRE(opened);
+    Buffer& b = **opened;
+    b.auto_save().configure(AutoSave::Mode::kAfterDelay, 100ms);
+    const auto state = b.document().history().current_state();
+    REQUIRE(std::filesystem::remove(path));
+    REQUIRE(b.check_disk_deletion());
+    CHECK(b.disk_missing());
+    CHECK(b.is_modified());
+    CHECK_FALSE(b.document().is_modified());
+    CHECK(b.document().history().current_state() == state);
+    CHECK(b.document().text().text() == "original");
+    CHECK(b.changed_on_disk());
+    CHECK(b.auto_save().conflict());
+    CHECK_FALSE(b.auto_save().deadline());
+    CHECK(b.auto_save_now(Buffer::Clock::now(), false).result == R::kConflict);
+    CHECK_FALSE(std::filesystem::exists(path));
+    REQUIRE(b.document().insert(8, "!"));
+    REQUIRE(b.document().undo());
+    CHECK(b.is_modified());  // отмена набора не восстанавливает удалённый файл
+    CHECK_FALSE(b.auto_save().deadline());
+    REQUIRE(b.save());
+    CHECK(read(path) == "original");
+    CHECK_FALSE(b.disk_missing());
+    CHECK_FALSE(b.is_modified());
+    CHECK_FALSE(b.changed_on_disk());
+    CHECK_FALSE(b.auto_save().conflict());
+}
+
+TEST_CASE("buffer: auto save notices deletion before a watcher notification") {
+    test::TempDir dir;
+    const auto path = dir.path() / "empty.txt";
+    write(path, "");
+    auto opened = Buffer::open(path);
+    REQUIRE(opened);
+    Buffer& b = **opened;
+    REQUIRE(std::filesystem::remove(path));
+    CHECK(b.auto_save_now(Buffer::Clock::now(), false).result == R::kConflict);
+    CHECK(b.is_modified());
+    CHECK(b.disk_missing());
+    CHECK_FALSE(b.document().can_undo());
+    REQUIRE(b.save());
+    CHECK(read(path).empty());
+    CHECK_FALSE(b.is_modified());
+}
+
+TEST_CASE("buffer: restored empty deleted files remain unsaved across captures") {
+    test::TempDir dir;
+    const auto path = dir.path() / "empty.txt";
+    auto opened = Buffer::open(path);
+    REQUIRE(opened);
+    Buffer& b = **opened;
+    REQUIRE(b.restore_unsaved("", LineEnding::LF, Encoding::Utf8, false, true));
+    CHECK(b.is_modified());
+    CHECK(b.disk_missing());
+    CHECK_FALSE(b.document().is_modified());
+    CHECK(b.deleted_on_disk());
+    CHECK(b.changed_on_disk());
+    b.auto_save().configure(AutoSave::Mode::kAfterDelay, 100ms);
+    CHECK(b.auto_save().conflict());
+    CHECK_FALSE(b.auto_save().deadline());
+    CHECK(b.auto_save_now(Buffer::Clock::now(), false).result == R::kConflict);
+    CHECK_FALSE(std::filesystem::exists(path));
+    const auto other = dir.path() / "saved-as.txt";
+    REQUIRE(b.save_as(other));
+    CHECK(read(other).empty());
+    CHECK_FALSE(b.disk_missing());
+    CHECK_FALSE(b.is_modified());
+    CHECK_FALSE(std::filesystem::exists(path));
+}
+
+TEST_CASE("buffer: reappearing files retain the recovery snapshot until explicit resolution") {
+    test::TempDir dir;
+    const auto path = dir.path() / "reappeared.txt";
+    write(path, "original");
+    auto opened = Buffer::open(path);
+    REQUIRE(opened);
+    Buffer& b = **opened;
+    REQUIRE(std::filesystem::remove(path));
+    REQUIRE(b.check_disk_deletion());
+    CHECK_FALSE(b.reload());
+    CHECK(b.disk_missing());
+    write(path, "external");
+    CHECK_FALSE(b.deleted_on_disk());
+    CHECK_FALSE(b.check_disk_deletion());
+    CHECK(b.disk_missing());
+    CHECK(b.is_modified());
+    CHECK(b.auto_save_now(Buffer::Clock::now(), false).result == R::kConflict);
+    CHECK(read(path) == "external");
+    REQUIRE(b.reload());
+    CHECK_FALSE(b.disk_missing());
+    CHECK_FALSE(b.is_modified());
+    CHECK_FALSE(b.auto_save().conflict());
+    CHECK(b.document().text().text() == "external");
+    REQUIRE(b.document().undo());
+    CHECK(b.document().text().text() == "original");
+    CHECK(b.is_modified());
+}
+
+TEST_CASE("buffer: new named files and untitled documents are not externally deleted") {
+    test::TempDir dir;
+    auto opened = Buffer::open(dir.path() / "new.txt");
+    REQUIRE(opened);
+    Buffer& b = **opened;
+    CHECK_FALSE(b.check_disk_deletion());
+    CHECK_FALSE(b.disk_missing());
+    CHECK_FALSE(b.is_modified());
+    REQUIRE(b.restore_unsaved("new", LineEnding::LF, Encoding::Utf8, false));
+    CHECK(b.auto_save_now(Buffer::Clock::now(), false).result == R::kSaved);
+    CHECK(read(*b.path()) == "new");
+    Buffer untitled(std::make_shared<Document>(), 1);
+    REQUIRE(untitled.restore_unsaved("", LineEnding::LF, Encoding::Utf8, false, true));
+    CHECK_FALSE(untitled.check_disk_deletion());
+    CHECK_FALSE(untitled.disk_missing());
+    CHECK_FALSE(untitled.is_modified());
+}
+
+#ifndef _WIN32
+TEST_CASE("buffer: a filesystem error is not reported as external deletion") {
+    test::TempDir dir;
+    const auto path = dir.path() / "loop.txt";
+    write(path, "original");
+    auto opened = Buffer::open(path);
+    REQUIRE(opened);
+    Buffer& b = **opened;
+    REQUIRE(std::filesystem::remove(path));
+    std::filesystem::create_symlink(path.filename(), path);
+    CHECK_FALSE(b.deleted_on_disk());
+    CHECK_FALSE(b.check_disk_deletion());
+    CHECK_FALSE(b.disk_missing());
+    CHECK(b.document().text().text() == "original");
+}
+#endif

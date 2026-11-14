@@ -78,6 +78,7 @@ bash tools/e2e/brackets.sh                  # скобки: пары, выдел
 bash tools/e2e/smart_indent.sh              # контекст C/C++ и Python: блоки, строки/комментарии, скобки, Undo и reload правил
 bash tools/e2e/comments.sh                  # Ctrl+/: языки, выделения, Undo, Set Syntax/Save As и reload
 bash tools/e2e/snippets.sh                  # сниппеты: переходы, повторы, вложенность, выбор, переменные, фокус и сплиты
+bash tools/e2e/recovery.sh                  # удалённые файлы: backup, пустой текст, hot exit, autosave, закрытие и crash
 bash tools/e2e/completion.sh                # LSP e2e с управляемым Python-сервером (без clangd)
 bash tools/e2e/navigation.sh                # ссылки, определения, отмена и UTF-16
 bash tools/e2e/history.sh                   # история переходов, закрытые файлы и правки

@@ -294,3 +294,37 @@ TEST_CASE("sessions of folders: directories, the last session, legacy migration"
     CHECK(read_last_session(state.path()) == std::optional<std::optional<stdfs::path>>(a));
     migrate_legacy_session(state.path());  // повторно — ничего не делает
 }
+
+TEST_CASE("session: deletion recovery flag survives empty text and repeated saves") {
+    test::TempDir dir;
+    Session s = sample();
+    auto& u = s.buffers[0].unsaved;
+    REQUIRE(u);
+    u->text = PieceTree().snapshot();
+    u->disk_missing = true;
+    // После восстановления отсутствующего файла mtime больше нет: нужен явный флаг.
+    u->disk_mtime.reset();
+    for (int n = 0; n < 2; ++n) {
+        SessionWriter writer(dir.path(), [] {});
+        REQUIRE(writer.save_now(s));
+        std::vector<std::string> warnings;
+        auto loaded = writer.load(warnings);
+        REQUIRE(loaded);
+        REQUIRE(*loaded);
+        CHECK(warnings.empty());
+        s = std::move(**loaded);
+        REQUIRE(s.buffers[0].unsaved);
+        CHECK(s.buffers[0].unsaved->disk_missing);
+        CHECK(s.buffers[0].unsaved->text.empty());
+        CHECK_FALSE(s.buffers[0].unsaved->disk_mtime);
+    }
+    // Старые сессии версии 1 без нового поля по-прежнему читаются.
+    const auto old = json::parse(R"({"version":1,"buffers":[{"path":"/a","unsaved":{"key":"k1"}}]})");
+    REQUIRE(old);
+    std::vector<std::string> warnings;
+    const auto back = session_from_json(*old, warnings);
+    REQUIRE(back);
+    REQUIRE(back->buffers.size() == 1);
+    REQUIRE(back->buffers[0].unsaved);
+    CHECK_FALSE(back->buffers[0].unsaved->disk_missing);
+}

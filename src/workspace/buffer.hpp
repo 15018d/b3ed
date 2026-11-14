@@ -52,7 +52,7 @@ public:
     void set_display_name(std::string name) { display_name_ = std::move(name); }
     // Служебный буфер (Find Results, справочные вкладки): никогда не «изменён» — без ● и без
     // вопросов при закрытии/выходе; автосохранению не подлежит.
-    bool is_modified() const noexcept { return !scratch_ && doc_->is_modified(); }
+    bool is_modified() const noexcept { return !scratch_ && (doc_->is_modified() || disk_missing_); }
     bool scratch() const noexcept { return scratch_; }
     void set_scratch(bool scratch) noexcept { scratch_ = scratch; }
     // Предупреждения загрузки ("looks like a binary file") — показать пользователю.
@@ -75,10 +75,17 @@ public:
     void set_path(const std::filesystem::path& path);
     // Восстановить несохранённые правки (hot exit): текст становится одной правкой поверх
     // загруженного (Ctrl+Z вернёт версию с диска), формат — как был при выходе. Буфер —
-    // «изменён», если текст или формат отличаются от файла.
-    Status restore_unsaved(std::string_view text, LineEnding line_ending, Encoding encoding, bool bom);
+    // «изменён» при отличиях текста/формата или подтверждённом удалении (disk_missing).
+    Status restore_unsaved(std::string_view text, LineEnding line_ending, Encoding encoding, bool bom,
+                           bool disk_missing = false);
     // Файл удалён с диска (после загрузки/сохранения он был).
     bool deleted_on_disk() const;
+    // Подтверждённое удаление делает буфер несохранённым, даже если текст не менялся.
+    // Проверяется при файловом событии и перед закрытием; отрисовка не делает I/O.
+    // true — файла сейчас нет. Ошибка доступа не считается удалением.
+    bool check_disk_deletion();
+    // Удаление уже замечено; хранится до успешного сохранения/перечитывания.
+    bool disk_missing() const noexcept { return disk_missing_; }
 
     // ---- автосохранение
     AutoSave& auto_save() noexcept { return auto_save_; }
@@ -116,6 +123,7 @@ private:
     int untitled_number_ = 0;
     std::string display_name_;  // для безымянных: «Default Settings» и т. п.
     bool scratch_ = false;
+    bool disk_missing_ = false;
     std::optional<std::filesystem::file_time_type> disk_mtime_;  // при последней загрузке/сохранении
     std::string load_warning_;
     AutoSave auto_save_;
