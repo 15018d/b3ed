@@ -86,6 +86,7 @@ struct Runtime::Impl {
     const json::Value* invocation_context = nullptr;
     bool task_running = false;
     Clock::time_point task_slice;
+    std::chrono::milliseconds task_wait{0};
     json::Value task_value;
 
     static Impl& self(lua_State* lua) { return **static_cast<Impl**>(lua_getextraspace(lua)); }
@@ -340,6 +341,17 @@ struct Runtime::Impl {
         if (!self(lua).task_running) return luaL_error(lua, "task_yield is only available in task work");
         return lua_yield(lua, 0);
     }
+    static int task_sleep(lua_State* lua) {
+        auto& runtime = self(lua);
+        if (!runtime.task_running) return luaL_error(lua, "task_sleep is only available in task work");
+        if (!lua_isinteger(lua, 1)) return luaL_error(lua, "task_sleep expects integer milliseconds");
+        const auto duration = lua_tointeger(lua, 1);
+        if (duration < 1 || duration > TaskSchedule::kLifetime.count())
+            return luaL_error(lua, "task_sleep expects 1 to 30000 milliseconds");
+        if (!lua_isyieldable(lua)) return luaL_error(lua, "task_sleep cannot yield across this C call");
+        runtime.task_wait = std::chrono::milliseconds{duration};
+        return lua_yield(lua, 0);
+    }
     void release_task(std::int64_t token) {
         const auto found = tasks.find(token);
         if (found == tasks.end()) return;
@@ -408,7 +420,9 @@ struct Runtime::Impl {
         const int status = lua_resume(thread, state, found->second.started ? 0 : 1, &count);
         task_running = false; found->second.started = true;
         if (status == LUA_YIELD && !timed_out && !memory_failed) {
-            json::Object result; result.set("ok", true); result.set("effects", json::Array{}); result.set("task_pending", true); return result;
+            json::Object result; result.set("ok", true); result.set("effects", json::Array{}); result.set("task_pending", true);
+            if (task_wait.count() > 0) result.set("task_wait_ms", static_cast<std::int64_t>(task_wait.count()));
+            return result;
         }
         if (timed_out || memory_failed || status == LUA_ERRMEM) { release_task(token); return failure("Task exceeded its execution or memory budget", true); }
         json::Object answer;
@@ -509,6 +523,7 @@ struct Runtime::Impl {
         lua_pushcfunction(state, start_task); lua_setfield(state, -2, "start_task");
         lua_pushcfunction(state, cancel_task); lua_setfield(state, -2, "cancel_task");
         lua_pushcfunction(state, task_yield); lua_setfield(state, -2, "task_yield");
+        lua_pushcfunction(state, task_sleep); lua_setfield(state, -2, "task_sleep");
         for (const bool close : {false, true}) {
             lua_pushboolean(state, close); lua_pushcclosure(state, panel, 1);
             lua_setfield(state, -2, close ? "close_panel" : "show_panel");
@@ -539,6 +554,7 @@ struct Runtime::Impl {
         effects.clear(); effect_bytes = 0; timed_out = false; memory_failed = false;
         created_callbacks.clear();
         created_tasks.clear();
+        task_wait = std::chrono::milliseconds{0};
         invocation_context = request.find("context");
         deadline = Clock::now() + std::chrono::milliseconds(100);
         lua_settop(state, 0);

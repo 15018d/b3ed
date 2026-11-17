@@ -7,6 +7,7 @@
 #include "plugins/runtime.hpp"
 #include "plugins/service.hpp"
 #include "plugins/effects.hpp"
+#include "plugins/tasks.hpp"
 #include "tests/temp_dir.hpp"
 
 using namespace b3ed;
@@ -70,10 +71,25 @@ b3ed.register_command('test',function(ctx,args)
     b3ed.status('started:'..(args.id or 'scan'))
 end)
 )";
+constexpr auto kSleeper = R"(
+local phase=0
+b3ed.register_command('test',function(ctx,args)
+    if args.mode=='probe' then b3ed.status('probe:'..phase);return end
+    if args.mode=='cancel' then b3ed.cancel_task(args.id or 'scan');return end
+    b3ed.start_task({id=args.id or 'scan'},function(original)
+        phase=1;b3ed.task_sleep(args.delay or 20000);phase=2
+        return original.text
+    end,function(original,result)
+        assert(result.ok);b3ed.status('slept:'..original.buffer..':'..result.value)
+    end)
+    b3ed.status('waiting:'..(args.id or 'scan'))
+end)
+)";
 void install(const std::filesystem::path& root, std::string_view id, std::string script, bool events = false) {
     const auto dir = root / std::string(id); std::filesystem::create_directories(dir);
     std::ofstream(dir / "plugin.json") << manifest_text(id, events); std::ofstream(dir / "main.lua") << script;
 }
+
 std::string status(const Update& update) {
     const auto plan = plan_effects(update.result, "captured"); return plan ? plan->status : "";
 }
@@ -94,7 +110,7 @@ struct Loader {
         return false;
     }
     void load() { service.reload(dir.path(), {}); REQUIRE(wait([](const auto& update) { return update.catalog != nullptr; })); }
-    void wait_status(std::string_view wanted) { REQUIRE(wait([&](const auto& update) { return status(update) == wanted; })); }
+    void wait_status(std::string_view wanted) { CAPTURE(std::string(wanted)); REQUIRE(wait([&](const auto& update) { return status(update) == wanted; })); }
     std::string probe(Context captured = context(), std::string plugin = "tasks") {
         REQUIRE(service.command(plugin, "test", std::move(captured), args("probe")));
         REQUIRE(wait([&](const auto& update) { return update.plugin == plugin && status(update).starts_with("probe:"); }));
@@ -312,4 +328,163 @@ TEST_CASE("plugin tasks: automatic task chains terminate without disabling their
     }));
     CHECK(loader.probe() == "probe:8");
     for (const auto& update : loader.observed) CHECK_FALSE(update.stopped);
+}
+
+TEST_CASE("plugin task waits: deadlines include suspended time and preserve the lifetime budget") {
+    const TaskSchedule::Clock::time_point start{};
+    TaskSchedule schedule(start);
+    CHECK(schedule.runnable(start));
+    CHECK_FALSE(schedule.expired(start));
+    schedule.defer(start, 1500ms);
+    CHECK_FALSE(schedule.runnable(start + 1499ms));
+    CHECK(schedule.runnable(start + 1500ms));
+    CHECK(schedule.wake_at() == start + 1500ms);
+    schedule.defer(start + 20s, 20s);
+    CHECK(schedule.wake_at() == start + 30s);
+    CHECK_FALSE(schedule.expired(start + 29999ms));
+    CHECK(schedule.expired(start + 30s));
+}
+
+TEST_CASE("plugin task waits: suspended slices still count against the step budget") {
+    const TaskSchedule::Clock::time_point start{};
+    TaskSchedule schedule(start);
+    for (std::size_t i = 0; i + 1 < TaskSchedule::kMaxSteps; ++i) schedule.defer(start, 1ms);
+    CHECK_FALSE(schedule.expired(start));
+    schedule.defer(start, 1ms);
+    CHECK(schedule.expired(start));
+}
+
+TEST_CASE("plugin task waits: continuation validation rejects malformed delays and editor effects") {
+    const auto parse = [](std::string_view text) {
+        const auto value = json::parse(text); REQUIRE(value); return parse_task_wait(*value);
+    };
+    CHECK(*parse(R"({"ok":true,"task_pending":true,"effects":[]})") == 0ms);
+    CHECK(*parse(R"({"ok":true,"task_pending":true,"effects":[],"task_wait_ms":1})") == 1ms);
+    CHECK(*parse(R"({"ok":true,"task_pending":true,"effects":[],"task_wait_ms":30000})") == 30s);
+    for (const auto* delay : {"0", "-1", "30001", "1.5", "true", "null", "\"100\"", "{}"}) {
+        const auto value = json::parse(std::string(R"({"ok":true,"task_pending":true,"effects":[],"task_wait_ms":)") + delay + "}");
+        REQUIRE(value); CHECK_FALSE(parse_task_wait(*value));
+    }
+    for (const auto* value : {R"({"ok":false,"task_pending":true,"effects":[]})",
+                              R"({"ok":true,"task_pending":false,"effects":[]})",
+                              R"({"ok":true,"task_pending":true,"effects":[{"type":"status","text":"wrong"}]})",
+                              R"({"ok":true,"task_pending":true})"}) CHECK_FALSE(parse(value));
+}
+
+TEST_CASE("plugin task waits: sleeping yields the host immediately and resumes the original context") {
+    VM vm(R"(b3ed.register_command('test',function(ctx)
+        b3ed.start_task({id='scan'},function(original)
+            b3ed.task_sleep(1200);return original.text
+        end,function(original,result)
+            assert(original.buffer==1 and result.ok);b3ed.status(result.value)
+        end)
+    end))");
+    const auto token = vm.start();
+    const auto waiting = vm.call("task_step", json::Object{}, token);
+    const auto delay = parse_task_wait(waiting); REQUIRE(delay); CHECK(*delay == 1200ms);
+    CHECK(vm.finish(token).status == "captured");
+}
+
+TEST_CASE("plugin task waits: delay state belongs to one suspension and does not leak across tasks") {
+    VM vm(R"(b3ed.register_command('test',function()
+        b3ed.start_task({id='scan'},function()
+            b3ed.task_sleep(10);b3ed.task_yield();b3ed.task_sleep(20);return 42
+        end,function(original,result) assert(result.value==42);b3ed.status('done') end)
+    end))");
+    const auto token = vm.start();
+    CHECK(*parse_task_wait(vm.call("task_step", json::Object{}, token)) == 10ms);
+    CHECK(*parse_task_wait(vm.call("task_step", json::Object{}, token)) == 0ms);
+    CHECK(*parse_task_wait(vm.call("task_step", json::Object{}, token)) == 20ms);
+    CHECK(vm.finish(token).status == "done");
+    const auto other = vm.start();
+    CHECK(*parse_task_wait(vm.call("task_step", json::Object{}, other)) == 10ms);
+    CHECK(vm.call("task_drop", json::Object{}, other).find("ok")->as_bool() == true);
+    CHECK(vm.call("task_step", json::Object{}, other).find("ok")->as_bool() == false);
+}
+
+TEST_CASE("plugin task waits: invalid calls are ordinary errors and cannot create a stale delay") {
+    VM vm(R"(
+    assert(not pcall(b3ed.task_sleep,1))
+    b3ed.register_command('test',function()
+        assert(not pcall(b3ed.task_sleep,1))
+        b3ed.start_task({id='scan'},function()
+            for _,value in ipairs({0,-1,30001,1.5,'10',false,{},math.huge}) do
+                assert(not pcall(b3ed.task_sleep,value))
+            end
+            assert(not pcall(b3ed.task_sleep))
+            assert(not pcall(function()
+                string.gsub('x','x',function() b3ed.task_sleep(10);return 'x' end)
+            end))
+            b3ed.task_yield();return true
+        end,function(original,result)
+            assert(result.ok and not pcall(b3ed.task_sleep,1));b3ed.status('recovered')
+        end)
+    end))");
+    const auto token = vm.start();
+    CHECK(*parse_task_wait(vm.call("task_step", json::Object{}, token)) == 0ms);
+    CHECK(vm.finish(token).status == "recovered");
+}
+
+TEST_CASE("plugin task waits: service waits beyond an RPC watchdog without stopping its host") {
+    Loader loader; install(loader.dir.path(), "tasks", kSleeper); loader.load();
+    auto arguments = args("sleep"); arguments.as_object()->set("delay", 1200);
+    const auto before = std::chrono::steady_clock::now();
+    REQUIRE(loader.service.command("tasks", "test", context(), std::move(arguments)));
+    loader.wait_status("slept:1:captured");
+    CHECK(std::chrono::steady_clock::now() - before >= 1200ms);
+    CHECK(loader.probe() == "probe:2");
+    for (const auto& update : loader.observed) CHECK_FALSE(update.stopped);
+}
+
+TEST_CASE("plugin task waits: sleeping work leaves commands, other plugins and idle service unblocked") {
+    Loader loader; install(loader.dir.path(), "tasks", kSleeper); install(loader.dir.path(), "other", kWorker); loader.load();
+    REQUIRE(loader.service.command("tasks", "test", context(), args("sleep")));
+    loader.wait_status("waiting:scan");
+    CHECK(loader.running_probe() == "probe:1");
+    REQUIRE(loader.service.command("other", "test", context(), args("finite")));
+    loader.wait_status("done:captured");
+    CHECK(loader.probe() == "probe:1");
+    const auto wakes = loader.wakes.load();
+    std::this_thread::sleep_for(100ms);
+    CHECK(loader.wakes.load() == wakes);
+    loader.service.cancel_tasks();
+    CHECK(loader.probe() == "probe:1");
+    for (const auto& update : loader.observed) CHECK_FALSE(update.stopped);
+}
+
+TEST_CASE("plugin task waits: cancellation, document changes and reload release sleeping work promptly") {
+    for (const auto* mode : {"explicit", "all", "edit", "close", "reload"}) {
+        INFO(std::string(mode));
+        Loader loader; install(loader.dir.path(), "tasks", kSleeper); loader.load();
+        REQUIRE(loader.service.command("tasks", "test", context(), args("sleep")));
+        loader.wait_status("waiting:scan"); CHECK(loader.running_probe() == "probe:1");
+        if (std::string_view(mode) == "explicit") REQUIRE(loader.service.command("tasks", "test", context(), args("cancel")));
+        else if (std::string_view(mode) == "all") loader.service.cancel_tasks();
+        else if (std::string_view(mode) == "edit") loader.service.invalidate_document(1, 1);
+        else if (std::string_view(mode) == "close") loader.service.invalidate_document(1);
+        else loader.load();
+        const auto current = context(1, std::string_view(mode) == "edit" ? 1 : 0);
+        CHECK(loader.probe(current) == (std::string_view(mode) == "reload" ? "probe:0" : "probe:1"));
+        auto arguments = args("sleep"); arguments.as_object()->set("delay", 1);
+        REQUIRE(loader.service.command("tasks", "test", current, std::move(arguments)));
+        loader.wait_status("slept:1:captured");
+        for (const auto& update : loader.observed) CHECK_FALSE(update.stopped);
+    }
+}
+
+TEST_CASE("plugin task waits: replacement removes a delayed continuation while other documents still finish") {
+    Loader loader; install(loader.dir.path(), "tasks", kSleeper); loader.load();
+    REQUIRE(loader.service.command("tasks", "test", context(), args("sleep")));
+    loader.wait_status("waiting:scan"); CHECK(loader.running_probe() == "probe:1");
+    auto arguments = args("sleep"); arguments.as_object()->set("delay", 1);
+    REQUIRE(loader.service.command("tasks", "test", context(2), arguments));
+    loader.wait_status("slept:2:captured");
+    REQUIRE(loader.service.command("tasks", "test", context(), std::move(arguments)));
+    loader.wait_status("slept:1:captured");
+    std::size_t completions = 0;
+    for (const auto& update : loader.observed) {
+        if (status(update).starts_with("slept:")) ++completions;
+        CHECK_FALSE(update.stopped);
+    }
+    CHECK(completions == 2);
 }

@@ -251,7 +251,7 @@ bool Service::next_job(const std::stop_token& stop, Job& job) {
     while (!stop.stop_requested()) {
         const auto now = std::chrono::steady_clock::now();
         const auto change = std::ranges::min_element(changes_, {}, [](const auto& entry) { return entry.second.due; });
-        const auto drop = std::ranges::find_if(tasks_, [&](const auto& task) { return cancelled(task) || now - task.started >= 30s || task.steps >= 4096; });
+        const auto drop = std::ranges::find_if(tasks_, [&](const auto& task) { return cancelled(task) || task.schedule.expired(now); });
         std::deque<Job>* queue = nullptr;
         if (!replies_.empty()) { queue = &replies_; }
         else if (!closed_.empty()) { queue = &closed_; }
@@ -262,16 +262,21 @@ bool Service::next_job(const std::stop_token& stop, Job& job) {
         } else if (!pending_.empty()) { queue = &pending_; }
         else if (change != changes_.end() && change->second.due <= now) {
             job = std::move(change->second.job); changes_.erase(change); return true;
-        } else if (!tasks_.empty()) { queue = &tasks_; }
+        }
         if (queue) {
             job = std::move(queue->front()); queue->pop_front(); active_task_ = job.task; return true;
         }
-        const auto serial = wake_serial_;
-        if (change == changes_.end()) { condition_.wait(lock, stop, [&] { return wake_serial_ != serial; }); }
-        else {
-            const auto due = change->second.due;
-            condition_.wait_until(lock, stop, due, [&] { return wake_serial_ != serial; });
+        const auto runnable = std::ranges::find_if(tasks_, [&](const auto& task) { return task.schedule.runnable(now); });
+        if (runnable != tasks_.end()) {
+            job = std::move(*runnable); tasks_.erase(runnable); active_task_ = job.task; return true;
         }
+        const auto serial = wake_serial_;
+        std::optional<std::chrono::steady_clock::time_point> due;
+        if (change != changes_.end()) due = change->second.due;
+        for (const auto& task : tasks_)
+            if (!due || task.schedule.wake_at() < *due) due = task.schedule.wake_at();
+        if (due) condition_.wait_until(lock, stop, *due, [&] { return wake_serial_ != serial; });
+        else condition_.wait(lock, stop, [&] { return wake_serial_ != serial; });
     }
     return false;
 }
@@ -328,7 +333,7 @@ void Service::process_tasks(const Job& source, const json::Value& result, const 
     if (!plan || plan->tasks.empty()) return;
     for (const auto& operation : plan->tasks) {
         Job task = source; task.method = "task_step"; task.name = operation.id; task.token = operation.token;
-        task.depth = source.depth + 1; task.steps = 0; task.started = std::chrono::steady_clock::now();
+        task.depth = source.depth + 1; task.schedule = TaskSchedule{};
         task.context.text.reset(); task.task = std::make_shared<CancellationState>();
         task.args = json::Object{};
         bool admitted = false;
@@ -368,14 +373,15 @@ void Service::process_callback(Job job, const std::stop_token& stop) {
     if (result) {
         if (const auto* fatal = result->find("fatal"); fatal && fatal->as_bool() == true) session->second->disable();
         if (!session->second->disabled && job.method == "task_step" && result->find("task_pending") && result->find("task_pending")->as_bool() == true) {
-            const auto* effects = result->find("effects");
-            if (result->find("ok")->as_bool() != true || !effects || !effects->as_array() || !effects->as_array()->empty()) {
-                result = Error{0, "Invalid task continuation"};
+            const auto wait = parse_task_wait(*result);
+            if (!wait) {
+                result = wait.error();
             } else if (cancelled(job)) {
                 job.method = "task_drop"; process_callback(std::move(job), stop);
                 return;
             } else {
-                ++job.steps; const std::scoped_lock lock(mutex_); tasks_.push_back(std::move(job)); signal_locked();
+                job.schedule.defer(std::chrono::steady_clock::now(), *wait);
+                const std::scoped_lock lock(mutex_); tasks_.push_back(std::move(job)); signal_locked();
                 return;
             }
         }

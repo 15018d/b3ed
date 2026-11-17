@@ -101,6 +101,7 @@ bash tools/e2e/plugin_ui.sh                 # Lua quick pick: выбор/отм�
 bash tools/e2e/plugin_panels.sh             # Lua-панели: вывод/copy, владение, фокус, лимиты, reload/disable и watchdog
 bash tools/e2e/plugin_decorations.sh        # Lua-декорации: пиксели, Unicode, версии, сплиты, квоты и освобождение
 bash tools/e2e/plugin_lifecycle.sh          # Lua-события и задачи: ввод, coalescing, отмена, сплиты, watchdog и idle
+bash tools/e2e/plugin_waits.sh              # Lua-ожидание: watchdog, ввод/фокус, отмена, reload/disable и простой
 # Один сценарий: B3ED_E2E_FILTER=rename_foreign_unsaved bash tools/e2e/rename.sh
 bash tools/e2e/plugin_settings.sh           # Lua-настройки: слои/области, lazy activation, Set Syntax и Save As
 tools/e2e/run.sh                            # e2e в изолированном Xvfb (~15 мин; можно в фоне)

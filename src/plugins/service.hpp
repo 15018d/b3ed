@@ -16,6 +16,7 @@
 #include <set>
 #include "core/piece_tree.hpp"
 #include "plugins/manifest.hpp"
+#include "plugins/tasks.hpp"
 
 namespace b3ed::plugins {
 class HostSession;
@@ -77,8 +78,7 @@ private:
         std::vector<std::string> disabled;
         std::shared_ptr<CancellationState> document;
         std::shared_ptr<CancellationState> task;
-        std::chrono::steady_clock::time_point started;
-        std::size_t steps = 0;
+        TaskSchedule schedule;
         std::string task_error;
     };
     struct Change { Job job; std::chrono::steady_clock::time_point due; };

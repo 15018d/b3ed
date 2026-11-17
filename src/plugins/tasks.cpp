@@ -2,6 +2,7 @@
 // Copyright (C) 2026 The b3ed Authors
 #include "plugins/tasks.hpp"
 #include <algorithm>
+#include <optional>
 
 namespace b3ed::plugins {
 bool task_id_ok(std::string_view id) {
@@ -19,5 +20,30 @@ Result<TaskOperation> parse_task(const json::Value& value, bool cancel) {
         result.token = token->as_integer().value_or(0);
     }
     return result;
+}
+
+bool TaskSchedule::expired(Clock::time_point now) const {
+    return now - started_ >= kLifetime || steps_ >= kMaxSteps;
+}
+TaskSchedule::Clock::time_point TaskSchedule::wake_at() const {
+    return std::min(ready_, started_ + kLifetime);
+}
+void TaskSchedule::defer(Clock::time_point now, std::chrono::milliseconds delay) {
+    ++steps_;
+    ready_ = now + delay;
+}
+Result<std::chrono::milliseconds> parse_task_wait(const json::Value& result) {
+    const auto* ok = result.find("ok");
+    const auto* pending = result.find("task_pending");
+    const auto* effects = result.find("effects");
+    if (!ok || ok->as_bool() != true || !pending || pending->as_bool() != true ||
+        !effects || !effects->as_array() || !effects->as_array()->empty())
+        return Error{0, "Invalid task continuation"};
+    const auto* wait = result.find("task_wait_ms");
+    if (!wait) return std::chrono::milliseconds{0};
+    const auto duration = wait->is_integer() ? wait->as_integer() : std::nullopt;
+    if (!duration || *duration < 1 || *duration > TaskSchedule::kLifetime.count())
+        return Error{0, "Invalid task wait duration"};
+    return std::chrono::milliseconds{*duration};
 }
 }  // namespace b3ed::plugins

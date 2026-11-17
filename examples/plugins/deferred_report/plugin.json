@@ -1,0 +1,7 @@
+{
+    "api_version": 1,
+    "id": "deferred_report",
+    "name": "Deferred Report",
+    "entry": "main.lua",
+    "commands": [{ "name": "show", "title": "Show Document Report" }]
+}
