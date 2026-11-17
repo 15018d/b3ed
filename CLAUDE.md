@@ -80,6 +80,7 @@ bash tools/e2e/comments.sh                  # Ctrl+/: языки, выделен
 bash tools/e2e/snippets.sh                  # сниппеты: переходы, повторы, вложенность, выбор, переменные, фокус и сплиты
 bash tools/e2e/recovery.sh                  # удаление/замена с сохранённым mtime: backup, hot exit, autosave и crash
 bash tools/e2e/find.sh                      # замена одного совпадения: каретка, контекст regex, Unicode и Undo/Redo
+bash tools/e2e/search_results.sh            # Find in Files: полные диапазоны, Unicode, история, сплиты и удалённые файлы
 bash tools/e2e/completion.sh                # LSP e2e с управляемым Python-сервером (без clangd)
 bash tools/e2e/navigation.sh                # ссылки, определения, отмена и UTF-16
 bash tools/e2e/history.sh                   # история переходов, закрытые файлы и правки

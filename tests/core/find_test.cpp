@@ -70,6 +70,7 @@ TEST_CASE("find: line hits for results lists") {
     REQUIRE(hits.size() == 2);
     CHECK(hits[0].line == 1);
     CHECK(hits[0].column == 7);
+    CHECK(hits[0].match_end == TextPosition{1, 13});
     CHECK(hits[0].line_text == "second needle and needle");  // без \r\n
     CHECK(hits[1].column == 18);
 
@@ -80,6 +81,51 @@ TEST_CASE("find: line hits for results lists") {
     REQUIRE(h.size() == 1);
     CHECK(h[0].line_text.size() <= 300);
     CHECK(h[0].line_text.substr(h[0].text_offset, 3) == "XYZ");
+    CHECK(h[0].match_end == TextPosition{0, 4003});
+}
+
+TEST_CASE("find: line hit targets retain long matches beyond the preview") {
+    const Document doc("before " + std::string(700, 'a') + " after", LineEnding::LF);
+    const auto hits = line_hits(doc.text(), all(doc, {.pattern = "a{700}", .regex = true}));
+    REQUIRE(hits.size() == 1);
+    CHECK(hits[0].line == 0);
+    CHECK(hits[0].column == 7);
+    CHECK(hits[0].match_end == TextPosition{0, 707});
+    CHECK(hits[0].line_text.size() <= 300);
+    CHECK(hits[0].length < 700);
+    CHECK(hits[0].text_offset + hits[0].length <= hits[0].line_text.size());
+}
+
+TEST_CASE("find: line hit targets retain multiline matches and newline-only matches") {
+    const Document doc("pré foo\n🙂bar after\n", LineEnding::LF);
+    const auto hits = line_hits(doc.text(), all(doc, {.pattern = "foo\\n🙂bar", .regex = true}));
+    REQUIRE(hits.size() == 1);
+    CHECK(hits[0].line == 0);
+    CHECK(hits[0].column == 5);
+    CHECK(hits[0].match_end == TextPosition{1, 7});
+    CHECK(hits[0].line_text == "pré foo");
+    CHECK(hits[0].length == 3);
+
+    const auto newlines = line_hits(doc.text(), all(doc, {.pattern = "\\n", .regex = true}));
+    REQUIRE(newlines.size() == 2);
+    CHECK(newlines[0].column == 8);
+    CHECK(newlines[0].match_end == TextPosition{1, 0});
+    CHECK(newlines[0].length == 0);
+    CHECK(newlines[1].match_end == TextPosition{2, 0});
+}
+
+TEST_CASE("find: line hit targets use full unicode byte positions in clipped previews") {
+    std::string match;
+    for (int i = 0; i < 100; ++i) match += "é🙂";
+    const Document doc("first\npré " + match + " after", LineEnding::LF);
+    const auto hits = line_hits(doc.text(), all(doc, {.pattern = match}));
+    REQUIRE(hits.size() == 1);
+    CHECK(hits[0].line == 1);
+    CHECK(hits[0].column == 5);
+    CHECK(hits[0].match_end == TextPosition{1, 605});
+    CHECK(hits[0].line_text.size() <= 300);
+    CHECK(hits[0].length < match.size());
+    CHECK(hits[0].text_offset + hits[0].length <= hits[0].line_text.size());
 }
 
 TEST_CASE("find: replacing a selected match moves the caret once and preserves undo selections") {

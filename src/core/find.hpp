@@ -15,6 +15,7 @@
 #include "core/regex.hpp"
 #include "core/replace.hpp"
 #include "core/result.hpp"
+#include "core/text_position.hpp"
 
 namespace b3ed {
 
@@ -57,7 +58,8 @@ private:
 struct LineHit {
     std::size_t line = 0;
     std::size_t column = 0;  // байт от начала строки
-    std::size_t length = 0;
+    TextPosition match_end;  // полный конец совпадения, независимо от обрезки предпросмотра
+    std::size_t length = 0;  // длина подсветки в предпросмотре, может быть меньше совпадения
     std::string line_text;   // без перевода строки; длинные — обрезаны вокруг совпадения
     std::size_t text_offset = 0;  // где совпадение в line_text
     friend bool operator==(const LineHit&, const LineHit&) = default;

@@ -142,6 +142,7 @@ std::vector<LineHit> line_hits(const TextSnapshot& text, const std::vector<TextR
         LineHit h;
         h.line = line;
         h.column = m.start - line_start;
+        h.match_end = position_of(text, m.end);
         h.length = std::min(m.length(), line_text.size() - std::min(h.column, line_text.size()));
         // Длинная строка (минифицированный JS) — окно вокруг совпадения, по границам символов.
         if (line_text.size() <= kMaxLineText) {

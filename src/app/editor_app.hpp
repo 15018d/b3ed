@@ -371,9 +371,8 @@ private:
     // Куда ведёт строка вкладки результатов Find in Files.
     struct ResultTarget {
         std::filesystem::path path;
-        std::size_t line = 0;
-        std::size_t column = 0;
-        std::size_t length = 0;
+        TextPosition start;
+        TextPosition end;
     };
 
     static constexpr std::size_t kMaxFindMatches = 10000;

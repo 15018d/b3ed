@@ -326,7 +326,7 @@ void EditorApp::drain_project_search() {
         add(display_path(fh.path) + ":\n");
         for (const LineHit& h : fh.hits) {
             const std::string prefix = std::format("{:>7}:  ", h.line + 1);
-            result_lines_[line] = ResultTarget{fh.path, h.line, h.column, h.length};
+            result_lines_[line] = ResultTarget{fh.path, {h.line, h.column}, h.match_end};
             results_highlights_.push_back({offset + prefix.size() + h.text_offset,
                                            offset + prefix.size() + h.text_offset + h.length});
             add(prefix);
@@ -365,7 +365,7 @@ void EditorApp::goto_result() {
 
 // F4 / Shift+F4: следующий/предыдущий результат (по кругу).
 void EditorApp::step_result(int direction) {
-    if (result_lines_.empty()) return;
+    if (!workspace_.find(results_buffer_id_) || result_lines_.empty()) return;
     auto it = result_lines_.end();
     if (!result_cursor_) {
         it = direction > 0 ? result_lines_.begin() : std::prev(result_lines_.end());
@@ -387,14 +387,11 @@ void EditorApp::step_result(int direction) {
 }
 
 void EditorApp::open_result(const ResultTarget& t) {
-    open_file(t.path);
-    ui::EditorController* c = find_target();
-    if (!c) return;
-    const TextSnapshot& text = c->document().text();
-    const std::size_t start = std::min(text.line_start(t.line) + t.column, text.size());
-    c->set_selections(SelectionSet(Selection{start, std::min(start + t.length, text.size())}));
-    c->reveal_primary();
-    host_->set_focus(group_->active());
+    NavigationRequest request;
+    request.target.path = t.path;
+    request.target.positions.push_back({t.start, t.end});
+    request.origin = navigation_point();
+    start_navigation(std::move(request));
 }
 
 // "src/main.cpp:42" → {"src/main.cpp", 42}; без числа после ':' — строка не задана.
