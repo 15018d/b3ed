@@ -81,6 +81,8 @@ bash tools/e2e/snippets.sh                  # сниппеты: переходы
 bash tools/e2e/recovery.sh                  # удаление/замена с сохранённым mtime: backup, hot exit, autosave и crash
 bash tools/e2e/find.sh                      # замена одного совпадения: каретка, контекст regex, Unicode и Undo/Redo
 bash tools/e2e/search_results.sh            # Find in Files: полные диапазоны, Unicode, история, сплиты и удалённые файлы
+python3 tools/e2e/wayland.py build/release/src/app/b3ed  # нативный Wayland в отдельном KWin: ввод, IME, clipboard, фокус и файлы
+# Масштаб 200%, зависимости и санитайзеры — docs/GUI_TESTING.md
 bash tools/e2e/completion.sh                # LSP e2e с управляемым Python-сервером (без clangd)
 bash tools/e2e/navigation.sh                # ссылки, определения, отмена и UTF-16
 bash tools/e2e/history.sh                   # история переходов, закрытые файлы и правки

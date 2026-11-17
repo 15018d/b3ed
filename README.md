@@ -61,11 +61,16 @@ cmake --preset debug             # Debug + ASan/UBSan
 cmake --build --preset debug     # все ядра; -j 8 — меньше. ccache подключается сам, если установлен
 ctest --preset debug
 
+python3 tools/e2e/wayland.py build/debug/src/app/b3ed  # отдельный виртуальный KWin; зависимости и EGL/LSan — ниже
+
 cmake --preset mingw && cmake --build --preset mingw   # кросс-сборка под Windows
 
 cmake --preset release && cmake --build --preset release
 ./build/release/bench/b3ed_bench 256   # бенчмарк piece tree на 256 МБ
 ```
+
+Автоматические GUI-проверки X11 и нативного Wayland, изоляция тестового окружения,
+масштаб 200%, IME и параметры санитайзеров — [docs/GUI_TESTING.md](docs/GUI_TESTING.md).
 
 ## Настройка
 

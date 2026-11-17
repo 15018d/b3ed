@@ -67,6 +67,29 @@ jobs:
             xvfb xauth libgl1-mesa-dri libxtst6 python3
           B3ED_E2E_STARTUP=4 tools/e2e/run.sh build/debug/src/app/b3ed  # сам запускается под xvfb-run
 
+  wayland:
+    name: native Wayland (virtual KWin)
+    runs-on: codeberg-medium
+    container:
+      image: ubuntu:26.04
+    steps:
+      - name: Install toolchain and compositor
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            ca-certificates git cmake ninja-build g++ $GUI_PACKAGES \
+            kwin-wayland dbus-daemon dbus-bin python3 xkb-data libegl-mesa0 libgl1-mesa-dri
+      - name: Checkout
+        run: eval "$CHECKOUT"
+      - name: Build editor
+        working-directory: src
+        run: |
+          cmake --preset debug -DB3ED_WERROR=ON
+          cmake --build --preset debug --target b3ed
+      - name: End-to-end (native Wayland)
+        working-directory: src
+        run: B3ED_E2E_PIN_MESA=1 python3 tools/e2e/wayland.py build/debug/src/app/b3ed
+
   linux-min:
     name: linux-gcc13 (minimum supported compiler)
     runs-on: codeberg-medium
