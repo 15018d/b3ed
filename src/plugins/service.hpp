@@ -20,6 +20,8 @@
 
 namespace b3ed::plugins {
 class HostSession;
+class FileRead;
+class ReadWake;
 struct CancellationState {
     std::atomic<bool> cancelled{false};
     std::int64_t version = 0;
@@ -79,6 +81,7 @@ private:
         std::shared_ptr<CancellationState> document;
         std::shared_ptr<CancellationState> task;
         TaskSchedule schedule;
+        std::shared_ptr<FileRead> read;
         std::string task_error;
     };
     struct Change { Job job; std::chrono::steady_clock::time_point due; };
@@ -115,6 +118,7 @@ private:
     std::shared_ptr<const Catalog> catalog_;
     std::map<std::string, std::unique_ptr<HostSession>, std::less<>> sessions_;
     std::set<std::string> settings_diagnostics_;  // только поток сервиса
+    std::shared_ptr<ReadWake> read_wake_;
     std::jthread worker_;
 };
 }  // namespace b3ed::plugins

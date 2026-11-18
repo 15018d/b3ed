@@ -8,6 +8,8 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <array>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -118,6 +120,40 @@ Result<std::string> read_file(const stdfs::path& path) {
     close_fd(fd);
     data.resize(len);
     return data;
+}
+
+Result<std::string> read_file_bounded(const stdfs::path& path, std::size_t limit) {
+    // NONBLOCK не даёт зависнуть на FIFO при подмене пути; проверяем именно открытый fd.
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY);  // NOLINT(cppcoreguidelines-pro-type-vararg): POSIX
+    if (fd < 0) return errno_error(errno, "cannot open", path);
+    struct stat info {};
+    if (::fstat(fd, &info) != 0) {
+        const int error = errno; close_fd(fd); return errno_error(error, "cannot stat", path);
+    }
+    if (!S_ISREG(info.st_mode)) {
+        close_fd(fd); return Error{kErrorNotRegular, "Not a regular file"};
+    }
+    if (std::cmp_greater(info.st_size, limit)) {
+        close_fd(fd); return Error{kErrorTooLarge, "File exceeds the read limit"};
+    }
+    std::string result;
+    std::array<char, 65536> buffer{};
+    for (;;) {
+        const auto remaining = limit - result.size();
+        const auto chunk = remaining < buffer.size() ? remaining + 1 : buffer.size();
+        const auto count = ::read(fd, buffer.data(), chunk);
+        if (count < 0) {
+            if (errno == EINTR) continue;
+            const int error = errno; close_fd(fd); return errno_error(error, "cannot read", path);
+        }
+        if (count == 0) break;
+        if (std::cmp_greater(count, remaining)) {
+            close_fd(fd); return Error{kErrorTooLarge, "File exceeds the read limit"};
+        }
+        result.append(buffer.data(), static_cast<std::size_t>(count));
+    }
+    close_fd(fd);
+    return result;
 }
 
 // ------------------------------------------------------------------ AtomicFile

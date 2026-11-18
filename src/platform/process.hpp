@@ -84,4 +84,24 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
+// Короткоживущий процесс с неблокирующим освобождением. Отмена посылает kill,
+// а ожидание потоков/процесса выполняется вне вызывающего потока. Квота включает
+// ещё не завершившуюся очистку: зависшие системные вызовы не накапливаются без границ.
+class BackgroundProcess {
+public:
+    static constexpr std::size_t kLimit = 32;
+    static Result<std::unique_ptr<BackgroundProcess>> start(const ProcessOptions& options,
+        Process::Output on_stdout, Process::Output on_stderr, Process::Exit on_exit);
+    ~BackgroundProcess();
+    BackgroundProcess(const BackgroundProcess&) = delete;
+    BackgroundProcess& operator=(const BackgroundProcess&) = delete;
+    BackgroundProcess(BackgroundProcess&&) = delete;
+    BackgroundProcess& operator=(BackgroundProcess&&) = delete;
+private:
+    struct Lease;
+    BackgroundProcess(std::unique_ptr<Process> process, std::shared_ptr<Lease> lease);
+    std::unique_ptr<Process> process_;
+    std::shared_ptr<Lease> lease_;
+};
+
 }  // namespace b3ed::platform

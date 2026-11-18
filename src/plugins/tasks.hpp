@@ -25,6 +25,7 @@ public:
     bool runnable(Clock::time_point now) const { return ready_ <= now; }
     Clock::time_point wake_at() const;
     void defer(Clock::time_point now, std::chrono::milliseconds delay);
+    void suspend();  // готовность I/O приходит отдельным уведомлением
 private:
     Clock::time_point started_;
     Clock::time_point ready_;

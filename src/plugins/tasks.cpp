@@ -32,6 +32,7 @@ void TaskSchedule::defer(Clock::time_point now, std::chrono::milliseconds delay)
     ++steps_;
     ready_ = now + delay;
 }
+void TaskSchedule::suspend() { ++steps_; ready_ = Clock::time_point::max(); }
 Result<std::chrono::milliseconds> parse_task_wait(const json::Value& result) {
     const auto* ok = result.find("ok");
     const auto* pending = result.find("task_pending");
@@ -40,6 +41,7 @@ Result<std::chrono::milliseconds> parse_task_wait(const json::Value& result) {
         !effects || !effects->as_array() || !effects->as_array()->empty())
         return Error{0, "Invalid task continuation"};
     const auto* wait = result.find("task_wait_ms");
+    if (wait && result.find("task_read_file")) return Error{0, "Conflicting task continuations"};
     if (!wait) return std::chrono::milliseconds{0};
     const auto duration = wait->is_integer() ? wait->as_integer() : std::nullopt;
     if (!duration || *duration < 1 || *duration > TaskSchedule::kLifetime.count())

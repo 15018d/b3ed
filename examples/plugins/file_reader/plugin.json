@@ -1,0 +1,7 @@
+{
+    "api_version": 1,
+    "id": "file_reader",
+    "name": "File Reader",
+    "entry": "main.lua",
+    "commands": [{ "name": "show", "title": "Show File from Disk" }]
+}

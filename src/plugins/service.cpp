@@ -11,6 +11,7 @@
 #include "core/utf8.hpp"
 #include "plugins/effects.hpp"
 #include "plugins/settings.hpp"
+#include "plugins/file_io.hpp"
 
 namespace b3ed::plugins {
 namespace {
@@ -115,8 +116,10 @@ bool invalid(const std::shared_ptr<CancellationState>& state) { return state && 
 bool discard(const Update& update) { return update.automatic && !update.stopped && (invalid(update.document) || invalid(update.task)); }
 }  // namespace
 Service::Service(std::function<void()> wake, std::filesystem::path executable)
-    : wake_(std::move(wake)), executable_(std::move(executable)), worker_([this](const std::stop_token& stop) { run(stop); }) {}
-Service::~Service() { worker_.request_stop(); condition_.notify_all(); }
+    : wake_(std::move(wake)), executable_(std::move(executable)),
+      read_wake_(std::make_shared<ReadWake>([this] { const std::scoped_lock lock(mutex_); signal_locked(); })),
+      worker_([this](const std::stop_token& stop) { run(stop); }) {}
+Service::~Service() { read_wake_->close(); worker_.request_stop(); condition_.notify_all(); }
 void Service::signal_locked() { ++wake_serial_; condition_.notify_all(); }
 bool Service::cancelled(const Job& job) { return invalid(job.document) || invalid(job.task); }
 Update Service::update_for(const Job& job, std::string plugin) {
@@ -266,15 +269,17 @@ bool Service::next_job(const std::stop_token& stop, Job& job) {
         if (queue) {
             job = std::move(queue->front()); queue->pop_front(); active_task_ = job.task; return true;
         }
-        const auto runnable = std::ranges::find_if(tasks_, [&](const auto& task) { return task.schedule.runnable(now); });
+        const auto runnable = std::ranges::find_if(tasks_, [&](const auto& task) { return task.read ? task.read->ready() : task.schedule.runnable(now); });
         if (runnable != tasks_.end()) {
             job = std::move(*runnable); tasks_.erase(runnable); active_task_ = job.task; return true;
         }
         const auto serial = wake_serial_;
         std::optional<std::chrono::steady_clock::time_point> due;
         if (change != changes_.end()) due = change->second.due;
-        for (const auto& task : tasks_)
+        for (const auto& task : tasks_) {
             if (!due || task.schedule.wake_at() < *due) due = task.schedule.wake_at();
+            if (task.read && (!due || task.read->deadline() < *due)) due = task.read->deadline();
+        }
         if (due) condition_.wait_until(lock, stop, *due, [&] { return wake_serial_ != serial; });
         else condition_.wait(lock, stop, [&] { return wake_serial_ != serial; });
     }
@@ -334,6 +339,7 @@ void Service::process_tasks(const Job& source, const json::Value& result, const 
     for (const auto& operation : plan->tasks) {
         Job task = source; task.method = "task_step"; task.name = operation.id; task.token = operation.token;
         task.depth = source.depth + 1; task.schedule = TaskSchedule{};
+        task.read.reset();
         task.context.text.reset(); task.task = std::make_shared<CancellationState>();
         task.args = json::Object{};
         bool admitted = false;
@@ -366,6 +372,14 @@ void Service::process_callback(Job job, const std::stop_token& stop) {
     if (session == sessions_.end() || !session->second || !session->second->active || session->second->disabled) return;
     if (job.method == "task_step" && cancelled(job)) job.method = "task_drop";
     json::Object request; request.set("method", job.method); request.set("token", job.token);
+    if (job.read) {
+        if (job.method == "task_step") request.set("io_result", job.read->take());
+        job.read.reset();
+    }
+    if (job.method == "task_step" && !job.args.is_null() && job.args.find("io_result")) {
+        request.set("io_result", *job.args.find("io_result"));
+        job.args = json::Object{};
+    }
     if (job.method == "ui_reply" || job.method == "ui_drop") {
         request.set("context", job.context.metadata); request.set("args", job.args);
     }
@@ -380,7 +394,31 @@ void Service::process_callback(Job job, const std::stop_token& stop) {
                 job.method = "task_drop"; process_callback(std::move(job), stop);
                 return;
             } else {
-                job.schedule.defer(std::chrono::steady_clock::now(), *wait);
+                if (const auto* options = result->find("task_read_file")) {
+                    const auto read_request = parse_read_request(*options);
+                    if (!read_request) {
+                        session->second->disable();
+                        {
+                            const std::scoped_lock lock(mutex_);
+                            std::erase_if(tasks_, [&](const auto& task) { return task.plugin == job.plugin; });
+                        }
+                        auto invalid = update_for(job, job.plugin); invalid.stopped = true;
+                        invalid.result = error_result(read_request.error().message); publish(std::move(invalid)); return;
+                    }
+                    const auto executable = executable_.empty() ? fs::executable_path() : Result<std::filesystem::path>(executable_);
+                    auto read = executable ? FileRead::start(*executable, *read_request, [signal = read_wake_] { signal->notify(); })
+                                           : Result<std::shared_ptr<FileRead>>(executable.error());
+                    if (read) {
+                        job.read = std::move(*read);
+                        job.schedule.suspend();
+                    } else {
+                        json::Object failed; failed.set("io_result", read_error("worker_failed", read.error().message));
+                        job.args = std::move(failed);
+                        job.schedule.defer(std::chrono::steady_clock::now(), std::chrono::milliseconds{0});
+                    }
+                } else {
+                    job.schedule.defer(std::chrono::steady_clock::now(), *wait);
+                }
                 const std::scoped_lock lock(mutex_); tasks_.push_back(std::move(job)); signal_locked();
                 return;
             }

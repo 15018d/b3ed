@@ -10,6 +10,7 @@
 #include <stop_token>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "platform/process.hpp"
 #include "tests/temp_dir.hpp"
@@ -18,6 +19,30 @@ using namespace b3ed;
 using namespace b3ed::platform;
 
 #ifndef _WIN32
+TEST_CASE("process: background ownership bounds abandoned work and releases capacity after cancellation") {
+    std::vector<std::unique_ptr<BackgroundProcess>> running;
+    const auto fill_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (running.size() < BackgroundProcess::kLimit && std::chrono::steady_clock::now() < fill_deadline) {
+        auto process = BackgroundProcess::start({.argv = {"sleep", "30"}}, nullptr, nullptr, nullptr);
+        if (process) running.push_back(std::move(*process));
+        else std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    REQUIRE(running.size() == BackgroundProcess::kLimit);
+    CHECK_FALSE(BackgroundProcess::start({.argv = {"sleep", "30"}}, nullptr, nullptr, nullptr));
+    const auto before = std::chrono::steady_clock::now();
+    running.clear();
+    CHECK(std::chrono::steady_clock::now() - before < std::chrono::seconds(1));
+    bool recovered = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < deadline) {
+        auto process = BackgroundProcess::start({.argv = {"true"}}, nullptr, nullptr, nullptr);
+        if (process) { recovered = true; break; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    CHECK(recovered);
+    CHECK_FALSE(BackgroundProcess::start({.argv = {"b3ed-no-such-program"}}, nullptr, nullptr, nullptr));
+}
+
 TEST_CASE("process: output, exit code, stdin, environment, working directory") {
     auto r = run_process({.argv = {"sh", "-c", "echo out; echo err >&2; exit 3"}});
     REQUIRE(r);

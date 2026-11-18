@@ -22,6 +22,7 @@
 #include "plugins/panels.hpp"
 #include "plugins/decorations.hpp"
 #include "plugins/tasks.hpp"
+#include "plugins/file_io.hpp"
 #include <limits>
 
 namespace b3ed::plugins {
@@ -77,6 +78,7 @@ struct Runtime::Impl {
         int reference = LUA_NOREF;
         lua_State* thread = nullptr;
         bool started = false;
+        std::optional<std::size_t> read_limit;
         json::Value context;
     };
     std::map<std::int64_t, Task> tasks;
@@ -87,6 +89,8 @@ struct Runtime::Impl {
     bool task_running = false;
     Clock::time_point task_slice;
     std::chrono::milliseconds task_wait{0};
+    std::optional<json::Value> task_read;
+    const json::Value* file_result = nullptr;
     json::Value task_value;
 
     static Impl& self(lua_State* lua) { return **static_cast<Impl**>(lua_getextraspace(lua)); }
@@ -325,7 +329,7 @@ struct Runtime::Impl {
         runtime.push(thread, *runtime.invocation_context);
         lua_setfield(lua, -2, "thread");
         const auto reference = luaL_ref(lua, LUA_REGISTRYINDEX);
-        runtime.tasks.emplace(token, Task{{buffer, *id->as_string()}, reference, thread, false, *runtime.invocation_context});
+        runtime.tasks.emplace(token, Task{{buffer, *id->as_string()}, reference, thread, false, std::nullopt, *runtime.invocation_context});
         runtime.created_tasks.push_back(token);
         return 0;
     }
@@ -351,6 +355,26 @@ struct Runtime::Impl {
         if (!lua_isyieldable(lua)) return luaL_error(lua, "task_sleep cannot yield across this C call");
         runtime.task_wait = std::chrono::milliseconds{duration};
         return lua_yield(lua, 0);
+    }
+    static int read_file_continue(lua_State* lua, int status, lua_KContext context) {
+        (void)status; (void)context;
+        auto& runtime = self(lua);
+        if (!runtime.file_result) return luaL_error(lua, "Missing file read response");
+        // Аллокации Lua выполняются внутри защищённого lua_resume, а не до него.
+        runtime.push(lua, *runtime.file_result);
+        return 1;
+    }
+    static int read_file(lua_State* lua) {
+        auto& runtime = self(lua);
+        if (!runtime.task_running) return luaL_error(lua, "read_text_file is only available in task work");
+        if (!lua_isyieldable(lua)) return luaL_error(lua, "read_text_file cannot yield across this C call");
+        runtime.conversion_bytes = 0;
+        std::set<const void*> ancestors; std::size_t nodes = 0;
+        const auto options = runtime.json_value(lua, 1, 0, nodes, ancestors);
+        const auto request = parse_read_request(options);
+        if (!request) return luaL_error(lua, "%s", request.error().message.c_str());
+        runtime.task_read = read_request_value(*request);
+        return lua_yieldk(lua, 0, 0, read_file_continue);
     }
     void release_task(std::int64_t token) {
         const auto found = tasks.find(token);
@@ -413,15 +437,29 @@ struct Runtime::Impl {
         const auto found = tasks.find(token);
         if (found == tasks.end()) return failure("Task is unknown or already completed");
         auto* thread = found->second.thread;
+        int arguments = found->second.started ? 0 : 1;
+        const auto* io_result = request.find("io_result");
+        if (found->second.read_limit) {
+            if (!io_result || !valid_read_result(*io_result, *found->second.read_limit)) return failure("Missing or invalid file read result");
+            file_result = io_result;
+            arguments = 0;
+            found->second.read_limit.reset();
+        } else if (io_result) {
+            return failure("Unexpected file read result");
+        }
         lua_sethook(thread, hook, LUA_MASKCOUNT, 1000);
         task_slice = Clock::now() + std::chrono::milliseconds(4);
         task_running = true;
         int count = 0;
-        const int status = lua_resume(thread, state, found->second.started ? 0 : 1, &count);
+        const int status = lua_resume(thread, state, arguments, &count);
         task_running = false; found->second.started = true;
         if (status == LUA_YIELD && !timed_out && !memory_failed) {
             json::Object result; result.set("ok", true); result.set("effects", json::Array{}); result.set("task_pending", true);
             if (task_wait.count() > 0) result.set("task_wait_ms", static_cast<std::int64_t>(task_wait.count()));
+            if (task_read) {
+                found->second.read_limit = static_cast<std::size_t>(task_read->find("max_bytes")->as_integer().value_or(0));
+                result.set("task_read_file", std::move(*task_read));
+            }
             return result;
         }
         if (timed_out || memory_failed || status == LUA_ERRMEM) { release_task(token); return failure("Task exceeded its execution or memory budget", true); }
@@ -524,6 +562,7 @@ struct Runtime::Impl {
         lua_pushcfunction(state, cancel_task); lua_setfield(state, -2, "cancel_task");
         lua_pushcfunction(state, task_yield); lua_setfield(state, -2, "task_yield");
         lua_pushcfunction(state, task_sleep); lua_setfield(state, -2, "task_sleep");
+        lua_pushcfunction(state, read_file); lua_setfield(state, -2, "read_text_file");
         for (const bool close : {false, true}) {
             lua_pushboolean(state, close); lua_pushcclosure(state, panel, 1);
             lua_setfield(state, -2, close ? "close_panel" : "show_panel");
@@ -555,6 +594,8 @@ struct Runtime::Impl {
         created_callbacks.clear();
         created_tasks.clear();
         task_wait = std::chrono::milliseconds{0};
+        task_read.reset();
+        file_result = nullptr;
         invocation_context = request.find("context");
         deadline = Clock::now() + std::chrono::milliseconds(100);
         lua_settop(state, 0);

@@ -16,6 +16,7 @@
 //  * известное ограничение: жёсткие ссылки «отцепляются» (как у большинства
 //    редакторов с атомарным сохранением); расширенные атрибуты POSIX не копируются.
 
+#include <cstddef>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -35,6 +36,11 @@ std::filesystem::path from_utf8(std::string_view utf8);
 
 // Читает файл целиком. Каталог или отсутствующий файл — ошибка.
 Result<std::string> read_file(const std::filesystem::path& path);
+// Ограниченное чтение обычного файла через проверенный открытый дескриптор.
+// Содержимое не декодируется; рост файла также ограничен. Ссылки разрешаются ОС.
+inline constexpr int kErrorTooLarge = -5;
+inline constexpr int kErrorNotRegular = -6;
+Result<std::string> read_file_bounded(const std::filesystem::path& path, std::size_t limit);
 
 // Временный файл, который при commit() атомарно подменяет целевой.
 // Если commit() не вызван (или не удался), деструктор удаляет временный файл.

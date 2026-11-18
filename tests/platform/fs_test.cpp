@@ -33,6 +33,37 @@ std::size_t count_entries(const stdfs::path& dir) {
 
 }  // namespace
 
+TEST_CASE("fs: bounded reads preserve bytes and enforce exact size limits") {
+    test::TempDir dir;
+    const auto path = dir.path() / "bounded.txt";
+    const std::string text("é\r\n\0end", 8);
+    { std::ofstream(path, std::ios::binary) << text; }
+    const auto exact = fs::read_file_bounded(path, text.size()); REQUIRE(exact); CHECK(*exact == text);
+    const auto small = fs::read_file_bounded(path, text.size() - 1);
+    REQUIRE_FALSE(small); CHECK(small.error().code == fs::kErrorTooLarge);
+    CHECK_FALSE(fs::read_file_bounded(path, 0));
+    { std::ofstream(path, std::ios::binary | std::ios::trunc); }
+    CHECK(fs::read_file_bounded(path, 0)->empty());
+    const auto folder = fs::read_file_bounded(dir.path(), 1024);
+    REQUIRE_FALSE(folder); CHECK(folder.error().code == fs::kErrorNotRegular);
+    CHECK_FALSE(fs::read_file_bounded(dir.path() / "missing", 1024));
+}
+#ifndef _WIN32
+TEST_CASE("fs: bounded reads reject FIFOs and devices without waiting for a producer") {
+    test::TempDir dir;
+    const auto path = dir.path() / "pipe";
+    REQUIRE(::mkfifo(path.c_str(), 0600) == 0);
+    const auto before = std::chrono::steady_clock::now();
+    const auto fifo = fs::read_file_bounded(path, 1024);
+    REQUIRE_FALSE(fifo); CHECK(fifo.error().code == fs::kErrorNotRegular);
+    CHECK(std::chrono::steady_clock::now() - before < std::chrono::seconds(1));
+    const auto device = fs::read_file_bounded("/dev/zero", 1024);
+    REQUIRE_FALSE(device); CHECK(device.error().code == fs::kErrorNotRegular);
+    const auto proc = fs::read_file_bounded("/proc/self/status", 1);
+    REQUIRE_FALSE(proc); CHECK(proc.error().code == fs::kErrorTooLarge);
+}
+#endif
+
 TEST_CASE("fs: read_file") {
     test::TempDir dir;
     const auto path = dir.path() / "a.txt";

@@ -11,6 +11,7 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <random>
 #include <string>
@@ -137,6 +138,40 @@ Result<std::string> read_file(const stdfs::path& path) {
     ::CloseHandle(h);
     data.resize(len);
     return data;
+}
+
+Result<std::string> read_file_bounded(const stdfs::path& path, std::size_t limit) {
+    const HANDLE file = ::CreateFileW(path.c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return win_error(::GetLastError(), "cannot open", path);
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (::GetFileType(file) != FILE_TYPE_DISK) {
+        ::CloseHandle(file); return Error{kErrorNotRegular, "Not a regular file"};
+    }
+    if (!::GetFileInformationByHandle(file, &info)) {
+        const auto error = ::GetLastError(); ::CloseHandle(file); return win_error(error, "cannot stat", path);
+    }
+    if (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+        ::CloseHandle(file); return Error{kErrorNotRegular, "Not a regular file"};
+    }
+    const auto size = (static_cast<std::uint64_t>(info.nFileSizeHigh) << 32U) | info.nFileSizeLow;
+    if (size > limit) { ::CloseHandle(file); return Error{kErrorTooLarge, "File exceeds the read limit"}; }
+    std::string result;
+    std::array<char, 65536> buffer{};
+    for (;;) {
+        const auto remaining = limit - result.size();
+        const auto chunk = remaining < buffer.size() ? remaining + 1 : buffer.size();
+        DWORD count = 0;
+        if (!::ReadFile(file, buffer.data(), static_cast<DWORD>(chunk), &count, nullptr)) {
+            const auto error = ::GetLastError(); ::CloseHandle(file); return win_error(error, "cannot read", path);
+        }
+        if (count == 0) break;
+        if (count > remaining) { ::CloseHandle(file); return Error{kErrorTooLarge, "File exceeds the read limit"}; }
+        result.append(buffer.data(), count);
+    }
+    ::CloseHandle(file);
+    return result;
 }
 
 // ------------------------------------------------------------------ AtomicFile

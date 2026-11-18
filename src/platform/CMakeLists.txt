@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-add_library(b3ed_platform STATIC fs_common.cpp)
+add_library(b3ed_platform STATIC fs_common.cpp background_process.cpp)
 if(WIN32)
   target_sources(b3ed_platform PRIVATE fs_win32.cpp process_win32.cpp pty_win32.cpp)
   target_link_libraries(b3ed_platform PRIVATE shell32)  # корзина: SHFileOperationW
