@@ -246,6 +246,40 @@ Status AtomicFile::commit() {
     return {};
 }
 
+Status AtomicFile::commit_checked(bool create_only, const std::function<Status()>& check, bool& published) {
+    published = false;
+    if (fd_ < 0) return Error{EBADF, "AtomicFile is not open"};
+    if (::fsync(fd_) != 0) return errno_error(errno, "cannot flush", temp_);
+    if (const int err = close_fd(std::exchange(fd_, -1)); err != 0)
+        return errno_error(err, "cannot close", temp_);
+    if (const auto ready = check(); !ready) return ready;
+    if (create_only) {
+        // link атомарно создаёт имя и никогда не подменяет существующую запись,
+        // включая dangling symlink. Оба имени принадлежат одному обычному файлу.
+        if (::link(temp_.c_str(), target_.c_str()) != 0) {
+            if (errno == EEXIST) return Error{kErrorExists, "File already exists"};
+            return errno_error(errno, "cannot create", target_);
+        }
+    } else {
+#ifdef __linux__
+        // EXCHANGE не создаст исчезнувшую цель. Старый inode остаётся под нашим
+        // временным именем до уборки; hard links сохраняют прежнее содержимое.
+        if (::renameat2(AT_FDCWD, temp_.c_str(), AT_FDCWD, target_.c_str(), RENAME_EXCHANGE) != 0) {
+            if (errno == ENOENT) return Error{kErrorConflict, "File disappeared before replacement"};
+            return errno_error(errno, "cannot replace", target_);
+        }
+#else
+        return Error{ENOTSUP, "Checked replacement is not supported on this platform"};
+#endif
+    }
+    published = true;
+    if (::unlink(temp_.c_str()) != 0) return errno_error(errno, "cannot remove temporary file", temp_);
+    temp_.clear();
+    if (const int err = fsync_dir(target_.parent_path()); err != 0)
+        return errno_error(err, "cannot flush directory", target_.parent_path());
+    return {};
+}
+
 // ---------------------------------------------------------------- FileLock
 
 Result<FileLock> FileLock::try_lock(const stdfs::path& path) {

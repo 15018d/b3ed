@@ -8,6 +8,7 @@
 #include "platform/fs.hpp"
 #include "plugins/effects.hpp"
 #include "plugins/file_io.hpp"
+#include "plugins/file_write.hpp"
 #include "plugins/runtime.hpp"
 #include "plugins/service.hpp"
 #include "tests/temp_dir.hpp"
@@ -45,13 +46,18 @@ b3ed.register_command('test',function(ctx,args)
     if args.mode=='cancel' then b3ed.cancel_task('read');return end
     b3ed.start_task({id='read'},function(original)
         n=n+1
-        local result=b3ed.read_text_file(args.options)
+        if args.delay then b3ed.task_sleep(1000) end
+        local result
+        if args.write=='create' then result=b3ed.create_text_file(args.options)
+        elseif args.write=='replace' then result=b3ed.replace_text_file(args.options)
+        else result=b3ed.read_text_file(args.options) end
         if args.twice then result=b3ed.read_text_file(args.options) end
         if args.sleep then b3ed.task_sleep(1) end
         return result
     end,function(original,result)
         assert(result.ok)
-        if result.value.ok then b3ed.status('read:'..original.buffer..':'..result.value.text)
+        if result.value.ok and result.value.publication then b3ed.status('write:'..result.value.publication)
+        elseif result.value.ok then b3ed.status('read:'..original.buffer..':'..result.value.text)
         else b3ed.status('io_error:'..result.value.error.code) end
     end)
 end)
@@ -107,7 +113,11 @@ struct Loader {
         });
     }
     void wait_status(std::string_view expected) {
-        CAPTURE(std::string(expected)); REQUIRE(wait([&](const auto& update) { return status(update) == expected; }));
+        CAPTURE(std::string(expected));
+        const bool found = wait([&](const auto& update) { return status(update) == expected; });
+        std::string trace;
+        if (!found) for (const auto& update : updates) trace += json::write(update.result, {.indent = 0}).substr(0, 2048) + '\n';
+        REQUIRE_MESSAGE(found, trace);
     }
     void read(const std::filesystem::path& path, int timeout = 5000, std::int64_t version = 0) {
         json::Object args; args.set("options", options(path, kMaxReadBytes, timeout));
@@ -141,6 +151,261 @@ std::filesystem::path fake_reader(test::TempDir& dir) {
     return path;
 }
 #endif
+
+namespace {
+json::Value write_options(const std::filesystem::path& path, std::string text, std::optional<std::string> expected = std::nullopt) {
+    json::Object value; value.set("path", fs::to_utf8(path)); value.set("text", std::move(text));
+    if (expected) value.set("expected_text", std::move(*expected));
+    return value;
+}
+struct WriteGate {
+    std::mutex mutex;
+    std::condition_variable condition;
+    bool released = false;
+    std::atomic<int> entered{0};
+    void wait() {
+        ++entered;
+        std::unique_lock lock(mutex); condition.wait(lock, [&] { return released; });
+    }
+    void open() { const std::scoped_lock lock(mutex); released = true; condition.notify_all(); }
+};
+struct ReleaseWriteGate {
+    std::shared_ptr<WriteGate> gate;
+    ~ReleaseWriteGate() { gate->open(); }
+};
+}
+
+TEST_CASE("plugin file IO: write requests require explicit mode, UTF-8 and bounded payloads") {
+    test::TempDir dir;
+    const auto path = dir.path() / "file";
+    const auto create = parse_write_request(write_options(path, "é🙂\r\n"), false); REQUIRE(create);
+    CHECK_FALSE(create->expected_text); CHECK(parse_write_operation(write_operation_value(*create)));
+    CHECK_FALSE(parse_write_request(write_options(path, "new"), true));
+    CHECK_FALSE(parse_write_request(write_options(path, "new", "old"), false));
+    CHECK_FALSE(parse_write_request(write_options(path, std::string(1, '\xff')), false));
+    CHECK_FALSE(parse_write_request(write_options(path, "new", std::string(1, '\xff')), true));
+    CHECK_FALSE(parse_write_request(write_options(path, std::string(kMaxReadBytes, 'x'), "x"), true));
+    auto unknown = write_options(path, "new"); unknown.as_object()->set("overwrite", true);
+    CHECK_FALSE(parse_write_request(unknown, false));
+    unknown = write_options(path, "new"); unknown.as_object()->set("timeout_ms", 0);
+    CHECK_FALSE(parse_write_request(unknown, false));
+    CHECK_FALSE(parse_write_operation(json::Object{}));
+    auto descriptor = write_operation_value(*create); descriptor.as_object()->set("replace", true);
+    CHECK_FALSE(parse_write_operation(descriptor));
+    CHECK_FALSE(valid_write_result(json::Object{}));
+    CHECK(valid_write_result(write_error("io", "error")));
+    CHECK(valid_write_result(write_error("timeout", "error", "unknown")));
+    CHECK_FALSE(valid_write_result(write_error("io", "error", "invalid")));
+}
+
+TEST_CASE("plugin file IO: write continuations reject malformed replies and can chain reads and writes") {
+    VM vm(R"(b3ed.register_command('test',function(ctx,args)
+        b3ed.start_task({id='write'},function()
+            local created=b3ed.create_text_file({path=args.path,text='old'})
+            assert(created.ok and created.publication=='complete')
+            local replaced=b3ed.replace_text_file({path=args.path,text='new',expected_text='old'})
+            assert(replaced.ok)
+            local read=b3ed.read_text_file({path=args.path})
+            assert(read.ok and read.text=='new');b3ed.task_sleep(1);return true
+        end,function(original,result) assert(result.ok);b3ed.status('written') end)
+    end))");
+    json::Object args; args.set("path", fs::to_utf8(vm.dir.path() / "file"));
+    const auto token = vm.start(args);
+    auto waiting = vm.call("task_step", json::Object{}, token);
+    REQUIRE(waiting.find("task_write_file")); CHECK(parse_write_operation(*waiting.find("task_write_file")));
+    CHECK_FALSE(vm.call("task_step", json::Object{}, token).find("ok")->as_bool().value_or(true));
+    const auto bad = read_error("io", "missing publication");
+    CHECK_FALSE(vm.call("task_step", json::Object{}, token, &bad).find("ok")->as_bool().value_or(true));
+    const auto reply = json::parse(R"({"ok":true,"publication":"complete"})"); REQUIRE(reply);
+    waiting = vm.call("task_step", json::Object{}, token, &*reply); REQUIRE(waiting.find("task_write_file"));
+    CHECK(parse_write_operation(*waiting.find("task_write_file"))->expected_text == "old");
+    waiting = vm.call("task_step", json::Object{}, token, &*reply); REQUIRE(waiting.find("task_read_file"));
+    const auto text = json::parse(R"({"ok":true,"text":"new"})"); REQUIRE(text);
+    waiting = vm.call("task_step", json::Object{}, token, &*text); CHECK(*parse_task_wait(waiting) == 1ms);
+    const auto done = plan_effects(vm.call("task_step", json::Object{}, token), "snapshot"); REQUIRE(done);
+    CHECK(done->status == "written");
+    CHECK_FALSE(vm.call("task_step", json::Object{}, token, &*reply).find("ok")->as_bool().value_or(true));
+}
+
+TEST_CASE("plugin file IO: writes reject invocation context, invalid arguments and non-yieldable calls") {
+    VM vm(R"(
+        assert(not pcall(b3ed.create_text_file,{path='/tmp/file',text='x'}))
+        b3ed.register_command('test',function()
+            assert(not pcall(b3ed.replace_text_file,{path='/tmp/file',text='x',expected_text='y'}))
+            b3ed.start_task({id='write'},function()
+                assert(not pcall(b3ed.create_text_file,{path='relative',text='x'}))
+                assert(not pcall(b3ed.replace_text_file,{path='/tmp/file',text='x'}))
+                assert(not pcall(function() string.gsub('x','x',function()
+                    b3ed.create_text_file({path='/tmp/file',text='x'});return 'x'
+                end) end))
+                return true
+            end,function(original,result) assert(result.ok);b3ed.status('caught') end)
+        end)
+    )");
+    const auto token = vm.start(json::Object{});
+    const auto done = plan_effects(vm.call("task_step", json::Object{}, token), "snapshot"); REQUIRE(done);
+    CHECK(done->status == "caught");
+}
+
+TEST_CASE("plugin file IO: continuations cannot combine writes, reads and timers") {
+    json::Object value; value.set("ok", true); value.set("task_pending", true); value.set("effects", json::Array{});
+    value.set("task_write_file", json::Object{}); CHECK(parse_task_wait(value));
+    value.set("task_wait_ms", 1); CHECK_FALSE(parse_task_wait(value));
+    value.erase("task_wait_ms"); value.set("task_read_file", json::Object{}); CHECK_FALSE(parse_task_wait(value));
+}
+
+TEST_CASE("plugin file IO: service creates and replaces external files while errors preserve its VM") {
+    Loader loader;
+    const auto path = loader.dir.path() / "written é.txt";
+    const auto submit = [&](bool replace, std::string text, std::optional<std::string> expected = std::nullopt) {
+        json::Object args; args.set("write", replace ? "replace" : "create"); args.set("options", write_options(path, std::move(text), std::move(expected)));
+        REQUIRE(loader.service->command("files", "test", context(), std::move(args)));
+    };
+    submit(false, "old é🙂"); loader.wait_status("write:complete"); CHECK(*fs::read_file(path) == "old é🙂");
+    submit(false, "wrong"); loader.wait_status("io_error:exists"); CHECK(*fs::read_file(path) == "old é🙂");
+    submit(true, "wrong", "stale"); loader.wait_status("io_error:conflict"); CHECK(*fs::read_file(path) == "old é🙂");
+    submit(true, "new\r\n", "old é🙂"); loader.wait_status("write:complete"); CHECK(*fs::read_file(path) == "new\r\n");
+    loader.probe("probe:4");
+    for (const auto& update : loader.updates) CHECK_FALSE(update.stopped);
+}
+
+TEST_CASE("plugin file IO: delayed writes are cancelled by task and document lifecycle without side effects") {
+    for (const auto* mode : {"cancel", "all", "edit", "close", "reload", "shutdown"}) {
+        INFO(std::string(mode));
+        Loader loader;
+        const auto path = loader.dir.path() / "output";
+        json::Object args; args.set("write", "create"); args.set("delay", true); args.set("options", write_options(path, "stale"));
+        REQUIRE(loader.service->command("files", "test", context(), std::move(args)));
+        REQUIRE(wait_until([&] {
+            bool started = false;
+            json::Object probe; probe.set("mode", "probe");
+            REQUIRE(loader.service->command("files", "test", context(), std::move(probe)));
+            REQUIRE(loader.wait([&](const auto& update) {
+                const auto text = status(update); started = text == "probe:1";
+                return text.starts_with("probe:");
+            }));
+            return started;
+        }));
+        if (std::string_view(mode) == "cancel") {
+            json::Object cancel; cancel.set("mode", "cancel");
+            REQUIRE(loader.service->command("files", "test", context(), std::move(cancel)));
+        } else if (std::string_view(mode) == "all") loader.service->cancel_tasks();
+        else if (std::string_view(mode) == "edit") loader.service->invalidate_document(1, 1);
+        else if (std::string_view(mode) == "close") loader.service->invalidate_document(1);
+        else if (std::string_view(mode) == "reload") loader.reload();
+        else loader.service.reset();
+        std::this_thread::sleep_for(1100ms);
+        CHECK_FALSE(std::filesystem::exists(path));
+        if (loader.service) {
+            loader.probe(std::string_view(mode) == "reload" ? "probe:0" : "probe:1", std::string_view(mode) == "edit" ? 1 : 0);
+            for (const auto& update : loader.updates) CHECK(status(update) != "write:complete");
+        }
+    }
+}
+
+TEST_CASE("plugin file IO: large escaped payloads survive the Lua write protocol") {
+    VM vm(R"(b3ed.register_command('test',function(ctx,args)
+        b3ed.start_task({id='write'},function()
+            local r=b3ed.create_text_file({path=args.path,text=string.rep('\0',1048000)})
+            assert(r.ok);return r
+        end,function(original,result) assert(result.ok);b3ed.status(result.value.publication) end)
+    end))");
+    json::Object args; args.set("path", fs::to_utf8(vm.dir.path() / "file"));
+    const auto token = vm.start(args);
+    const auto waiting = vm.call("task_step", json::Object{}, token); REQUIRE(waiting.find("task_write_file"));
+    const auto request = parse_write_operation(*waiting.find("task_write_file")); REQUIRE(request);
+    CHECK(request->text == std::string(1048000, '\0'));
+    auto writer = FileWrite::start(*request, nullptr); REQUIRE(writer);
+    REQUIRE(wait_until([&] { return (*writer)->ready(); }));
+    const auto result = (*writer)->take(); REQUIRE(valid_write_result(result));
+    CHECK(*fs::read_file(request->path) == request->text);
+    const auto done = plan_effects(vm.call("task_step", json::Object{}, token, &result), "snapshot"); REQUIRE(done);
+    CHECK(done->status == "complete");
+    Loader loader;
+    const auto path = loader.dir.path() / "large";
+    json::Object command; command.set("write", "create"); command.set("options", write_options(path, request->text));
+    REQUIRE(loader.service->command("files", "test", context(), std::move(command)));
+    loader.wait_status("write:complete"); CHECK(*fs::read_file(path) == request->text);
+}
+
+TEST_CASE("plugin file IO: host framing preserves bounded lines and a final request without newline") {
+    test::TempDir dir;
+    { std::ofstream(dir.path() / "main.lua") << "b3ed.register_command('test',function() end)"; }
+    const auto executable = fs::executable_path(); REQUIRE(executable);
+    const platform::ProcessOptions process{.argv = {fs::to_utf8(*executable), "--plugin-host"}};
+    json::Object activation; activation.set("wire_version", 1); activation.set("method", "activate");
+    activation.set("manifest", kManifest); activation.set("root", fs::to_utf8(dir.path()));
+    const auto request = json::write(activation, {.indent = 0});
+    const auto final = platform::run_process(process, request); REQUIRE(final);
+    CHECK(final->exit_code == 0); REQUIRE(json::parse(final->out));
+    CHECK(json::parse(final->out)->find("ok")->as_bool() == true);
+    auto full = request; full.resize(kWireLimit, ' ');
+    const auto exact = platform::run_process(process, full + '\n'); REQUIRE(exact);
+    CHECK(exact->exit_code == 0); CHECK_FALSE(exact->out.empty());
+    const auto overflow = platform::run_process(process, full + " \n"); REQUIRE(overflow);
+    CHECK(overflow->exit_code == 2); CHECK(overflow->out.empty());
+    const auto empty = platform::run_process(process); REQUIRE(empty);
+    CHECK(empty->exit_code == 0); CHECK(empty->out.empty());
+}
+
+TEST_CASE("plugin file IO: cancelling a writer after staging removes its temporary file without joining") {
+    test::TempDir dir;
+    const auto path = dir.path() / "file"; { std::ofstream(path) << "original"; }
+    auto gate = std::make_shared<WriteGate>(); ReleaseWriteGate release{gate};
+    auto wakes = std::make_shared<std::atomic<int>>(0);
+    const auto request = parse_write_request(write_options(path, "new", "original"), true); REQUIRE(request);
+    auto calls = std::make_shared<int>(0);
+    auto writer = FileWrite::start(*request, [wakes] { ++*wakes; }, [gate, calls] {
+        if (++*calls == 4) gate->wait();
+        return false;
+    }); REQUIRE(writer);
+    REQUIRE(wait_until([&] { return gate->entered.load() == 1; }));
+    CHECK(*fs::read_file(path) == "original");
+    CHECK(std::distance(std::filesystem::directory_iterator(dir.path()), std::filesystem::directory_iterator{}) == 2);
+    const auto parallel = fs::write_file_checked(path, "parallel", std::string("original"), {});
+    REQUIRE(parallel.error); CHECK(parallel.error->code == fs::kErrorConflict); CHECK_FALSE(parallel.published);
+    const auto before = std::chrono::steady_clock::now(); writer->reset();
+    CHECK(std::chrono::steady_clock::now() - before < 1s);
+    gate->open(); REQUIRE(wait_until([&] { return wakes->load() == 1; }));
+    CHECK(*fs::read_file(path) == "original");
+    CHECK(std::distance(std::filesystem::directory_iterator(dir.path()), std::filesystem::directory_iterator{}) == 1);
+}
+
+TEST_CASE("plugin file IO: write timeout reports unknown until the blocked operation has finished cleanup") {
+    test::TempDir dir;
+    const auto path = dir.path() / "file";
+    auto gate = std::make_shared<WriteGate>(); ReleaseWriteGate release{gate};
+    auto wakes = std::make_shared<std::atomic<int>>(0);
+    auto request = parse_write_request(write_options(path, "new"), false); REQUIRE(request); request->timeout = 50ms;
+    auto writer = FileWrite::start(*request, [wakes] { ++*wakes; }, [gate] { gate->wait(); return false; }); REQUIRE(writer);
+    REQUIRE(wait_until([&] { return gate->entered.load() == 1; }));
+    REQUIRE(wait_until([&] { return (*writer)->ready(); }));
+    const auto timeout = (*writer)->take(); CHECK(error_code(timeout) == "timeout");
+    CHECK(*timeout.find("publication")->as_string() == "unknown");
+    gate->open(); REQUIRE(wait_until([&] { return wakes->load() == 1; }));
+    const auto settled = (*writer)->take(); CHECK(error_code(settled) == "timeout");
+    CHECK(*settled.find("publication")->as_string() == "none"); CHECK_FALSE(std::filesystem::exists(path));
+}
+
+TEST_CASE("plugin file IO: cancelled writers retain capacity until their workers actually finish") {
+    test::TempDir dir;
+    auto gate = std::make_shared<WriteGate>(); ReleaseWriteGate release{gate};
+    auto wakes = std::make_shared<std::atomic<int>>(0);
+    const auto request = parse_write_request(write_options(dir.path() / "file", "new"), false); REQUIRE(request);
+    std::vector<std::shared_ptr<FileWrite>> writers;
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (writers.size() < FileWrite::kLimit && std::chrono::steady_clock::now() < deadline) {
+        auto writer = FileWrite::start(*request, [wakes] { ++*wakes; }, [gate] { gate->wait(); return false; });
+        if (writer) writers.push_back(std::move(*writer)); else std::this_thread::sleep_for(5ms);
+    }
+    REQUIRE(writers.size() == FileWrite::kLimit);
+    CHECK_FALSE(FileWrite::start(*request, nullptr));
+    writers.clear(); CHECK_FALSE(FileWrite::start(*request, nullptr));
+    gate->open(); REQUIRE(wait_until([&] { return wakes->load() == static_cast<int>(FileWrite::kLimit); }));
+    CHECK_FALSE(std::filesystem::exists(dir.path() / "file"));
+    auto writer = FileWrite::start(*request, [wakes] { ++*wakes; }); REQUIRE(writer);
+    REQUIRE(wait_until([&] { return (*writer)->ready(); })); CHECK((*writer)->take().find("ok")->as_bool() == true);
+}
 }
 
 TEST_CASE("plugin file IO: explicit path bases and options are validated without filesystem access") {

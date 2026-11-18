@@ -269,6 +269,51 @@ Status AtomicFile::commit() {
     return {};
 }
 
+Status AtomicFile::commit_checked(bool create_only, const std::function<Status()>& check, bool& published) {
+    published = false;
+    if (!handle_) return Error{ERROR_INVALID_HANDLE, "AtomicFile is not open"};
+    if (!::FlushFileBuffers(as_handle(handle_))) return win_error(::GetLastError(), "cannot flush", temp_);
+    if (!::CloseHandle(as_handle(std::exchange(handle_, nullptr))))
+        return win_error(::GetLastError(), "cannot close", temp_);
+    if (const auto ready = check(); !ready) return ready;
+    if (create_only) {
+        if (!::MoveFileExW(temp_.c_str(), target_.c_str(), MOVEFILE_WRITE_THROUGH)) {
+            const auto error = ::GetLastError();
+            if (error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS)
+                return Error{kErrorExists, "File already exists"};
+            return win_error(error, "cannot create", target_);
+        }
+    } else {
+        // ReplaceFileW может переместить оригинал и затем вернуть ошибку. Сохраняем
+        // backup: даже при ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 прежний текст не исчезнет.
+        // Имя резервируем эксклюзивно, чтобы не перезаписать чужой backup.
+        auto backup = temp_; backup += L".original";
+        const HANDLE reserved = ::CreateFileW(backup.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (reserved == INVALID_HANDLE_VALUE) return win_error(::GetLastError(), "cannot reserve backup", backup);
+        ::CloseHandle(reserved);
+        if (const auto ready = check(); !ready) { ::DeleteFileW(backup.c_str()); return ready; }
+        if (!::ReplaceFileW(target_.c_str(), temp_.c_str(), backup.c_str(),
+            REPLACEFILE_IGNORE_MERGE_ERRORS | REPLACEFILE_IGNORE_ACL_ERRORS, nullptr, nullptr)) {
+            const auto error = ::GetLastError();
+            if (error == ERROR_UNABLE_TO_MOVE_REPLACEMENT || error == ERROR_UNABLE_TO_MOVE_REPLACEMENT_2)
+                return Error{kErrorPublicationUnknown, std::format("Replacement state is unknown ({}); inspect '{}' and backup '{}'",
+                    error, to_utf8(target_), to_utf8(backup))};
+            ::DeleteFileW(backup.c_str());
+            if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
+                return Error{kErrorConflict, "File disappeared before replacement"};
+            return win_error(error, "cannot replace", target_);
+        }
+        published = true;
+        temp_.clear();
+        if (!::DeleteFileW(backup.c_str())) return win_error(::GetLastError(), "cannot remove backup", backup);
+        return {};
+    }
+    published = true;
+    temp_.clear();
+    return {};
+}
+
 // ---------------------------------------------------------------- FileLock
 
 Result<FileLock> FileLock::try_lock(const stdfs::path& path) {

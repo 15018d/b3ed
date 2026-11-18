@@ -21,6 +21,7 @@
 namespace b3ed::plugins {
 class HostSession;
 class FileRead;
+class FileWrite;
 class ReadWake;
 struct CancellationState {
     std::atomic<bool> cancelled{false};
@@ -82,6 +83,7 @@ private:
         std::shared_ptr<CancellationState> task;
         TaskSchedule schedule;
         std::shared_ptr<FileRead> read;
+        std::shared_ptr<FileWrite> write;
         std::string task_error;
     };
     struct Change { Job job; std::chrono::steady_clock::time_point due; };

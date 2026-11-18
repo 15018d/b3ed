@@ -18,6 +18,7 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -56,6 +57,11 @@ public:
 
     Status write(std::string_view data);
     Status commit();
+    // Проверка после flush/close, непосредственно перед публикацией. create_only
+    // публикует без перезаписи; иначе цель обязана существовать. published остаётся
+    // true и при ошибке синхронизации каталога после успешной публикации.
+    // kErrorPublicationUnknown требует отдельной проверки цели/backup.
+    Status commit_checked(bool create_only, const std::function<Status()>& check, bool& published);
 
     // Куда в итоге будут записаны данные (после разрешения символьных ссылок).
     const std::filesystem::path& target() const noexcept { return target_; }
@@ -72,6 +78,19 @@ private:
     int fd_ = -1;
 #endif
 };
+
+inline constexpr int kErrorConflict = -7;
+inline constexpr int kErrorWriteCancelled = -8;
+inline constexpr int kErrorPublicationUnknown = -9;
+struct WriteOutcome {
+    bool published = false;
+    std::optional<Error> error;
+};
+// Только фоновый вызов. expected отсутствует для создания; для замены обязателен
+// точный исходный текст. Последняя компонента не может быть символьной ссылкой.
+// Проверка версии перед rename не является CAS относительно сторонних писателей.
+WriteOutcome write_file_checked(const std::filesystem::path& path, std::string_view text,
+    const std::optional<std::string>& expected, const std::function<bool()>& cancelled);
 
 // Каталог пользовательской конфигурации b3ed (не создаётся):
 // Linux — $XDG_CONFIG_HOME/b3ed или ~/.config/b3ed; Windows — %APPDATA%\b3ed.

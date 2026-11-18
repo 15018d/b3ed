@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 The b3ed Authors
-# Чтение файлов Lua-задачами: UTF-8, исходный документ, ошибки, отмена и повтор.
+# Файловый I/O Lua-задач: UTF-8, создание/замена, конфликты, исходный документ и отмена.
 set -euo pipefail
 if [[ -z "${B3ED_E2E_IN_XVFB:-}" ]]; then
     export B3ED_E2E_IN_XVFB=1
@@ -32,7 +32,7 @@ cat > "$CFG/settings.json" <<'JSON'
 JSON
 cat > "$CFG/plugins/files/plugin.json" <<'JSON'
 {"api_version":1,"id":"files","name":"Files","entry":"main.lua","commands":[
- {"name":"read","title":"Read"},{"name":"probe","title":"Probe"}]}
+ {"name":"read","title":"Read"},{"name":"write","title":"Write"},{"name":"probe","title":"Probe"}]}
 JSON
 python3 - "$WORK" "$CFG/plugins/files/main.lua" <<'PY'
 import json,sys
@@ -40,6 +40,8 @@ from pathlib import Path
 Path(sys.argv[2]).write_text('local base='+json.dumps(sys.argv[1])+'''\n
 local api=require('b3ed')
 local n=0
+local writes=0
+local write_ready=false
 api.register_command('read',function(ctx,args)
     api.start_task({id='read'},function(original)
         n=n+1
@@ -56,7 +58,34 @@ api.register_command('read',function(ctx,args)
         api.log('imported|'..original.buffer)
     end)
 end)
-api.register_command('probe',function() api.log('alive|'..n) end)
+api.register_command('write',function(ctx,args)
+    write_ready=false
+    api.start_task({id='write'},function(original)
+        writes=writes+1
+        local serial=writes
+        local options={path='export é.txt',base=base,text=original.text}
+        if args.replace then
+            local before=api.read_text_file({path=options.path,base=base})
+            if not before.ok then return {serial=serial,result=before} end
+            options.expected_text=args.expected or before.text
+        end
+        write_ready=true
+        if args.delay then api.task_sleep(1200) end
+        local result
+        if args.replace then result=api.replace_text_file(options)
+        else result=api.create_text_file(options) end
+        return {serial=serial,result=result}
+    end,function(original,answer)
+        if not answer.ok then api.log('work_error|'..answer.error);return end
+        local value=answer.value
+        if value.result.ok then api.log('written|'..value.serial..'|'..value.result.publication)
+        else api.log('write_error|'..value.serial..'|'..value.result.error.code) end
+    end)
+end)
+api.register_command('probe',function()
+    api.log('alive|'..n)
+    api.log('write_state|'..writes..'|'..tostring(write_ready))
+end)
 ''')
 PY
 cat > "$CFG/keybindings.json" <<'JSON'
@@ -67,7 +96,12 @@ cat > "$CFG/keybindings.json" <<'JSON'
  {"keys":["f10"],"command":"plugin.files.read","args":{"file":"missing"}},
  {"keys":["f11"],"command":"plugin.files.read","args":{"file":"invalid.txt"}},
  {"keys":["f12"],"command":"plugin.files.read","args":{"limit":1}},
- {"keys":["ctrl+alt+c"],"command":"plugins.cancel_tasks"}]
+ {"keys":["ctrl+alt+c"],"command":"plugins.cancel_tasks"},
+ {"keys":["ctrl+alt+w"],"command":"plugin.files.write"},
+ {"keys":["ctrl+alt+r"],"command":"plugin.files.write","args":{"replace":true}},
+ {"keys":["ctrl+alt+e"],"command":"plugin.files.write","args":{"replace":true,"expected":"stale"}},
+ {"keys":["ctrl+alt+d"],"command":"plugin.files.write","args":{"delay":true}},
+ {"keys":["ctrl+alt+f"],"command":"plugin.files.write","args":{"replace":true,"delay":true}}]
 JSON
 keys() { python3 "$HERE/xkeys.py" "$@"; }
 wait_log() {
@@ -79,6 +113,13 @@ while sys.argv[2] not in p.read_text():
     assert time.monotonic()<deadline,sys.argv[2]
     time.sleep(0.02)
 PY
+}
+wait_write_ready() {
+    for _ in {1..50}; do
+        keys F7 sleep:0.05
+        if rg -q 'write_state\|1\|true' "$LOG"; then return; fi
+    done
+    echo 'FAIL: write did not reach its cancellable wait'; return 1
 }
 expect() {
     python3 - "$WORK/$1.txt" "$2" <<'PY'
@@ -96,6 +137,7 @@ check() {
     printf 'other\n' > "$WORK/b.txt"
     printf 'Привет é🙂\n' > "$WORK/import é.txt"
     printf '\xff' > "$WORK/invalid.txt"
+    rm -f "$WORK/export é.txt"
     "$B3ED" --no-session "$WORK/b.txt" "$WORK/a.txt" > "$LOG" 2>&1 &
     LIVE_PID=$!
     sleep "${B3ED_E2E_STARTUP:-3}"
@@ -156,6 +198,55 @@ check() {
             wait_log 'alive|0'
             expect a $'base\n'
             ;;
+        writes_create_replace_errors)
+            keys ctrl+alt+w
+            wait_log 'written|1|complete'
+            expect 'export é' $'base\n'
+            keys ctrl+alt+w
+            wait_log 'write_error|2|exists'
+            keys ctrl+alt+e
+            wait_log 'write_error|3|conflict'
+            keys ctrl+alt+r
+            wait_log 'written|4|complete'
+            expect 'export é' $'base\n'
+            expect a $'base\n'
+            ;;
+        writes_original_document_and_focus)
+            keys ctrl+alt+d ctrl+Tab ctrl+End text:P
+            wait_log 'written|1|complete'
+            keys F5 sleep:0.2
+            expect 'export é' $'base\n'
+            expect a $'base\n'
+            expect b $'other\nP'
+            ;;
+        writes_external_conflict)
+            printf 'old\n' > "$WORK/export é.txt"
+            keys ctrl+alt+f
+            wait_write_ready
+            python3 - "$WORK/export é.txt" <<'PY'
+from pathlib import Path
+import os,sys
+p=Path(sys.argv[1]); stamp=p.stat(); p.write_text('external\n')
+os.utime(p,ns=(stamp.st_atime_ns,stamp.st_mtime_ns))
+PY
+            wait_log 'write_error|1|conflict'
+            expect 'export é' $'external\n'
+            ;;
+        writes_edit_cancels|writes_close_cancels|writes_cancel_all|writes_reload)
+            keys ctrl+alt+d
+            wait_write_ready
+            case "$name" in
+                writes_edit_cancels) keys ctrl+End text:X F5 ;;
+                writes_close_cancels) keys ctrl+w ;;
+                writes_cancel_all) keys ctrl+alt+c ;;
+                writes_reload) keys F4 ;;
+            esac
+            keys sleep:1.5 F7
+            wait_log 'alive|'
+            if [[ -e "$WORK/export é.txt" ]] || rg -q 'files: written\|' "$LOG"; then
+                echo "FAIL $name: cancelled write was published"; return 1
+            fi
+            ;;
     esac
     if [[ "$name" == files_edit_cancels || "$name" == files_close_cancels || "$name" == files_cancel_all || "$name" == files_reload ]]; then
         if rg -q 'files: imported\|' "$LOG"; then echo "FAIL $name: stale read applied"; return 1; fi
@@ -169,6 +260,8 @@ check() {
     echo "ok   $name"
 }
 for name in files_import_and_undo files_original_document_and_focus files_multiple_reads files_errors_preserve_host \
-            files_edit_cancels files_close_cancels files_cancel_all files_reload; do
+            files_edit_cancels files_close_cancels files_cancel_all files_reload \
+            writes_create_replace_errors writes_original_document_and_focus writes_external_conflict \
+            writes_edit_cancels writes_close_cancels writes_cancel_all writes_reload; do
     check "$name"
 done

@@ -451,7 +451,12 @@ void write_string(std::string& out, std::string_view s) {
             case '\f': out += "\\f"; break;
             default:
                 if (c < 0x20) {
-                    out += std::format("\\u{:04x}", c);
+                    // Управляющие байты часто встречаются в файловом IPC (NUL).
+                    // Не запускаем общий форматтер для каждого байта большого текста.
+                    static constexpr std::string_view kHex = "0123456789abcdef";
+                    out += "\\u00";
+                    out.push_back(kHex[c >> 4U]);
+                    out.push_back(kHex[c & 0xFU]);
                 } else {
                     out.push_back(ch);  // UTF-8 как есть
                 }

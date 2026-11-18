@@ -120,6 +120,9 @@ TEST_CASE("json: write and roundtrip") {
     o.set("double", 2.0);
     o.set("big", 1e300);
     o.set("text", "кавычки \" и \\ и \n и \x01");
+    std::string controls;
+    for (char value = 0; value < 32; ++value) controls.push_back(value);
+    o.set("controls", controls);
     o.set("list", json::Array{true, nullptr, json::Array{}, json::Object{}});
     const Value v(std::move(o));
 

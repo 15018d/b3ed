@@ -1,0 +1,10 @@
+{
+    "api_version": 1,
+    "id": "file_writer",
+    "name": "File Writer",
+    "entry": "main.lua",
+    "commands": [
+        {"name": "create", "title": "Export Snapshot to New File"},
+        {"name": "replace", "title": "Replace Export from Disk"}
+    ]
+}

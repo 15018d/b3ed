@@ -12,6 +12,7 @@
 #include "plugins/effects.hpp"
 #include "plugins/settings.hpp"
 #include "plugins/file_io.hpp"
+#include "plugins/file_write.hpp"
 
 namespace b3ed::plugins {
 namespace {
@@ -269,7 +270,11 @@ bool Service::next_job(const std::stop_token& stop, Job& job) {
         if (queue) {
             job = std::move(queue->front()); queue->pop_front(); active_task_ = job.task; return true;
         }
-        const auto runnable = std::ranges::find_if(tasks_, [&](const auto& task) { return task.read ? task.read->ready() : task.schedule.runnable(now); });
+        const auto runnable = std::ranges::find_if(tasks_, [&](const auto& task) {
+            if (task.read) return task.read->ready();
+            if (task.write) return task.write->ready();
+            return task.schedule.runnable(now);
+        });
         if (runnable != tasks_.end()) {
             job = std::move(*runnable); tasks_.erase(runnable); active_task_ = job.task; return true;
         }
@@ -279,6 +284,7 @@ bool Service::next_job(const std::stop_token& stop, Job& job) {
         for (const auto& task : tasks_) {
             if (!due || task.schedule.wake_at() < *due) due = task.schedule.wake_at();
             if (task.read && (!due || task.read->deadline() < *due)) due = task.read->deadline();
+            if (task.write && (!due || task.write->deadline() < *due)) due = task.write->deadline();
         }
         if (due) condition_.wait_until(lock, stop, *due, [&] { return wake_serial_ != serial; });
         else condition_.wait(lock, stop, [&] { return wake_serial_ != serial; });
@@ -340,6 +346,7 @@ void Service::process_tasks(const Job& source, const json::Value& result, const 
         Job task = source; task.method = "task_step"; task.name = operation.id; task.token = operation.token;
         task.depth = source.depth + 1; task.schedule = TaskSchedule{};
         task.read.reset();
+        task.write.reset();
         task.context.text.reset(); task.task = std::make_shared<CancellationState>();
         task.args = json::Object{};
         bool admitted = false;
@@ -375,6 +382,10 @@ void Service::process_callback(Job job, const std::stop_token& stop) {
     if (job.read) {
         if (job.method == "task_step") request.set("io_result", job.read->take());
         job.read.reset();
+    }
+    if (job.write) {
+        if (job.method == "task_step") request.set("io_result", job.write->take());
+        job.write.reset();
     }
     if (job.method == "task_step" && !job.args.is_null() && job.args.find("io_result")) {
         request.set("io_result", *job.args.find("io_result"));
@@ -413,6 +424,31 @@ void Service::process_callback(Job job, const std::stop_token& stop) {
                         job.schedule.suspend();
                     } else {
                         json::Object failed; failed.set("io_result", read_error("worker_failed", read.error().message));
+                        job.args = std::move(failed);
+                        job.schedule.defer(std::chrono::steady_clock::now(), std::chrono::milliseconds{0});
+                    }
+                } else if (const auto* write_options = result->find("task_write_file")) {
+                    const auto write_request = parse_write_operation(*write_options);
+                    if (!write_request) {
+                        session->second->disable();
+                        {
+                            const std::scoped_lock lock(mutex_);
+                            std::erase_if(tasks_, [&](const auto& task) { return task.plugin == job.plugin; });
+                        }
+                        auto invalid = update_for(job, job.plugin); invalid.stopped = true;
+                        invalid.result = error_result(write_request.error().message); publish(std::move(invalid)); return;
+                    }
+                    auto schedule = job.schedule; schedule.suspend();
+                    auto write = FileWrite::start(*write_request, [signal = read_wake_] { signal->notify(); },
+                        [document = job.document, task = job.task, stop, schedule] {
+                            return invalid(document) || invalid(task) || stop.stop_requested() ||
+                                schedule.expired(std::chrono::steady_clock::now());
+                        });
+                    if (write) {
+                        job.write = std::move(*write);
+                        job.schedule = schedule;
+                    } else {
+                        json::Object failed; failed.set("io_result", write_error("worker_failed", write.error().message));
                         job.args = std::move(failed);
                         job.schedule.defer(std::chrono::steady_clock::now(), std::chrono::milliseconds{0});
                     }

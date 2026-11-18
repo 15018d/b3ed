@@ -33,6 +33,110 @@ std::size_t count_entries(const stdfs::path& dir) {
 
 }  // namespace
 
+TEST_CASE("fs: checked creation publishes full bytes without overwriting any existing entry") {
+    test::TempDir dir;
+    const auto path = dir.path() / "create.txt";
+    const std::string text("é\r\n\0end", 8);
+    const auto result = fs::write_file_checked(path, text, std::nullopt, {});
+    REQUIRE_FALSE(result.error); CHECK(result.published); CHECK(*fs::read_file(path) == text);
+    const auto repeated = fs::write_file_checked(path, "other", std::nullopt, {});
+    REQUIRE(repeated.error); CHECK(repeated.error->code == fs::kErrorExists); CHECK_FALSE(repeated.published);
+    CHECK(*fs::read_file(path) == text);
+    const auto empty = fs::write_file_checked(dir.path() / "empty", "", std::nullopt, {});
+    CHECK_FALSE(empty.error); CHECK(empty.published);
+    CHECK(count_entries(dir.path()) == 2);
+}
+
+TEST_CASE("fs: checked replacement requires exact existing contents and cleans temporary files") {
+    test::TempDir dir;
+    const auto path = dir.path() / "replace.txt";
+    { std::ofstream(path) << "original"; }
+    const auto conflict = fs::write_file_checked(path, "new", std::string("wrong"), {});
+    REQUIRE(conflict.error); CHECK(conflict.error->code == fs::kErrorConflict); CHECK_FALSE(conflict.published);
+    const auto changed = fs::write_file_checked(path, "new é🙂", std::string("original"), {});
+    CHECK_FALSE(changed.error); CHECK(changed.published); CHECK(*fs::read_file(path) == "new é🙂");
+    const auto emptied = fs::write_file_checked(path, "", std::string("new é🙂"), {});
+    CHECK_FALSE(emptied.error); CHECK(emptied.published); CHECK(fs::read_file(path)->empty());
+    const auto missing = fs::write_file_checked(dir.path() / "missing", "new", std::string(""), {});
+    REQUIRE(missing.error); CHECK(missing.error->code == fs::kErrorConflict);
+    CHECK(count_entries(dir.path()) == 1);
+}
+
+TEST_CASE("fs: cancellation at each write stage preserves the original and removes staging files") {
+    for (const bool replace : {false, true}) {
+        for (int stop_at = 1; stop_at <= 5; ++stop_at) {
+            CAPTURE(replace); CAPTURE(stop_at);
+            test::TempDir dir;
+            const auto path = dir.path() / "cancel.txt";
+            if (replace) { std::ofstream(path) << "original"; }
+            int checks = 0;
+            const auto result = fs::write_file_checked(path, std::string(65537, 'x'),
+                replace ? std::optional<std::string>{"original"} : std::nullopt, [&] { return ++checks == stop_at; });
+            REQUIRE(result.error); CHECK(result.error->code == fs::kErrorWriteCancelled); CHECK_FALSE(result.published);
+            CHECK(count_entries(dir.path()) == (replace ? 1 : 0));
+            if (replace) CHECK(*fs::read_file(path) == "original");
+        }
+    }
+}
+
+TEST_CASE("fs: publication independently enforces create-only and existing-only semantics") {
+    test::TempDir dir;
+    const auto path = dir.path() / "race";
+    auto create = fs::AtomicFile::create(path); REQUIRE(create); REQUIRE(create->write("ours"));
+    bool published = false;
+    const auto occupied = create->commit_checked(true, [&]() -> Status { std::ofstream(path) << "theirs"; return {}; }, published);
+    REQUIRE_FALSE(occupied); CHECK(occupied.error().code == fs::kErrorExists); CHECK_FALSE(published);
+    CHECK(*fs::read_file(path) == "theirs");
+    auto replace = fs::AtomicFile::create(path); REQUIRE(replace); REQUIRE(replace->write("ours"));
+    const auto vanished = replace->commit_checked(false, [&]() -> Status { std::filesystem::remove(path); return {}; }, published);
+    REQUIRE_FALSE(vanished); CHECK(vanished.error().code == fs::kErrorConflict); CHECK_FALSE(published);
+    CHECK_FALSE(std::filesystem::exists(path));
+}
+
+TEST_CASE("fs: checked replacement detects external changes during staging with preserved mtime") {
+    test::TempDir dir;
+    const auto path = dir.path() / "changed";
+    { std::ofstream(path) << "old"; }
+    const auto stamp = std::filesystem::last_write_time(path);
+    int checks = 0;
+    const auto changed = fs::write_file_checked(path, "ours", std::string("old"), [&] {
+        if (++checks == 3) {
+            REQUIRE(fs::write_file_atomic(path, "external"));
+            std::filesystem::last_write_time(path, stamp);
+        }
+        return false;
+    });
+    REQUIRE(changed.error); CHECK(changed.error->code == fs::kErrorConflict); CHECK_FALSE(changed.published);
+    CHECK(*fs::read_file(path) == "external"); CHECK(count_entries(dir.path()) == 1);
+}
+
+#ifndef _WIN32
+TEST_CASE("fs: checked writes reject leaf symlinks and special files while preserving hard links") {
+    test::TempDir dir;
+    const auto path = dir.path() / "file";
+    const auto link = dir.path() / "link";
+    { std::ofstream(path) << "old"; }
+    std::filesystem::create_symlink(path, link);
+    const auto create = fs::write_file_checked(link, "new", std::nullopt, {});
+    REQUIRE(create.error); CHECK(create.error->code == fs::kErrorExists);
+    const auto replace = fs::write_file_checked(link, "new", std::string("old"), {});
+    REQUIRE(replace.error); CHECK(replace.error->code == fs::kErrorConflict);
+    std::filesystem::remove(path);
+    CHECK(fs::write_file_checked(link, "new", std::nullopt, {}).error->code == fs::kErrorExists);
+    CHECK_FALSE(std::filesystem::exists(path));
+    REQUIRE(::mkfifo(path.c_str(), 0600) == 0);
+    CHECK(fs::write_file_checked(path, "new", std::string("old"), {}).error->code == fs::kErrorConflict);
+    std::filesystem::remove(path);
+    { std::ofstream(path) << "old"; }
+    std::filesystem::permissions(path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+    const auto hard = dir.path() / "hard";
+    std::filesystem::create_hard_link(path, hard);
+    CHECK_FALSE(fs::write_file_checked(path, "new", std::string("old"), {}).error);
+    CHECK(*fs::read_file(hard) == "old"); CHECK(*fs::read_file(path) == "new");
+    CHECK(std::filesystem::status(path).permissions() == (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
+}
+#endif
+
 TEST_CASE("fs: bounded reads preserve bytes and enforce exact size limits") {
     test::TempDir dir;
     const auto path = dir.path() / "bounded.txt";

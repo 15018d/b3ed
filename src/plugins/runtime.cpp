@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -23,6 +24,7 @@
 #include "plugins/decorations.hpp"
 #include "plugins/tasks.hpp"
 #include "plugins/file_io.hpp"
+#include "plugins/file_write.hpp"
 #include <limits>
 
 namespace b3ed::plugins {
@@ -79,6 +81,7 @@ struct Runtime::Impl {
         lua_State* thread = nullptr;
         bool started = false;
         std::optional<std::size_t> read_limit;
+        bool write_result = false;
         json::Value context;
     };
     std::map<std::int64_t, Task> tasks;
@@ -90,6 +93,7 @@ struct Runtime::Impl {
     Clock::time_point task_slice;
     std::chrono::milliseconds task_wait{0};
     std::optional<json::Value> task_read;
+    std::optional<json::Value> task_write;
     const json::Value* file_result = nullptr;
     json::Value task_value;
 
@@ -329,7 +333,7 @@ struct Runtime::Impl {
         runtime.push(thread, *runtime.invocation_context);
         lua_setfield(lua, -2, "thread");
         const auto reference = luaL_ref(lua, LUA_REGISTRYINDEX);
-        runtime.tasks.emplace(token, Task{{buffer, *id->as_string()}, reference, thread, false, std::nullopt, *runtime.invocation_context});
+        runtime.tasks.emplace(token, Task{{buffer, *id->as_string()}, reference, thread, false, std::nullopt, false, *runtime.invocation_context});
         runtime.created_tasks.push_back(token);
         return 0;
     }
@@ -374,6 +378,18 @@ struct Runtime::Impl {
         const auto request = parse_read_request(options);
         if (!request) return luaL_error(lua, "%s", request.error().message.c_str());
         runtime.task_read = read_request_value(*request);
+        return lua_yieldk(lua, 0, 0, read_file_continue);
+    }
+    static int write_file(lua_State* lua) {
+        auto& runtime = self(lua);
+        if (!runtime.task_running) return luaL_error(lua, "File write is only available in task work");
+        if (!lua_isyieldable(lua)) return luaL_error(lua, "File write cannot yield across this C call");
+        runtime.conversion_bytes = 0;
+        std::set<const void*> ancestors; std::size_t nodes = 0;
+        const auto options = runtime.json_value(lua, 1, 0, nodes, ancestors);
+        const auto request = parse_write_request(options, lua_toboolean(lua, lua_upvalueindex(1)) != 0);
+        if (!request) return luaL_error(lua, "%s", request.error().message.c_str());
+        runtime.task_write = write_operation_value(*request);
         return lua_yieldk(lua, 0, 0, read_file_continue);
     }
     void release_task(std::int64_t token) {
@@ -439,7 +455,10 @@ struct Runtime::Impl {
         auto* thread = found->second.thread;
         int arguments = found->second.started ? 0 : 1;
         const auto* io_result = request.find("io_result");
-        if (found->second.read_limit) {
+        if (found->second.write_result) {
+            if (!io_result || !valid_write_result(*io_result)) return failure("Missing or invalid file write result");
+            file_result = io_result; arguments = 0; found->second.write_result = false;
+        } else if (found->second.read_limit) {
             if (!io_result || !valid_read_result(*io_result, *found->second.read_limit)) return failure("Missing or invalid file read result");
             file_result = io_result;
             arguments = 0;
@@ -459,6 +478,10 @@ struct Runtime::Impl {
             if (task_read) {
                 found->second.read_limit = static_cast<std::size_t>(task_read->find("max_bytes")->as_integer().value_or(0));
                 result.set("task_read_file", std::move(*task_read));
+            }
+            if (task_write) {
+                found->second.write_result = true;
+                result.set("task_write_file", std::move(*task_write));
             }
             return result;
         }
@@ -563,6 +586,10 @@ struct Runtime::Impl {
         lua_pushcfunction(state, task_yield); lua_setfield(state, -2, "task_yield");
         lua_pushcfunction(state, task_sleep); lua_setfield(state, -2, "task_sleep");
         lua_pushcfunction(state, read_file); lua_setfield(state, -2, "read_text_file");
+        for (const bool replace : {false, true}) {
+            lua_pushboolean(state, replace); lua_pushcclosure(state, write_file, 1);
+            lua_setfield(state, -2, replace ? "replace_text_file" : "create_text_file");
+        }
         for (const bool close : {false, true}) {
             lua_pushboolean(state, close); lua_pushcclosure(state, panel, 1);
             lua_setfield(state, -2, close ? "close_panel" : "show_panel");
@@ -595,6 +622,7 @@ struct Runtime::Impl {
         created_tasks.clear();
         task_wait = std::chrono::milliseconds{0};
         task_read.reset();
+        task_write.reset();
         file_result = nullptr;
         invocation_context = request.find("context");
         deadline = Clock::now() + std::chrono::milliseconds(100);
@@ -657,14 +685,26 @@ int run_host() {
     std::cin.tie(nullptr);
     // Чтение ограничено до выделения строки. Вывод Lua не попадает в канал протокола.
     std::unique_ptr<Runtime> runtime;
+    std::array<char, 65536> input{};
     for (;;) {
         std::string line;
-        char byte = 0;
-        while (std::cin.get(byte) && byte != '\n') {
-            if (line.size() >= kWireLimit) return 2;
-            line.push_back(byte);
+        bool ended = false;
+        for (;;) {
+            // getline(char*, n) читает ограниченный блок до разделителя. В отличие
+            // от get(char&) не создаёт sentry istream для каждого байта JSON.
+            std::cin.getline(input.data(), static_cast<std::streamsize>(input.size()));
+            if (std::cin.bad()) return 2;
+            const bool full = std::cin.fail() && !std::cin.eof();
+            auto count = static_cast<std::size_t>(std::cin.gcount());
+            if (full && count != input.size() - 1) return 2;
+            // gcount включает извлечённый '\n', но не завершающий NUL буфера.
+            if (!std::cin.fail() && !std::cin.eof()) --count;
+            if (count > kWireLimit - line.size()) return 2;
+            line.append(input.data(), count);
+            if (full) { std::cin.clear(std::cin.rdstate() & ~std::ios::failbit); continue; }
+            ended = std::cin.eof(); break;
         }
-        if (!std::cin && line.empty()) return 0;
+        if (ended && line.empty()) return 0;
         const auto request = json::parse(line, {.max_depth = 32});
         json::Value response;
         if (!request || !request->as_object()) return 2;
