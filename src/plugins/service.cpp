@@ -13,6 +13,7 @@
 #include "plugins/settings.hpp"
 #include "plugins/file_io.hpp"
 #include "plugins/file_write.hpp"
+#include "plugins/process_io.hpp"
 
 namespace b3ed::plugins {
 namespace {
@@ -273,6 +274,7 @@ bool Service::next_job(const std::stop_token& stop, Job& job) {
         const auto runnable = std::ranges::find_if(tasks_, [&](const auto& task) {
             if (task.read) return task.read->ready();
             if (task.write) return task.write->ready();
+            if (task.process) return task.process->ready();
             return task.schedule.runnable(now);
         });
         if (runnable != tasks_.end()) {
@@ -285,6 +287,7 @@ bool Service::next_job(const std::stop_token& stop, Job& job) {
             if (!due || task.schedule.wake_at() < *due) due = task.schedule.wake_at();
             if (task.read && (!due || task.read->deadline() < *due)) due = task.read->deadline();
             if (task.write && (!due || task.write->deadline() < *due)) due = task.write->deadline();
+            if (task.process && (!due || task.process->deadline() < *due)) due = task.process->deadline();
         }
         if (due) condition_.wait_until(lock, stop, *due, [&] { return wake_serial_ != serial; });
         else condition_.wait(lock, stop, [&] { return wake_serial_ != serial; });
@@ -347,6 +350,7 @@ void Service::process_tasks(const Job& source, const json::Value& result, const 
         task.depth = source.depth + 1; task.schedule = TaskSchedule{};
         task.read.reset();
         task.write.reset();
+        task.process.reset();
         task.context.text.reset(); task.task = std::make_shared<CancellationState>();
         task.args = json::Object{};
         bool admitted = false;
@@ -374,6 +378,40 @@ void Service::process_tasks(const Job& source, const json::Value& result, const 
         }
     }
 }
+Status Service::suspend_task(Job& job, const json::Value& result, std::chrono::milliseconds wait, const std::stop_token& stop) {
+    const auto failed = [&](json::Value error) {
+        json::Object args; args.set("io_result", std::move(error)); job.args = std::move(args);
+        job.schedule.defer(std::chrono::steady_clock::now(), std::chrono::milliseconds{0});
+    };
+    auto schedule = job.schedule; schedule.suspend();
+    const auto cancelled = [document = job.document, task = job.task, stop, schedule] {
+        return invalid(document) || invalid(task) || stop.stop_requested() || schedule.expired(std::chrono::steady_clock::now());
+    };
+    const auto wake = [signal = read_wake_] { signal->notify(); };
+    if (const auto* options = result.find("task_read_file")) {
+        const auto request = parse_read_request(*options);
+        if (!request) return request.error();
+        const auto executable = executable_.empty() ? fs::executable_path() : Result<std::filesystem::path>(executable_);
+        auto read = executable ? FileRead::start(*executable, *request, wake) : Result<std::shared_ptr<FileRead>>(executable.error());
+        if (read) { job.read = std::move(*read); job.schedule = schedule; }
+        else { failed(read_error("worker_failed", read.error().message)); }
+    } else if (const auto* write_options = result.find("task_write_file")) {
+        const auto request = parse_write_operation(*write_options);
+        if (!request) return request.error();
+        auto write = FileWrite::start(*request, wake, cancelled);
+        if (write) { job.write = std::move(*write); job.schedule = schedule; }
+        else { failed(write_error("worker_failed", write.error().message)); }
+    } else if (const auto* process_options = result.find("task_run_process")) {
+        const auto request = parse_process_request(*process_options);
+        if (!request) return request.error();
+        auto process = TaskProcess::start(*request, wake, cancelled);
+        if (process) { job.process = std::move(*process); job.schedule = schedule; }
+        else { failed(process_error("worker_failed", process.error().message)); }
+    } else {
+        job.schedule.defer(std::chrono::steady_clock::now(), wait);
+    }
+    return {};
+}
 void Service::process_callback(Job job, const std::stop_token& stop) {
     const auto session = sessions_.find(job.plugin);
     if (session == sessions_.end() || !session->second || !session->second->active || session->second->disabled) return;
@@ -386,6 +424,10 @@ void Service::process_callback(Job job, const std::stop_token& stop) {
     if (job.write) {
         if (job.method == "task_step") request.set("io_result", job.write->take());
         job.write.reset();
+    }
+    if (job.process) {
+        if (job.method == "task_step") request.set("io_result", job.process->take());
+        job.process.reset();
     }
     if (job.method == "task_step" && !job.args.is_null() && job.args.find("io_result")) {
         request.set("io_result", *job.args.find("io_result"));
@@ -405,55 +447,14 @@ void Service::process_callback(Job job, const std::stop_token& stop) {
                 job.method = "task_drop"; process_callback(std::move(job), stop);
                 return;
             } else {
-                if (const auto* options = result->find("task_read_file")) {
-                    const auto read_request = parse_read_request(*options);
-                    if (!read_request) {
-                        session->second->disable();
-                        {
-                            const std::scoped_lock lock(mutex_);
-                            std::erase_if(tasks_, [&](const auto& task) { return task.plugin == job.plugin; });
-                        }
-                        auto invalid = update_for(job, job.plugin); invalid.stopped = true;
-                        invalid.result = error_result(read_request.error().message); publish(std::move(invalid)); return;
+                if (const auto suspended = suspend_task(job, *result, *wait, stop); !suspended) {
+                    session->second->disable();
+                    {
+                        const std::scoped_lock lock(mutex_);
+                        std::erase_if(tasks_, [&](const auto& task) { return task.plugin == job.plugin; });
                     }
-                    const auto executable = executable_.empty() ? fs::executable_path() : Result<std::filesystem::path>(executable_);
-                    auto read = executable ? FileRead::start(*executable, *read_request, [signal = read_wake_] { signal->notify(); })
-                                           : Result<std::shared_ptr<FileRead>>(executable.error());
-                    if (read) {
-                        job.read = std::move(*read);
-                        job.schedule.suspend();
-                    } else {
-                        json::Object failed; failed.set("io_result", read_error("worker_failed", read.error().message));
-                        job.args = std::move(failed);
-                        job.schedule.defer(std::chrono::steady_clock::now(), std::chrono::milliseconds{0});
-                    }
-                } else if (const auto* write_options = result->find("task_write_file")) {
-                    const auto write_request = parse_write_operation(*write_options);
-                    if (!write_request) {
-                        session->second->disable();
-                        {
-                            const std::scoped_lock lock(mutex_);
-                            std::erase_if(tasks_, [&](const auto& task) { return task.plugin == job.plugin; });
-                        }
-                        auto invalid = update_for(job, job.plugin); invalid.stopped = true;
-                        invalid.result = error_result(write_request.error().message); publish(std::move(invalid)); return;
-                    }
-                    auto schedule = job.schedule; schedule.suspend();
-                    auto write = FileWrite::start(*write_request, [signal = read_wake_] { signal->notify(); },
-                        [document = job.document, task = job.task, stop, schedule] {
-                            return invalid(document) || invalid(task) || stop.stop_requested() ||
-                                schedule.expired(std::chrono::steady_clock::now());
-                        });
-                    if (write) {
-                        job.write = std::move(*write);
-                        job.schedule = schedule;
-                    } else {
-                        json::Object failed; failed.set("io_result", write_error("worker_failed", write.error().message));
-                        job.args = std::move(failed);
-                        job.schedule.defer(std::chrono::steady_clock::now(), std::chrono::milliseconds{0});
-                    }
-                } else {
-                    job.schedule.defer(std::chrono::steady_clock::now(), *wait);
+                    auto invalid = update_for(job, job.plugin); invalid.stopped = true;
+                    invalid.result = error_result(suspended.error().message); publish(std::move(invalid)); return;
                 }
                 const std::scoped_lock lock(mutex_); tasks_.push_back(std::move(job)); signal_locked();
                 return;

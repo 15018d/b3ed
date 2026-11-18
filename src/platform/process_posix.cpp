@@ -13,6 +13,7 @@
 #include <cerrno>
 #include <cstdlib>
 #include <csignal>
+#include <cstring>
 #include <format>
 #include <mutex>
 #include <optional>
@@ -21,6 +22,7 @@
 
 #include "platform/fs.hpp"
 #include "platform/process.hpp"
+#include "platform/owned_process.hpp"
 
 extern char** environ;  // NOLINT(readability-redundant-declaration,cppcoreguidelines-avoid-non-const-global-variables): POSIX
 
@@ -110,7 +112,7 @@ struct Child {
     Fd err;  // stderr (читаем)
 };
 
-Result<Child> spawn_child(const ProcessOptions& options) {
+Result<Child> spawn_child(const ProcessOptions& options, bool own_group = false, int launch_gate = -1, int launch_status = -1) {
     if (options.argv.empty()) return Error{0, "no program to run"};
     ignore_sigpipe();
     auto in = make_pipe();
@@ -121,21 +123,40 @@ Result<Child> spawn_child(const ProcessOptions& options) {
     if (!err) return Error{err.error()};
 
     posix_spawn_file_actions_t actions;
-    posix_spawn_file_actions_init(&actions);
-    posix_spawn_file_actions_adddup2(&actions, in->read.get(), STDIN_FILENO);
-    posix_spawn_file_actions_adddup2(&actions, out->write.get(), STDOUT_FILENO);
-    posix_spawn_file_actions_adddup2(&actions, err->write.get(), STDERR_FILENO);
+    const int initialized_actions = ::posix_spawn_file_actions_init(&actions);
+    if (initialized_actions != 0) return Error{initialized_actions, "Cannot initialize process file actions"};
+    int configured_actions = ::posix_spawn_file_actions_adddup2(&actions, in->read.get(), STDIN_FILENO);
+    if (configured_actions == 0) configured_actions = ::posix_spawn_file_actions_adddup2(&actions, out->write.get(), STDOUT_FILENO);
+    if (configured_actions == 0) configured_actions = ::posix_spawn_file_actions_adddup2(&actions, err->write.get(), STDERR_FILENO);
+    if (configured_actions == 0 && launch_gate >= 0) configured_actions = ::posix_spawn_file_actions_adddup2(&actions, launch_gate, 3);
+    if (configured_actions == 0 && launch_status >= 0) configured_actions = ::posix_spawn_file_actions_adddup2(&actions, launch_status, 4);
     // Чужие дескрипторы без O_CLOEXEC (соединение с X-сервером и т. п.) потомку не нужны.
 #if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 34))
-    posix_spawn_file_actions_addclosefrom_np(&actions, STDERR_FILENO + 1);
+    if (configured_actions == 0) configured_actions = ::posix_spawn_file_actions_addclosefrom_np(&actions, launch_gate >= 0 ? 5 : STDERR_FILENO + 1);
 #endif
-    if (!options.cwd.empty()) posix_spawn_file_actions_addchdir_np(&actions, options.cwd.c_str());
+    if (configured_actions == 0 && !options.cwd.empty()) configured_actions = ::posix_spawn_file_actions_addchdir_np(&actions, options.cwd.c_str());
+    if (configured_actions != 0) {
+        ::posix_spawn_file_actions_destroy(&actions);
+        return Error{configured_actions, "Cannot configure process file actions"};
+    }
     std::vector<std::string> args = options.argv;
     std::vector<std::string> env = child_env(options);
     const std::vector<char*> argv = c_strings(args);
     const std::vector<char*> envp = c_strings(env);
+    posix_spawnattr_t attributes;
+    const int initialized = ::posix_spawnattr_init(&attributes);
+    if (initialized != 0) {
+        ::posix_spawn_file_actions_destroy(&actions);
+        return Error{initialized, "Cannot initialize process attributes"};
+    }
+    int configured = 0;
+    if (own_group) {
+        configured = ::posix_spawnattr_setpgroup(&attributes, 0);
+        if (configured == 0) configured = ::posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP);
+    }
     pid_t pid = 0;
-    const int rc = ::posix_spawnp(&pid, argv[0], &actions, nullptr, argv.data(), envp.data());
+    const int rc = configured != 0 ? configured : ::posix_spawnp(&pid, argv[0], &actions, &attributes, argv.data(), envp.data());
+    ::posix_spawnattr_destroy(&attributes);
     posix_spawn_file_actions_destroy(&actions);
     if (rc != 0) {
         if (rc == ENOENT) return Error{kErrorNotFound, std::format("'{}' is not installed (not found in PATH)", options.argv[0])};
@@ -207,6 +228,169 @@ Result<ProcessOutput> run_process(const ProcessOptions& options, std::string_vie
     if (too_big) return Error{0, std::format("'{}': output is larger than {} bytes", options.argv[0], output_limit)};
     result.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
     return result;
+}
+
+namespace {
+// Лидер остаётся нашим ребёнком (WNOWAIT) до последнего kill группы: его pid не
+// может быть повторно использован чужим процессом между проверкой и завершением.
+class ProcessGroup {
+public:
+    ProcessGroup(pid_t pid, const std::shared_ptr<ProcessControl>& control) : pid_(pid), binding_(control, [pid] {
+        ::kill(-pid, SIGKILL); ::kill(pid, SIGKILL);
+    }) {}
+    ProcessGroup(const ProcessGroup&) = delete;
+    ProcessGroup& operator=(const ProcessGroup&) = delete;
+    ProcessGroup(ProcessGroup&&) = delete;
+    ProcessGroup& operator=(ProcessGroup&&) = delete;
+    ~ProcessGroup() {
+        terminate();
+        binding_.reset();  // до waitpid: после reap pid может принадлежать другому процессу
+        int status = 0;
+        while (::waitpid(pid_, &status, 0) < 0 && errno == EINTR) {}
+    }
+    void terminate() const {
+        ::kill(-pid_, SIGKILL);
+        ::kill(pid_, SIGKILL);  // лидер мог самостоятельно сменить группу
+    }
+private:
+    pid_t pid_;
+    ProcessBinding binding_;
+};
+}
+
+Result<ProcessOutput> run_owned_process(const ProcessOptions& options, std::string_view input,
+    std::chrono::steady_clock::time_point deadline, std::size_t output_limit, const std::function<bool()>& cancelled,
+    std::shared_ptr<ProcessControl> control) {
+    using Clock = std::chrono::steady_clock;
+    if (options.argv.empty()) return Error{0, "No program to run"};
+    if (!control) control = std::make_shared<ProcessControl>();
+    const auto check = [&]() -> Status {
+        if ((cancelled && cancelled()) || control->cancelled()) return Error{kErrorCancelled, "Process operation cancelled"};
+        if (Clock::now() >= deadline) return Error{kErrorProcessTimeout, "Process operation timed out"};
+        return {};
+    };
+    if (const auto ready = check(); !ready) return ready.error();
+    if (!options.cwd.empty()) {
+        std::error_code error;
+        if (!std::filesystem::is_directory(options.cwd, error))
+            return Error{error ? error.value() : ENOENT, "Process working directory is unavailable"};
+    }
+    if (const auto ready = check(); !ready) return ready.error();
+    const auto executable = fs::executable_path();
+    if (!executable) return executable.error();
+    auto gate = make_pipe(); if (!gate) return gate.error();
+    auto status = make_pipe(); if (!status) return status.error();
+    auto launch = options;
+    launch.argv.insert(launch.argv.begin(), "--process-launcher");
+    launch.argv.insert(launch.argv.begin(), fs::to_utf8(*executable));
+    auto child = spawn_child(launch, true, gate->read.get(), status->write.get());
+    if (!child) return child.error();
+    const ProcessGroup group(child->pid, control);
+    gate->read.reset(); status->write.reset();
+    // До регистрации владельца launcher не запускает пользовательский argv.
+    // При выходе родителя до регистрации EOF на gate завершит только launcher.
+    const char go = 'R';
+    const auto allowed = ::write(gate->write.get(), &go, 1); gate->write.reset();
+    if (allowed != 1) return Error{control->cancelled() ? kErrorCancelled : errno, "Cannot release process launcher"};
+    set_nonblocking(child->in.get());
+    set_nonblocking(child->out.get());
+    set_nonblocking(child->err.get());
+    if (input.empty()) child->in.reset();
+    ProcessOutput result;
+    bool exited = false;
+    bool started = false;
+    std::array<char, sizeof(int)> launch_bytes{};
+    std::size_t launch_size = 0;
+    std::array<char, 65536> buffer{};
+    for (;;) {
+        if (const auto ready = check(); !ready) return ready.error();
+        if (!exited) {
+            siginfo_t info{};
+            if (::waitid(P_PID, static_cast<id_t>(child->pid), &info, WEXITED | WNOHANG | WNOWAIT) != 0) {
+                if (errno != EINTR) return Error{errno, "Cannot observe process exit"};
+            } else if (info.si_pid != 0) {
+                exited = true;
+                result.exit_code = info.si_code == CLD_EXITED ? info.si_status : 128 + info.si_status;
+                // Завершение лидера не оставляет фоновые дочерние программы: убиваем
+                // группу и дочитываем уже записанные байты до EOF.
+                group.terminate(); child->in.reset();
+            }
+        }
+        if (exited && !child->out && !child->err && !status->read) break;
+        std::array<pollfd, 4> descriptors{};
+        nfds_t count = 0;
+        const auto add = [&](const Fd& fd, short events) {
+            if (fd) descriptors[count++] = {.fd = fd.get(), .events = events, .revents = 0};
+        };
+        add(child->out, POLLIN); add(child->err, POLLIN); add(child->in, POLLOUT);
+        add(status->read, POLLIN);
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
+        const int timeout = static_cast<int>(std::clamp<std::int64_t>(remaining, 0, 50));
+        const int ready = ::poll(descriptors.data(), count, timeout);
+        if (ready < 0 && errno != EINTR) return Error{errno, "Cannot wait for process I/O"};
+        if (ready <= 0) continue;
+        for (nfds_t i = 0; i < count; ++i) {
+            const auto& descriptor = descriptors[i];
+            if (descriptor.revents == 0) continue;
+            if (descriptor.fd == status->read.get()) {
+                const auto received = ::read(status->read.get(), launch_bytes.data() + launch_size, launch_bytes.size() - launch_size);
+                if (received > 0) {
+                    launch_size += static_cast<std::size_t>(received);
+                    if (launch_size == launch_bytes.size()) {
+                        int code = 0; std::memcpy(&code, launch_bytes.data(), sizeof(code)); launch_size = 0;
+                        if (code != 0) return Error{code == ENOENT ? kErrorNotFound : code, "Cannot execute process program"};
+                        started = true;
+                    }
+                } else if (received == 0) {
+                    status->read.reset();
+                    if (!started || launch_size != 0) return Error{0, "Process launcher stopped before exec"};
+                } else if (errno != EINTR) {
+                    return Error{errno, "Cannot read process launch status"};
+                }
+                continue;
+            }
+            if (descriptor.fd == child->in.get()) {
+                const auto written = ::write(child->in.get(), input.data(), std::min(input.size(), buffer.size()));
+                if (written > 0) input.remove_prefix(static_cast<std::size_t>(written));
+                if (input.empty() || written == 0 || (written < 0 && errno != EAGAIN && errno != EINTR)) child->in.reset();
+                continue;
+            }
+            auto& fd = descriptor.fd == child->out.get() ? child->out : child->err;
+            auto& sink = descriptor.fd == child->out.get() ? result.out : result.err;
+            const auto received = ::read(fd.get(), buffer.data(), buffer.size());
+            if (received > 0) {
+                const auto size = static_cast<std::size_t>(received);
+                if (size > output_limit - result.out.size() - result.err.size())
+                    return Error{kErrorProcessOutputLimit, "Process output exceeded max_output_bytes"};
+                sink.append(buffer.data(), size);
+            } else if (received == 0) {
+                fd.reset();
+            } else if (errno != EINTR && errno != EAGAIN) {
+                return Error{errno, "Cannot read process output"};
+            }
+        }
+    }
+    return result;
+}
+
+int run_process_launcher(int argc, char* const* argv) {
+    if (argc < 3) return 125;
+    char go = 0;
+    auto count = ::read(3, &go, 1);
+    while (count < 0 && errno == EINTR) count = ::read(3, &go, 1);
+    ::close(3);
+    if (count != 1 || go != 'R') return 125;
+    int code = 0;
+    if (::fcntl(4, F_SETFD, FD_CLOEXEC) < 0) code = errno;  // NOLINT(cppcoreguidelines-pro-type-vararg): POSIX
+    if (code == 0) {
+        const auto ready = ::write(4, &code, sizeof(code));
+        if (!std::cmp_equal(ready, sizeof(code))) return 125;
+        (void)::signal(SIGPIPE, SIG_DFL);
+        ::execvp(argv[2], argv + 2);  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic): argv C API
+        code = errno;
+    }
+    const auto failed = ::write(4, &code, sizeof(code)); (void)failed;
+    return 127;
 }
 
 // --------------------------------------------------------------------- Process

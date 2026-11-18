@@ -1,0 +1,15 @@
+{
+    "api_version": 1,
+    "id": "process_report",
+    "name": "Process Report",
+    "entry": "main.lua",
+    "commands": [{"name": "run", "title": "Analyze Snapshot with External Program"}],
+    "contributes": {"settings": [
+        {
+            "id": "argv",
+            "default": ["wc", "-l", "-w", "-c"],
+            "scope": "application",
+            "description": "External program argv. Receives the document snapshot on stdin. No implicit shell."
+        }
+    ]}
+}

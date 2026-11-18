@@ -68,16 +68,12 @@ Result<ProcessOutput> run_process(const ProcessOptions& options, std::string_vie
     std::wstring cmd = win32::command_line(options);
     std::wstring env_block = win32::environment_block(options);
 
-    STARTUPINFOW si{};
-    si.cb = sizeof si;
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput = in_child.h;
-    si.hStdOutput = out_child.h;
-    si.hStdError = err_child.h;
+    win32::ProcessStartup startup;
+    if (const auto ready = startup.initialize(in_child.h, out_child.h, err_child.h); !ready) return ready.error();
     PROCESS_INFORMATION pi{};
     const std::wstring cwd = options.cwd.wstring();
-    if (!::CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
-                          env_block.empty() ? nullptr : env_block.data(), cwd.empty() ? nullptr : cwd.c_str(), &si, &pi)) {
+    if (!::CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+                          env_block.empty() ? nullptr : env_block.data(), cwd.empty() ? nullptr : cwd.c_str(), startup.info(), &pi)) {
         const DWORD e = ::GetLastError();
         if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND)
             return Error{kErrorNotFound, std::format("'{}' is not installed (not found in PATH)", options.argv[0])};
@@ -157,22 +153,19 @@ Result<std::unique_ptr<Process>> Process::start(const ProcessOptions& options, O
         return Error{static_cast<int>(::GetLastError()), "cannot create a pipe"};
     std::wstring cmd = win32::command_line(options);
     std::wstring env_block = win32::environment_block(options);
-    STARTUPINFOW si{};
-    si.cb = sizeof si;
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput = in_child.h;
-    si.hStdOutput = out_child.h;
-    si.hStdError = err_child.h;
+    win32::ProcessStartup startup;
+    if (const auto ready = startup.initialize(in_child.h, out_child.h, err_child.h); !ready) return ready.error();
     PROCESS_INFORMATION pi{};
     const std::wstring cwd = options.cwd.wstring();
-    if (!::CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
-                          env_block.empty() ? nullptr : env_block.data(), cwd.empty() ? nullptr : cwd.c_str(), &si, &pi)) {
+    if (!::CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+                          env_block.empty() ? nullptr : env_block.data(), cwd.empty() ? nullptr : cwd.c_str(), startup.info(), &pi)) {
         const DWORD e = ::GetLastError();
         if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND)
             return Error{kErrorNotFound, std::format("'{}' is not installed (not found in PATH)", options.argv[0])};
         return Error{static_cast<int>(e), std::format("cannot run '{}' (error {})", options.argv[0], e)};
     }
     ::CloseHandle(pi.hThread);
+    in_child.reset(); out_child.reset(); err_child.reset();
     auto impl = std::make_unique<Impl>();
     impl->process = pi.hProcess;
     impl->in = std::exchange(in_ours.h, nullptr);

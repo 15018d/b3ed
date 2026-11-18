@@ -10,6 +10,7 @@
 #include "core/log.hpp"
 #include "plugins/runtime.hpp"
 #include "plugins/file_io.hpp"
+#include "platform/owned_process.hpp"
 
 #ifdef B3ED_HAS_GUI
 #include "app/gui_app.hpp"
@@ -46,6 +47,7 @@ void print(std::FILE* f, std::string_view s) { std::fwrite(s.data(), 1, s.size()
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc >= 3 && std::string_view(argv[1]) == "--process-launcher") return b3ed::platform::run_process_launcher(argc, argv);
     if (argc == 2 && std::string_view(argv[1]) == "--plugin-host") return b3ed::plugins::run_host();
     if (argc == 4 && std::string_view(argv[1]) == "--plugin-read-text") return b3ed::plugins::run_file_reader(argv[2], argv[3]);
     b3ed::log::apply_level_from_env();

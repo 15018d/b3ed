@@ -42,7 +42,7 @@ Result<std::chrono::milliseconds> parse_task_wait(const json::Value& result) {
         return Error{0, "Invalid task continuation"};
     const auto* wait = result.find("task_wait_ms");
     const auto continuations = static_cast<int>(wait != nullptr) + static_cast<int>(result.find("task_read_file") != nullptr) +
-        static_cast<int>(result.find("task_write_file") != nullptr);
+        static_cast<int>(result.find("task_write_file") != nullptr) + static_cast<int>(result.find("task_run_process") != nullptr);
     if (continuations > 1) return Error{0, "Conflicting task continuations"};
     if (!wait) return std::chrono::milliseconds{0};
     const auto duration = wait->is_integer() ? wait->as_integer() : std::nullopt;

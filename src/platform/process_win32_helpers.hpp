@@ -5,7 +5,48 @@
 // Общие правила argv/окружения для CreateProcessW: Process и ConPTY.
 #include "platform/fs.hpp"
 #include "platform/process.hpp"
+#include <array>
+#include <cstddef>
 namespace b3ed::platform::win32 {
+// Все запускатели наследуют только свои stdio. Общая блокировка вокруг
+// CreateProcess здесь не нужна: медленный запуск не удерживает соседние операции.
+class ProcessStartup {
+public:
+    ProcessStartup() = default;
+    ProcessStartup(const ProcessStartup&) = delete;
+    ProcessStartup& operator=(const ProcessStartup&) = delete;
+    ProcessStartup(ProcessStartup&&) = delete;
+    ProcessStartup& operator=(ProcessStartup&&) = delete;
+    ~ProcessStartup() { if (attributes_) ::DeleteProcThreadAttributeList(attributes_); }
+    Status initialize(HANDLE input, HANDLE output, HANDLE error, HANDLE job = nullptr) {
+        handles_ = {input, output, error}; jobs_ = {job};
+        SIZE_T size = 0;
+        const DWORD count = job ? 2 : 1;
+        ::InitializeProcThreadAttributeList(nullptr, count, 0, &size);
+        storage_.resize(size);
+        auto* attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage_.data());
+        if (!::InitializeProcThreadAttributeList(attributes, count, 0, &size))
+            return Error{static_cast<int>(::GetLastError()), "Cannot initialize process attributes"};
+        attributes_ = attributes;
+        if (!::UpdateProcThreadAttribute(attributes_, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+            handles_.data(), sizeof(handles_), nullptr, nullptr))
+            return Error{static_cast<int>(::GetLastError()), "Cannot set process handle list"};
+        if (job && !::UpdateProcThreadAttribute(attributes_, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+            jobs_.data(), sizeof(jobs_), nullptr, nullptr))
+            return Error{static_cast<int>(::GetLastError()), "Cannot set process job list"};
+        startup_.StartupInfo.cb = sizeof(startup_);
+        startup_.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        startup_.StartupInfo.hStdInput = input; startup_.StartupInfo.hStdOutput = output; startup_.StartupInfo.hStdError = error;
+        startup_.lpAttributeList = attributes_; return {};
+    }
+    STARTUPINFOW* info() { return &startup_.StartupInfo; }
+private:
+    std::array<HANDLE, 3> handles_{};
+    std::array<HANDLE, 1> jobs_{};
+    std::vector<std::byte> storage_;
+    LPPROC_THREAD_ATTRIBUTE_LIST attributes_ = nullptr;
+    STARTUPINFOEXW startup_{};
+};
 inline std::wstring widen(std::string_view s) {
     return fs::from_utf8(s).wstring();
 }

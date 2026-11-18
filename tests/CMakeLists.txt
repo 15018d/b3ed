@@ -39,10 +39,12 @@ add_executable(b3ed_tests
   plugins/decorations_test.cpp
   plugins/tasks_test.cpp
   plugins/file_io_test.cpp
+  plugins/process_io_test.cpp
   plugins/settings_test.cpp
   platform/file_watcher_test.cpp
   platform/fs_test.cpp
   platform/process_test.cpp
+  platform/owned_process_test.cpp
   syntax/highlighter_test.cpp
   terminal/model_test.cpp
   terminal/session_test.cpp
