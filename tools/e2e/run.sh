@@ -473,6 +473,7 @@ bash "$HERE/plugin_decorations.sh" "$B3ED" || failed=1
 bash "$HERE/plugin_lifecycle.sh" "$B3ED" || failed=1
 bash "$HERE/plugin_waits.sh" "$B3ED" || failed=1
 bash "$HERE/plugin_files.sh" "$B3ED" || failed=1
+bash "$HERE/plugin_notes.sh" "$B3ED" || failed=1
 bash "$HERE/plugin_processes.sh" "$B3ED" || failed=1
 bash "$HERE/plugin_settings.sh" "$B3ED" || failed=1
 

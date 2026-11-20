@@ -1,0 +1,20 @@
+{
+    "api_version": 1,
+    "id": "notes",
+    "name": "Notes",
+    "entry": "main.lua",
+    "commands": [
+        {"name": "load", "title": "Load Note into Buffer"},
+        {"name": "create", "title": "Create Note from Buffer"},
+        {"name": "save", "title": "Save Bound Note"}
+    ],
+    "events": ["document_closed"],
+    "contributes": {"settings": [
+        {
+            "id": "path",
+            "default": "",
+            "scope": "application",
+            "description": "Absolute note file path. Load replaces the current buffer in one undo step. Parent directory must exist."
+        }
+    ]}
+}

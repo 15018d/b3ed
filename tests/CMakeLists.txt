@@ -39,6 +39,7 @@ add_executable(b3ed_tests
   plugins/decorations_test.cpp
   plugins/tasks_test.cpp
   plugins/file_io_test.cpp
+  plugins/notes_test.cpp
   plugins/process_io_test.cpp
   plugins/settings_test.cpp
   platform/file_watcher_test.cpp

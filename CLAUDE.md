@@ -103,6 +103,7 @@ bash tools/e2e/plugin_decorations.sh        # Lua-декорации: пиксе
 bash tools/e2e/plugin_lifecycle.sh          # Lua-события и задачи: ввод, coalescing, отмена, сплиты, watchdog и idle
 bash tools/e2e/plugin_waits.sh              # Lua-ожидание: watchdog, ввод/фокус, отмена, reload/disable и простой
 bash tools/e2e/plugin_files.sh              # Lua-файлы: UTF-8, создание/замена, конфликты, исходный документ, отмена и Undo
+bash tools/e2e/plugin_notes.sh              # Notes: загрузка/создание/сохранение, исходная версия, конфликты, Undo и отмена/повтор
 bash tools/e2e/plugin_processes.sh          # Lua-процессы: argv/stdin/env, вывод, watchdog, отмена потомков, фокус и выход
 # Один сценарий: B3ED_E2E_FILTER=rename_foreign_unsaved bash tools/e2e/rename.sh
 bash tools/e2e/plugin_settings.sh           # Lua-настройки: слои/области, lazy activation, Set Syntax и Save As
