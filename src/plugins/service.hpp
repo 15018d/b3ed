@@ -35,6 +35,7 @@ struct Context {
     std::string focus;
     // NOLINTNEXTLINE(readability-redundant-member-init): агрегатные вызовы без настроек
     config::SettingLayers settings = {};  // приватный снимок; в Lua не передаётся
+    std::shared_ptr<CancellationState> resource = nullptr;  // срок жизни действия формы
 };
 struct Update {
     std::uint64_t generation = 0;
@@ -48,6 +49,10 @@ struct Update {
     std::shared_ptr<CancellationState> document;
     std::shared_ptr<CancellationState> task;
     bool automatic = false;
+    std::shared_ptr<CancellationState> resource = nullptr;
+    std::int64_t task_token = 0;
+    bool command = false;
+    bool reply = false;
 };
 class Service {
 public:
@@ -63,10 +68,11 @@ public:
     Status activate_language(Context context, int depth = 0);
     void invalidate_document(std::uint64_t buffer, std::int64_t version = -1);
     void cancel_tasks();
+    void invalidate_resource(const std::shared_ptr<CancellationState>& resource);
     // Ответы UI имеют отдельную очередь: обычные команды не могут вытеснить освобождение callback.
     Status reply(std::string plugin, std::uint64_t generation, std::int64_t token,
                  json::Value context, json::Value result, int depth, bool invoke = true, std::string focus = {},
-                 std::shared_ptr<CancellationState> document = {});
+                 std::shared_ptr<CancellationState> document = {}, std::shared_ptr<CancellationState> resource = {});
     std::deque<Update> take();
 private:
     struct Job {
@@ -83,6 +89,7 @@ private:
         std::vector<std::string> disabled;
         std::shared_ptr<CancellationState> document;
         std::shared_ptr<CancellationState> task;
+        std::shared_ptr<CancellationState> resource;
         TaskSchedule schedule;
         std::shared_ptr<FileRead> read;
         std::shared_ptr<FileWrite> write;

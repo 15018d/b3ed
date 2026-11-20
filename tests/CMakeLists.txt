@@ -36,6 +36,7 @@ add_executable(b3ed_tests
   plugins/languages_test.cpp
   plugins/quick_pick_test.cpp
   plugins/panels_test.cpp
+  plugins/forms_test.cpp
   plugins/decorations_test.cpp
   plugins/tasks_test.cpp
   plugins/file_io_test.cpp

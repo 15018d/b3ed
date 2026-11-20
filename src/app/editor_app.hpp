@@ -78,6 +78,7 @@
 #include "workspace/session.hpp"
 #include "workspace/workspace.hpp"
 
+namespace b3ed::plugins { struct Effects; }
 namespace b3ed::app {
 
 using Clock = std::chrono::steady_clock;
@@ -262,6 +263,7 @@ private:
     void run_exec(std::string_view spec);
     void reload_plugins();
     void poll_plugins();
+    void apply_plugin_edit_commands(const plugins::Update& update, plugins::Effects plan);
     void plugin_log(std::string message, bool error = false);
     void show_plugin_log();
     plugins::Context plugin_context(Buffer* buffer = nullptr);
@@ -284,6 +286,13 @@ private:
     void clear_plugin_panels(std::string_view owner = {});
     void select_plugin_panel();
     void close_plugin_panel();
+    void poll_plugin_forms();
+    void cancel_plugin_form_actions();
+    void finish_plugin_form(const plugins::Update& source, std::span<const plugins::TaskOperation> tasks,
+                            std::size_t commands, std::string message, bool error, bool pick = false);
+    void plugin_form_action(std::size_t index);
+    void capture_plugin_form();
+    void run_plugin_form_action();
     void apply_plugin_decorations(const plugins::Update& source, std::span<const plugins::DecorationOperation> operations);
     void refresh_plugin_decorations(std::uint64_t buffer);
 
@@ -705,10 +714,30 @@ private:
     std::vector<std::string> plugin_commands_;
     std::uint64_t plugin_generation_ = 0;
     int plugin_depth_ = 0;
+    std::shared_ptr<plugins::CancellationState> plugin_command_resource_;
     int plugin_reload_depth_ = 0;
     bool plugin_startup_pending_ = false;
     std::shared_ptr<PluginPick> plugin_pick_;
     plugins::PanelStore plugin_panels_;
+    struct PluginForm {
+        std::uint64_t buffer = 0;
+        std::uint64_t revision = 0;
+        std::uint64_t version = 0;
+        std::string path;
+        std::string language;
+        std::shared_ptr<plugins::CancellationState> action;
+        std::vector<std::string> values;
+        std::map<std::pair<std::string, std::string>, std::int64_t> tasks;
+        std::size_t commands = 0;
+        std::size_t picks = 0;
+        std::string message;
+        bool busy = false;
+        bool error = false;
+    };
+    std::map<plugins::PanelStore::Key, PluginForm> plugin_forms_;
+    struct PendingFormAction { plugins::PanelStore::Key key; std::uint64_t revision; std::size_t index; };
+    std::optional<PendingFormAction> pending_form_action_;
+    std::uint64_t displayed_form_revision_ = 0;
     plugins::DecorationStore plugin_decorations_;
     struct PluginChange {
         std::uint64_t previous = 0;

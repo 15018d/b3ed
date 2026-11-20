@@ -194,6 +194,7 @@ void EditorApp::register_contexts() {
     });
     state_context_.add("plugin_panel_visible", [this] { return json::Value(layout_->output_panel().visible()); });
     state_context_.add("plugin_panel_has_focus", [this] { return json::Value(layout_->output_panel().visible() && host_->focus() && host_->focus()->is_within(layout_->output_panel())); });
+    state_context_.add("plugin_form_has_focus", [this] { return json::Value(layout_->output_panel().visible() && layout_->output_panel().form() && host_->focus() && host_->focus()->is_within(*layout_->output_panel().form())); });
     state_context_.add("navigation_pending", [this] { return json::Value(navigation_request_.has_value()); });
     state_context_.add("terminal_has_focus", [this] { return json::Value(host_->focus() == &layout_->terminal() ||
             ((menu_open_ || context_menu_) && focus_before_menu_ == &layout_->terminal())); });
@@ -281,6 +282,7 @@ Buffer* EditorApp::buffer_of(const ui::EditorWidget* view) const {
 ui::EditorController* EditorApp::active_editor() {
     if (host_->focus() == &layout_->terminal()) return nullptr;
     if (auto* w = dynamic_cast<ui::EditorWidget*>(host_->focus())) return &w->controller();
+    if (layout_->output_panel().form() && host_->focus() && host_->focus()->is_within(*layout_->output_panel().form())) return nullptr;
     ui::EditorWidget* active = group_->active();
     return active ? &active->controller() : nullptr;
 }

@@ -469,6 +469,7 @@ bash "$HERE/plugin_resources.sh" "$B3ED" || failed=1
 bash "$HERE/plugin_languages.sh" "$B3ED" || failed=1
 bash "$HERE/plugin_ui.sh" "$B3ED" || failed=1
 bash "$HERE/plugin_panels.sh" "$B3ED" || failed=1
+python3 "$HERE/plugin_forms.py" "$B3ED" || failed=1
 bash "$HERE/plugin_decorations.sh" "$B3ED" || failed=1
 bash "$HERE/plugin_lifecycle.sh" "$B3ED" || failed=1
 bash "$HERE/plugin_waits.sh" "$B3ED" || failed=1

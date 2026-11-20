@@ -7,6 +7,13 @@
 #include <span>
 
 namespace b3ed::plugins {
+struct FormField { std::string id; std::string label; std::string text; };
+struct FormAction { std::string id; std::string label; std::string command; bool disabled = false; };
+struct FormSpec {
+    std::vector<FormField> fields;
+    std::vector<FormAction> actions;
+    std::string message;
+};
 struct PanelOperation {
     std::string id;
     std::string title;
@@ -15,13 +22,17 @@ struct PanelOperation {
     bool show = true;
     bool focus = false;
     bool close = false;
+    std::optional<FormSpec> form;
 };
-Result<PanelOperation> parse_panel(const json::Value& value, bool close = false);
+Result<PanelOperation> parse_panel(const json::Value& value, bool close = false, bool interactive = false);
+Result<json::Object> form_arguments(const FormSpec& form, const std::vector<std::string>& values);
 struct Panel {
     std::string owner;
     std::string id;
     std::string title;
     std::string text;
+    std::optional<FormSpec> form;
+    std::uint64_t revision = 0;
 };
 class PanelStore {
 public:

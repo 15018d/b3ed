@@ -99,6 +99,7 @@ bash tools/e2e/plugin_resources.sh          # пакеты тем/иконок: 
 bash tools/e2e/plugin_languages.sh          # языки плагинов: подсветка, настройки/контексты, LSP, rollback и disable
 bash tools/e2e/plugin_ui.sh                 # Lua quick pick: выбор/отмена, исходный контекст, фокус, reload и watchdog
 bash tools/e2e/plugin_panels.sh             # Lua-панели: вывод/copy, владение, фокус, лимиты, reload/disable и watchdog
+python3 tools/e2e/plugin_forms.py           # формы Notes: поля/кнопки, фокус, busy, исходный буфер и отмена владельца
 bash tools/e2e/plugin_decorations.sh        # Lua-декорации: пиксели, Unicode, версии, сплиты, квоты и освобождение
 bash tools/e2e/plugin_lifecycle.sh          # Lua-события и задачи: ввод, coalescing, отмена, сплиты, watchdog и idle
 bash tools/e2e/plugin_waits.sh              # Lua-ожидание: watchdog, ввод/фокус, отмена, reload/disable и простой

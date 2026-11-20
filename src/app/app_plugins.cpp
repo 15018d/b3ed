@@ -145,10 +145,11 @@ void EditorApp::poll_plugin_changes() {
     }
 }
 void EditorApp::poll_plugins() {
+    poll_plugin_forms();
     poll_plugin_pick();
     for (const auto& update : plugins_->take()) {
         if (update.generation != plugin_generation_) continue;
-        if (update.automatic && !update.stopped && ((update.document && update.document->cancelled) || (update.task && update.task->cancelled))) continue;
+        if (update.automatic && !update.stopped && ((update.document && update.document->cancelled) || (update.task && update.task->cancelled) || (update.resource && update.resource->cancelled))) continue;
         if (update.stopped) {
             cancel_plugin_pick("stopped", false, false, update.plugin);
             clear_plugin_panels(update.plugin);
@@ -165,7 +166,8 @@ void EditorApp::poll_plugins() {
                     const auto name = plugins::command_id(plugin, command.name);
                     const auto status = registry_.add({name, plugin.name + ": " + command.title, false},
                         [this, id = plugin.id, local = command.name](const json::Object& args) {
-                            return plugins_->command(id, local, plugin_context(), args, plugin_depth_);
+                            auto context = plugin_context(); context.resource = plugin_command_resource_;
+                            return plugins_->command(id, local, std::move(context), args, plugin_depth_);
                         });
                     if (status) plugin_commands_.push_back(name);
                     else plugin_log(status.error().message, true);
@@ -179,6 +181,7 @@ void EditorApp::poll_plugins() {
         const auto* captured = update.context.find("text");
         auto plan = plugins::plan_effects(update.result, captured && captured->as_string() ? std::string_view(*captured->as_string()) : std::string_view{});
         if (!plan) {
+            finish_plugin_form(update, {}, 0, plan.error().message, true);
             if (const auto* effects = update.result.find("effects"); effects && effects->as_array() && effects->as_array()->size() <= 64) {
                 for (const auto& effect : *effects->as_array()) {
                     const auto* type = effect.find("type"); const auto* token = effect.find("token");
@@ -189,6 +192,8 @@ void EditorApp::poll_plugins() {
             plugin_log(update.plugin + ": " + plan.error().message, true); continue;
         }
         auto& pick = plan->quick_pick;
+        finish_plugin_form(update, plan->tasks,
+            static_cast<std::size_t>(std::ranges::count_if(plan->commands, [](const auto& command) { return command.name.starts_with("plugin."); })), plan->status, false, pick.has_value());
         // Запуски и отмена tasks уже обработаны сервисом; UI применяет остальные эффекты.
         if (!plan->decorations.empty()) {
             apply_plugin_decorations(update, plan->decorations);
@@ -207,59 +212,73 @@ void EditorApp::poll_plugins() {
             if (!plan->status.empty()) set_status(update.plugin + ": " + plan->status, false);
             show_plugin_pick(update, std::move(*pick)); continue;
         }
-        Buffer* buffer = workspace_.find(static_cast<std::uint64_t>(integer(update.context, "buffer")));
-        if (!plan->edits.empty() || !plan->commands.empty()) {
-            if (integer(update.context, "buffer") != 0 &&
-                (!buffer || buffer->document().version() != static_cast<std::uint64_t>(integer(update.context, "version")) ||
-                 !update.context.find("path") || *update.context.find("path") != json::Value(buffer->path() ? fs::to_utf8(*buffer->path()) : ""))) {
-                plugin_log(update.plugin + ": document changed; result discarded", true); continue;
-            }
-            bool known = true;
-            for (const auto& command : plan->commands) if (!registry_.find(command.name)) known = false;
-            if (!known) { plugin_log(update.plugin + ": unknown requested command", true); continue; }
-            if (!plan->commands.empty()) {
-                if (update.focus != plugin_focus_context()) { plugin_log(update.plugin + ": focus changed; commands discarded", true); continue; }
-                const auto* focused = dynamic_cast<ui::EditorWidget*>(host_->focus());
-                const bool editor_command = std::ranges::any_of(plan->commands, [](const auto& command) { return command.name.starts_with("editor."); });
-                if (editor_command && focused && focused != group_->active()) {
-                    plugin_log(update.plugin + ": editor commands cannot target a UI input field", true); continue;
-                }
-                auto* view = group_->active();
-                const auto* original = update.context.find("selections");
-                const std::uint64_t current_view = view ? navigation_views_[view] : 0;
-                if (!std::cmp_equal(current_view, integer(update.context, "view")) ||
-                    (view && (!original || selections(view) != *original || view->controller().selections().size() > 1024))) {
-                    plugin_log(update.plugin + ": active view changed; commands discarded", true); continue;
-                }
-            }
-        }
-        if (!plan->edits.empty()) {
-            const auto* readonly = update.context.find("read_only");
-            if (!buffer || !captured || !readonly || readonly->as_bool() != false) {
-                plugin_log(update.plugin + ": document snapshot is not editable", true); continue;
-            }
-            SelectionSet before;
-            const auto views = views_of(*buffer);
-            if (!views.empty()) before = views.front()->controller().selections();
-            BufferEdit edit{buffer, static_cast<std::uint64_t>(integer(update.context, "version")), std::move(plan->edits), before};
-            const auto old_depth = std::exchange(plugin_depth_, update.depth + 1);
-            const auto status = apply_edit_batch(std::span(&edit, 1));
-            plugin_depth_ = old_depth;
-            if (!status) { plugin_log(update.plugin + ": " + status.error().message, true); continue; }
-        }
-        for (const auto& message : plan->logs) plugin_log(update.plugin + ": " + message);
-        if (!plan->status.empty()) set_status(update.plugin + ": " + plan->status, false);
-        const auto depth = std::exchange(plugin_depth_, update.depth + 1);
-        for (const auto& command : plan->commands) {
-            if (update.generation != plugin_generation_) break;
-            // Предыдущая команда могла открыть overlay или переключить вкладку.
-            if (update.focus != plugin_focus_context()) {
-                plugin_log(update.plugin + ": focus changed; remaining commands discarded", true); break;
-            }
-            execute(command.name, command.args);
-        }
-        plugin_depth_ = depth;
-        force_redraw_ = true;
+        apply_plugin_edit_commands(update, std::move(*plan));
     }
+}
+void EditorApp::apply_plugin_edit_commands(const plugins::Update& update, plugins::Effects plan) {
+    const auto* captured = update.context.find("text");
+    Buffer* buffer = workspace_.find(static_cast<std::uint64_t>(integer(update.context, "buffer")));
+    if (!plan.edits.empty() || !plan.commands.empty()) {
+        if (integer(update.context, "buffer") != 0 &&
+            (!buffer || buffer->document().version() != static_cast<std::uint64_t>(integer(update.context, "version")) ||
+             !update.context.find("path") || *update.context.find("path") != json::Value(buffer->path() ? fs::to_utf8(*buffer->path()) : ""))) {
+            finish_plugin_form(update, {}, 0, "Document changed; result discarded", true);
+            plugin_log(update.plugin + ": document changed; result discarded", true); return;
+        }
+        bool known = true;
+        for (const auto& command : plan.commands) if (!registry_.find(command.name)) known = false;
+        if (!known) { finish_plugin_form(update, {}, 0, "Unknown requested command", true); plugin_log(update.plugin + ": unknown requested command", true); return; }
+        if (!plan.commands.empty()) {
+            if (update.focus != plugin_focus_context()) { finish_plugin_form(update, {}, 0, "Focus changed; commands discarded", true); plugin_log(update.plugin + ": focus changed; commands discarded", true); return; }
+            const auto* focused = dynamic_cast<ui::EditorWidget*>(host_->focus());
+            const bool editor_command = std::ranges::any_of(plan.commands, [](const auto& command) { return command.name.starts_with("editor."); });
+            if (editor_command && focused && focused != group_->active()) {
+                finish_plugin_form(update, {}, 0, "Editor commands cannot target a UI input field", true);
+                plugin_log(update.plugin + ": editor commands cannot target a UI input field", true); return;
+            }
+            auto* view = group_->active();
+            const auto* original = update.context.find("selections");
+            const std::uint64_t current_view = view ? navigation_views_[view] : 0;
+            if (!std::cmp_equal(current_view, integer(update.context, "view")) ||
+                (view && (!original || selections(view) != *original || view->controller().selections().size() > 1024))) {
+                finish_plugin_form(update, {}, 0, "Active view changed; commands discarded", true);
+                plugin_log(update.plugin + ": active view changed; commands discarded", true); return;
+            }
+        }
+    }
+    if (!plan.edits.empty()) {
+        const auto* readonly = update.context.find("read_only");
+        if (!buffer || !captured || !readonly || readonly->as_bool() != false) {
+            finish_plugin_form(update, {}, 0, "Document snapshot is not editable", true);
+            plugin_log(update.plugin + ": document snapshot is not editable", true); return;
+        }
+        SelectionSet before;
+        const auto views = views_of(*buffer);
+        if (!views.empty()) before = views.front()->controller().selections();
+        BufferEdit edit{buffer, static_cast<std::uint64_t>(integer(update.context, "version")), std::move(plan.edits), before};
+        const auto old_depth = std::exchange(plugin_depth_, update.depth + 1);
+        const auto status = apply_edit_batch(std::span(&edit, 1));
+        plugin_depth_ = old_depth;
+        if (!status) { finish_plugin_form(update, {}, 0, status.error().message, true); plugin_log(update.plugin + ": " + status.error().message, true); return; }
+    }
+    for (const auto& message : plan.logs) plugin_log(update.plugin + ": " + message);
+    if (!plan.status.empty()) set_status(update.plugin + ": " + plan.status, false);
+    const auto depth = std::exchange(plugin_depth_, update.depth + 1);
+    const auto resource = std::exchange(plugin_command_resource_, update.resource);
+    for (const auto& command : plan.commands) {
+        if (update.generation != plugin_generation_) break;
+        // Предыдущая команда могла открыть overlay или переключить вкладку.
+        if (update.focus != plugin_focus_context()) {
+            finish_plugin_form(update, {}, 0, "Focus changed; remaining commands discarded", true);
+            plugin_log(update.plugin + ": focus changed; remaining commands discarded", true); break;
+        }
+        if (const auto status = registry_.execute(command.name, command.args); !status) {
+            finish_plugin_form(update, {}, 0, status.error().message, true);
+            set_status(status.error().message, true); break;
+        }
+    }
+    plugin_depth_ = depth;
+    plugin_command_resource_ = resource;
+    force_redraw_ = true;
 }
 }  // namespace b3ed::app

@@ -91,7 +91,7 @@ void MainLayout::layout() {
         ui::Widget* dock = output_->visible() ? static_cast<ui::Widget*>(output_) : terminal_;
         const float separator = std::max(3.0F, std::round(measurer_->line_height() * 0.25F));
         const float maximum = std::max(0.0F, middle_h - (measurer_->line_height() * 3) - separator);
-        const float minimum = std::min(maximum, measurer_->line_height() * 5);
+        const float minimum = std::min(maximum, output_->visible() && output_->form() ? output_->preferred_height() : measurer_->line_height() * 5);
         const float height = std::clamp(output_->visible() ? output_height_ : terminal_height_, minimum, maximum);
         editor_height = std::max(0.0F, middle_h - height - separator);
         terminal_splitter_->set_bounds({left, top + editor_height, width, separator});

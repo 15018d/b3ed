@@ -147,11 +147,15 @@ void EditorApp::register_view_commands() {
 
 void EditorApp::register_preference_commands() {
     add_command("plugins.reload", [this] { reload_plugins(); });
-    add_command("plugins.cancel_tasks", [this] { if (plugins_) plugins_->cancel_tasks(); plugin_changes_.clear(); set_status("Plugin tasks cancelled", false); });
+    add_command("plugins.cancel_tasks", [this] { cancel_plugin_form_actions(); if (plugins_) plugins_->cancel_tasks(); plugin_changes_.clear(); set_status("Plugin tasks cancelled", false); });
     add_command("plugins.show_log", [this] { show_plugin_log(); });
     add_command("plugins.show_panel", [this] { select_plugin_panel(); });
     add_command("plugins.hide_panel", [this] { hide_plugin_panel(); });
     add_command("plugins.close_panel", [this] { close_plugin_panel(); });
+    add_command("plugins.form_next", [this] { if (auto* form = layout_->output_panel().form(); form && layout_->output_panel().visible() && !overlay_open()) form->move_focus(1); });
+    add_command("plugins.form_previous", [this] { if (auto* form = layout_->output_panel().form(); form && layout_->output_panel().visible() && !overlay_open()) form->move_focus(-1); });
+    add_command("plugins.form_accept", [this] { if (auto* form = layout_->output_panel().form(); form && layout_->output_panel().visible() && !overlay_open()) form->accept(); });
+    add_command("plugins.form_editor", [this] { host_->set_focus(group_->active()); });
     add_command("app.select_icon_theme", [this] { select_icon_theme(); });
     add_command("app.open_icon_theme", [this] { open_icon_theme(); });
     add_command("app.open_icon_font_license", [this] {

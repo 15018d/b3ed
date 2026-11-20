@@ -216,7 +216,7 @@ struct Runtime::Impl {
         const auto type = *value.find("type")->as_string();
         const auto ui_kind = [](std::string_view name) {
             if (name == "quick_pick") return 1;
-            if (name == "panel" || name == "close_panel") return 2;
+            if (name == "panel" || name == "close_panel" || name == "form") return 2;
             if (name == "decorations" || name == "clear_decorations") return 3;
             if (name == "start_task") return 4;
             return 0;
@@ -278,7 +278,8 @@ struct Runtime::Impl {
     }
     static int panel(lua_State* lua) {
         auto& runtime = self(lua);
-        const bool close = lua_toboolean(lua, lua_upvalueindex(1)) != 0;
+        const auto mode = lua_tointeger(lua, lua_upvalueindex(1));
+        const bool close = mode == 1;
         runtime.conversion_bytes = 0;
         json::Value options;
         if (close) { json::Object object; object.set("id", string(lua, 1)); options = std::move(object); }
@@ -286,9 +287,17 @@ struct Runtime::Impl {
             std::set<const void*> ancestors; std::size_t nodes = 0;
             options = runtime.json_value(lua, 1, 0, nodes, ancestors);
         }
-        const auto validated = parse_panel(options, close);
+        const auto validated = parse_panel(options, close, mode == 2);
         if (!validated) return luaL_error(lua, "%s", validated.error().message.c_str());
-        json::Object effect; effect.set("type", close ? "close_panel" : "panel"); effect.set("options", std::move(options));
+        const char* type = close ? "close_panel" : "panel";
+        if (validated->form) {
+            runtime.task_buffer(lua, false);
+            for (const auto& action : validated->form->actions)
+                if (std::ranges::find(runtime.manifest.commands, action.command, &Command::name) == runtime.manifest.commands.end())
+                    return luaL_error(lua, "Form action must name a declared local command");
+            type = "form";
+        }
+        json::Object effect; effect.set("type", type); effect.set("options", std::move(options));
         runtime.effect(lua, std::move(effect)); return 0;
     }
     static int decorations(lua_State* lua) {
@@ -636,9 +645,10 @@ struct Runtime::Impl {
             lua_pushboolean(state, replace); lua_pushcclosure(state, write_file, 1);
             lua_setfield(state, -2, replace ? "replace_text_file" : "create_text_file");
         }
-        for (const bool close : {false, true}) {
-            lua_pushboolean(state, close); lua_pushcclosure(state, panel, 1);
-            lua_setfield(state, -2, close ? "close_panel" : "show_panel");
+        const char* panel_names[] = {"show_panel", "close_panel", "show_form"};
+        for (std::size_t mode = 0; mode < std::size(panel_names); ++mode) {
+            lua_pushinteger(state, static_cast<lua_Integer>(mode)); lua_pushcclosure(state, panel, 1);
+            lua_setfield(state, -2, panel_names[mode]);
         }
         for (const bool clear : {false, true}) {
             lua_pushboolean(state, clear); lua_pushcclosure(state, decorations, 1);

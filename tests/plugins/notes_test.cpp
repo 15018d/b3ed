@@ -132,6 +132,18 @@ TEST_CASE("notes example: input limits reject work before starting a task") {
     vm.text.resize(131073, 'x');
     CHECK(vm.effects(vm.call("command", "create")).status == "Notes supports buffers up to 128 KiB");
 }
+TEST_CASE("notes example: interactive form exposes only its declared note commands") {
+    NotesVM vm;
+    const auto plan = vm.effects(vm.call("command", "open")); REQUIRE(plan.panels.size() == 1); REQUIRE(plan.panels.front().form);
+    const auto& form = *plan.panels.front().form; REQUIRE(form.fields.size() == 1); CHECK(form.fields.front().text == vm.path);
+    REQUIRE(form.actions.size() == 3); CHECK(form.actions[0].command == "load"); CHECK(form.actions[1].command == "create"); CHECK(form.actions[2].command == "save");
+}
+TEST_CASE("notes example: editing the form path cannot silently redirect a bound save") {
+    NotesVM vm; vm.load(); json::Object args; args.set("path", vm.path + ".different");
+    const auto rejected = vm.effects(vm.call("command", "save", args)); CHECK(rejected.tasks.empty());
+    CHECK(rejected.status == "Load or create the selected path before saving");
+    vm.expect_write("disk é🙂\n");
+}
 
 TEST_CASE("notes example: pending loads cannot exceed the baseline cache and closing releases a slot") {
     NotesVM vm;

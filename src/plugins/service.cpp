@@ -116,7 +116,7 @@ std::int64_t integer(const json::Value& value, std::string_view key) {
     const auto* item = value.find(key); return item ? item->as_integer().value_or(0) : 0;
 }
 bool invalid(const std::shared_ptr<CancellationState>& state) { return state && state->cancelled; }
-bool discard(const Update& update) { return update.automatic && !update.stopped && (invalid(update.document) || invalid(update.task)); }
+bool discard(const Update& update) { return update.automatic && !update.stopped && (invalid(update.document) || invalid(update.task) || invalid(update.resource)); }
 }  // namespace
 Service::Service(std::function<void()> wake, std::filesystem::path executable)
     : wake_(std::move(wake)), executable_(std::move(executable)),
@@ -124,12 +124,15 @@ Service::Service(std::function<void()> wake, std::filesystem::path executable)
       worker_([this](const std::stop_token& stop) { run(stop); }) {}
 Service::~Service() { read_wake_->close(); worker_.request_stop(); condition_.notify_all(); }
 void Service::signal_locked() { ++wake_serial_; condition_.notify_all(); }
-bool Service::cancelled(const Job& job) { return invalid(job.document) || invalid(job.task); }
+bool Service::cancelled(const Job& job) { return invalid(job.document) || invalid(job.task) || invalid(job.resource); }
 Update Service::update_for(const Job& job, std::string plugin) {
     Update update; update.generation = job.generation; update.plugin = std::move(plugin);
     update.context = job.context.metadata; update.depth = job.depth; update.focus = job.context.focus;
-    update.document = job.document; update.task = job.task;
-    update.automatic = job.method == "task_step" || job.method == "task_drop" || job.method == "activate_language" ||
+    update.document = job.document; update.task = job.task; update.resource = job.resource;
+    update.task_token = job.method == "task_step" || job.method == "task_drop" ? job.token : 0;
+    update.command = job.method == "command";
+    update.reply = job.method == "ui_reply" || job.method == "ui_drop";
+    update.automatic = job.resource || job.method == "task_step" || job.method == "task_drop" || job.method == "activate_language" ||
         (job.method == "event" && job.name != "startup" && job.name != "document_closed");
     return update;
 }
@@ -154,6 +157,11 @@ void Service::invalidate_locked(std::uint64_t buffer, std::int64_t version) {
 void Service::invalidate_document(std::uint64_t buffer, std::int64_t version) {
     const std::scoped_lock lock(mutex_); invalidate_locked(buffer, version); signal_locked();
 }
+void Service::invalidate_resource(const std::shared_ptr<CancellationState>& resource) {
+    if (!resource) return;
+    resource->cancelled = true;
+    const std::scoped_lock lock(mutex_); signal_locked();
+}
 void Service::cancel_tasks() {
     const std::scoped_lock lock(mutex_);
     ++task_generation_;
@@ -177,6 +185,7 @@ Status Service::submit(Job job) {
     if (job.depth > 8) return Error{0, "Plugin command/event chain is too deep"};
     if (pending_.size() >= 16) return Error{0, "Plugin job queue is full"};
     job.generation = generation_; job.task_generation = task_generation_; job.document = document_locked(job.context.metadata);
+    job.resource = job.context.resource;
     pending_.push_back(std::move(job)); signal_locked(); return {};
 }
 Status Service::command(std::string plugin, std::string name, Context context, json::Value args, int depth) {
@@ -224,7 +233,7 @@ Status Service::event(std::string name, Context context, int depth, json::Value 
 }
 Status Service::reply(std::string plugin, std::uint64_t generation, std::int64_t token,
                       json::Value context, json::Value result, int depth, bool invoke, std::string focus,
-                      std::shared_ptr<CancellationState> document) {
+                      std::shared_ptr<CancellationState> document, std::shared_ptr<CancellationState> resource) {
     const std::scoped_lock lock(mutex_);
     if (generation != generation_) return {};
     if (token <= 0) return Error{0, "Invalid plugin UI callback id"};
@@ -234,6 +243,7 @@ Status Service::reply(std::string plugin, std::uint64_t generation, std::int64_t
     job.context.metadata = std::move(context); job.args = std::move(result); job.depth = depth; job.context.focus = std::move(focus);
     job.task_generation = task_generation_;
     job.document = document ? std::move(document) : document_locked(job.context.metadata);
+    job.resource = std::move(resource); job.context.resource = job.resource;
     replies_.push_back(std::move(job)); signal_locked();
     if (depth > 8) return Error{0, "Plugin UI callback chain is too deep"};
     return {};
@@ -361,8 +371,12 @@ void Service::process_tasks(const Job& source, const json::Value& result, const 
         bool scheduling_cancelled = false;
         {
             const std::scoped_lock lock(mutex_);
-            std::erase_if(tasks_, [&](const auto& old) { return old.plugin == source.plugin && old.name == operation.id &&
-                integer(old.context.metadata, "buffer") == integer(source.context.metadata, "buffer"); });
+            std::erase_if(tasks_, [&](const auto& old) {
+                const bool same = old.plugin == source.plugin && old.name == operation.id &&
+                    integer(old.context.metadata, "buffer") == integer(source.context.metadata, "buffer");
+                if (same && old.resource && old.resource != source.resource) old.resource->cancelled = true;
+                return same;
+            });
             const auto* closed = source.context.metadata.find("closed");
             scheduling_cancelled = cancelled(source) || source.generation != generation_ || source.task_generation != task_generation_;
             if (operation.token > 0 && integer(source.context.metadata, "buffer") > 0 && (!closed || closed->as_bool() != true) &&
@@ -388,8 +402,8 @@ Status Service::suspend_task(Job& job, const json::Value& result, std::chrono::m
         job.schedule.defer(std::chrono::steady_clock::now(), std::chrono::milliseconds{0});
     };
     auto schedule = job.schedule; schedule.suspend();
-    const auto cancelled = [document = job.document, task = job.task, stop, schedule] {
-        return invalid(document) || invalid(task) || stop.stop_requested() || schedule.expired(std::chrono::steady_clock::now());
+    const auto cancelled = [document = job.document, task = job.task, resource = job.resource, stop, schedule] {
+        return invalid(document) || invalid(task) || invalid(resource) || stop.stop_requested() || schedule.expired(std::chrono::steady_clock::now());
     };
     const auto wake = [signal = read_wake_] { signal->notify(); };
     if (const auto* options = result.find("task_read_file")) {
@@ -427,6 +441,7 @@ void Service::process_callback(Job job, const std::stop_token& stop) {
     const auto session = sessions_.find(job.plugin);
     if (session == sessions_.end() || !session->second || !session->second->active || session->second->disabled) return;
     if (job.method == "task_step" && cancelled(job)) job.method = "task_drop";
+    if (job.method == "ui_reply" && invalid(job.resource)) job.method = "ui_drop";
     json::Object request; request.set("method", job.method); request.set("token", job.token);
     if (job.read) {
         if (job.method == "task_step") request.set("io_result", job.read->take());
@@ -492,6 +507,7 @@ void Service::process_callback(Job job, const std::stop_token& stop) {
 }
 void Service::process(Job job, const std::stop_token& stop) {
     if (!catalog_) return;
+    if (job.resource && cancelled(job) && job.method == "command") return;
     if (job.method == "ui_reply" || job.method == "ui_drop" || job.method == "task_step" || job.method == "task_drop") {
         process_callback(std::move(job), stop); return;
     }

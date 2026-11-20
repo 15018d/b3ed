@@ -9,6 +9,7 @@ OutputPanel::OutputPanel(FontMeasurer& measurer, render::GlyphCache& glyphs, Cli
     : measurer_(&measurer), glyphs_(&glyphs), clipboard_(&clipboard) { set_visible(false); }
 float OutputPanel::header_height() const { return std::round(measurer_->line_height() * 1.5F); }
 void OutputPanel::set_content(std::string title, std::string text, bool reset_selection) {
+    if (form_) { remove_child(*form_); form_ = nullptr; }
     title_ = std::move(title); ++revision_;
     if (editor_ && text == text_ && !reset_selection) return;
     const bool focused = editor_ && editor_->focused();
@@ -30,12 +31,26 @@ void OutputPanel::set_content(std::string title, std::string text, bool reset_se
     if (selections) editor_->controller().scroll_to(scroll_x, scroll_y);
     if (focused && host()) host()->set_focus(editor_);
 }
+void OutputPanel::set_form(std::string title, const plugins::FormSpec& spec, bool reset) {
+    title_ = std::move(title); ++revision_;
+    if (editor_) { remove_child(*editor_); editor_ = nullptr; }
+    if (form_ && !reset) return;
+    const bool focused = form_ && host() && host()->focus() && host()->focus()->is_within(*form_);
+    if (form_) remove_child(*form_);
+    form_ = add_child(std::make_unique<FormPanel>(spec, *measurer_, *glyphs_, *clipboard_));
+    layout();
+    if (focused && host()) host()->set_focus(form_->first_focus());
+}
+Widget* OutputPanel::focus_target() const { return form_ ? form_->first_focus() : editor_; }
+float OutputPanel::preferred_height() const { return form_ ? header_height() + form_->preferred_height() : header_height() * 5; }
 void OutputPanel::clear() {
+    if (form_) { remove_child(*form_); form_ = nullptr; }
     if (editor_) { remove_child(*editor_); editor_ = nullptr; }
     title_.clear(); text_.clear(); ++revision_;
 }
 void OutputPanel::layout() {
     if (editor_) { const auto& b = bounds(); const float h = std::min(b.h, header_height()); editor_->set_bounds({b.x, b.y + h, b.w, std::max(0.0F, b.h - h)}); }
+    if (form_) { const auto& b = bounds(); const float h = std::min(b.h, header_height()); form_->set_bounds({b.x, b.y + h, b.w, std::max(0.0F, b.h - h)}); }
 }
 void OutputPanel::paint(PaintContext& context) {
     const auto& b = bounds(); const float h = header_height();

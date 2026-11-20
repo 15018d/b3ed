@@ -4,6 +4,7 @@
     "name": "Notes",
     "entry": "main.lua",
     "commands": [
+        {"name": "open", "title": "Open Note Panel"},
         {"name": "load", "title": "Load Note into Buffer"},
         {"name": "create", "title": "Create Note from Buffer"},
         {"name": "save", "title": "Save Bound Note"}

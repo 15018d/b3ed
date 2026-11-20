@@ -44,10 +44,10 @@ Result<Effects> plan_effects(const json::Value& result, std::string_view text) {
             if (!name || !name->as_string() || name->as_string()->empty() || name->as_string()->size() > 256 ||
                 !args || !args->as_object()) return Error{0, "Invalid editor command requested by plugin"};
             plan.commands.push_back({*name->as_string(), *args->as_object()});
-        } else if (*type->as_string() == "panel" || *type->as_string() == "close_panel") {
+        } else if (*type->as_string() == "panel" || *type->as_string() == "close_panel" || *type->as_string() == "form") {
             const auto* options = effect.find("options");
             if (!options) return Error{0, "Missing panel options"};
-            auto panel = parse_panel(*options, *type->as_string() == "close_panel");
+            auto panel = parse_panel(*options, *type->as_string() == "close_panel", *type->as_string() == "form");
             if (!panel) return panel.error();
             plan.panels.push_back(std::move(*panel));
         } else if (*type->as_string() == "decorations" || *type->as_string() == "clear_decorations") {

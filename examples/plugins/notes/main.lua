@@ -97,11 +97,17 @@ api.register_command("create", function(ctx, args)
     end)
 end)
 
-api.register_command("save", function(ctx)
+api.register_command("save", function(ctx, args)
     if not editable(ctx) then return end
     local note = notes[ctx.buffer]
     if not note then
         notify("Load or create a note in this buffer before saving")
+        return
+    end
+    local bound_path = note.path
+    if note.base and not bound_path:match("^[/\\]") and not bound_path:match("^%a:[/\\]") then bound_path = note.base .. "/" .. bound_path end
+    if args.path and args.path ~= bound_path then
+        notify("Load or create the selected path before saving")
         return
     end
     -- Не перечитываем диск перед заменой: это скрыло бы внешнюю правку за время ввода.
@@ -113,6 +119,20 @@ api.register_command("save", function(ctx)
         notes[original.buffer] = {path = note.path, base = note.base, text = original.text}
         notify("Note saved")
     end)
+end)
+
+api.register_command("open", function(ctx)
+    if not editable(ctx) then return end
+    local note = notes[ctx.buffer]
+    local path = note and note.path or ctx.settings.path
+    if note and note.base and not path:match("^[/\\]") and not path:match("^%a:[/\\]") then path = note.base .. "/" .. path end
+    api.show_form({id = "note", title = "Note", focus = true,
+        fields = {{id = "path", label = "Path", text = path}},
+        actions = {
+            {id = "load", label = "Load", command = "load"},
+            {id = "create", label = "Create", command = "create"},
+            {id = "save", label = "Save", command = "save"}
+        }, message = "Load or create a note; Escape returns to the editor"})
 end)
 
 api.on("document_closed", function(ctx)

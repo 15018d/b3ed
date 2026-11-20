@@ -76,7 +76,7 @@ std::string_view EditorApp::plugin_ui_context_error(const plugins::Update& sourc
 void EditorApp::reply_plugin_pick(const plugins::Update& source, std::int64_t token, json::Value answer, bool user, bool invoke) {
     if (source.generation != plugin_generation_) return;
     const auto status = plugins_->reply(source.plugin, source.generation, token, source.context,
-        std::move(answer), user ? 0 : source.depth + 1, invoke, source.focus, source.document);
+        std::move(answer), user ? 0 : source.depth + 1, invoke, source.focus, source.document, source.resource);
     if (!status) plugin_log(source.plugin + ": " + status.error().message, true);
 }
 void EditorApp::reject_plugin_pick(const plugins::Update& source, std::int64_t token, std::string reason, bool invoke) {
@@ -137,6 +137,9 @@ void EditorApp::cancel_plugin_pick(std::string reason, bool notify, bool user, s
     if (notify) reply_plugin_pick(current->source, current->request.token, cancelled(std::move(reason), std::move(query)), user);
 }
 void EditorApp::poll_plugin_pick() {
+    if (plugin_pick_ && plugin_pick_->source.resource && plugin_pick_->source.resource->cancelled) {
+        cancel_plugin_pick("closed"); return;
+    }
     if (plugin_pick_ && !plugin_ui_context_error(plugin_pick_->source, true).empty()) cancel_plugin_pick("stale");
 }
 }  // namespace b3ed::app

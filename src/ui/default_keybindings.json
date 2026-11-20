@@ -237,4 +237,8 @@
     { "keys": ["ctrl+1"], "command": "terminal.focus_editor", "context": [{ "key": "terminal_has_focus" }] },
     { "keys": ["escape"], "command": "plugins.hide_panel", "context": [{ "key": "plugin_panel_has_focus" }, { "key": "overlay_visible", "operand": false }] },
     { "keys": ["ctrl+1"], "command": "terminal.focus_editor", "context": [{ "key": "plugin_panel_has_focus" }] },
+    { "keys": ["tab"], "command": "plugins.form_next", "context": [{ "key": "plugin_form_has_focus" }, { "key": "overlay_visible", "operand": false }] },
+    { "keys": ["shift+tab"], "command": "plugins.form_previous", "context": [{ "key": "plugin_form_has_focus" }, { "key": "overlay_visible", "operand": false }] },
+    { "keys": ["enter"], "command": "plugins.form_accept", "context": [{ "key": "plugin_form_has_focus" }, { "key": "overlay_visible", "operand": false }] },
+    { "keys": ["escape"], "command": "plugins.form_editor", "context": [{ "key": "plugin_form_has_focus" }, { "key": "overlay_visible", "operand": false }] },
 ]

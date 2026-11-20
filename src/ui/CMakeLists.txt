@@ -14,6 +14,7 @@ add_library(b3ed_ui STATIC
   editor_view.cpp
   editor_widget.cpp
   find_panel.cpp
+  form_panel.cpp
   font_measurer.cpp
   info_popup.cpp
   keymap.cpp
