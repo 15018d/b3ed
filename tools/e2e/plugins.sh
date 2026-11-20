@@ -22,7 +22,7 @@ cleanup() {
 trap cleanup EXIT
 export XDG_CONFIG_HOME="$WORK/config" XDG_STATE_HOME="$WORK/state" XDG_DATA_HOME="$WORK/data"
 CFG="$XDG_CONFIG_HOME/b3ed"
-mkdir -p "$CFG/plugins/demo/lib" "$CFG/plugins/hung" "$CFG/plugins/broken" "$WORK/project"
+mkdir -p "$CFG/plugins/demo/lib" "$CFG/plugins/hung" "$CFG/plugins/broken" "$CFG/plugins/future" "$CFG/plugins/dependent" "$WORK/project"
 cat > "$CFG/settings.json" <<'JSON'
 {"hot_exit":false,"caret_blink":false,"git":false,"lsp":false,"auto_complete":false,"file_dialogs":"builtin"}
 JSON
@@ -35,6 +35,7 @@ cat > "$CFG/keybindings.json" <<'JSON'
  {"keys":["f9"],"command":"plugins.show_log"},
  {"keys":["f10"],"command":"plugin.hung.loop"},
  {"keys":["f11"],"command":"plugin.demo.chain"},
+ {"keys":["f12"],"command":"plugin.demo.probe"},
  {"keys":["alt+l"],"command":"app.open_menu","args":{"id":"lua"}}]
 JSON
 cat > "$CFG/menu.json" <<'JSON'
@@ -42,12 +43,20 @@ cat > "$CFG/menu.json" <<'JSON'
 JSON
 cat > "$CFG/plugins/demo/plugin.json" <<'JSON'
 {"api_version":1,"id":"demo","name":"Lua Demo","entry":"main.lua",
- "commands":[{"name":"upper","title":"Uppercase"},{"name":"insert","title":"Insert"},{"name":"fail","title":"Fail"},{"name":"chain","title":"Chain"}],
+ "requires_features":["editor.commands","editor.edits","events.documents","json"],
+ "commands":[{"name":"upper","title":"Uppercase"},{"name":"insert","title":"Insert"},{"name":"fail","title":"Fail"},{"name":"chain","title":"Chain"},{"name":"probe","title":"Probe"}],
  "events":["startup","document_opened","document_saved"]}
 JSON
 cat > "$CFG/plugins/demo/main.lua" <<'LUA'
 local api = require('b3ed')
 local transform = require('lib.transform')
+assert(api.has_feature('editor.edits'))
+api.register_command('probe', function()
+    local features=api.features();assert(api.json.type(features)=='array')
+    for i,id in ipairs(features) do assert(api.has_feature(id));if i>1 then assert(features[i-1]<id) end end
+    features[1]='future.fake';assert(not api.has_feature('future.fake') and api.features()[1]~='future.fake')
+    api.log('feature-probe:ready')
+end)
 api.register_command('upper', function(ctx)
     local edits = {}
     for _, s in ipairs(ctx.selections) do
@@ -78,6 +87,13 @@ cat > "$CFG/plugins/hung/main.lua" <<'LUA'
 b3ed.register_command('loop',function() while true do pcall(function() while true do end end) end end)
 LUA
 printf '{"api_version":99}\n' > "$CFG/plugins/broken/plugin.json"
+cat > "$CFG/plugins/future/plugin.json" <<'JSON'
+{"api_version":1,"id":"future","name":"Future","entry":"main.lua","events":["startup"],"requires_features":["future.api"]}
+JSON
+printf 'while true do end\n' > "$CFG/plugins/future/main.lua"
+cat > "$CFG/plugins/dependent/plugin.json" <<'JSON'
+{"api_version":1,"id":"dependent","name":"Dependent","dependencies":["future"]}
+JSON
 printf 'hello\nworld\n' > "$WORK/project/a.txt"
 printf 'second\n' > "$WORK/project/b.txt"
 "$B3ED" --no-session "$WORK/project" "$WORK/project/a.txt" > "$WORK/editor.log" 2>&1 &
@@ -98,6 +114,13 @@ assert sys.argv[2] in text, (sys.argv[2],text)
 PY
 }
 open_file() { keys ctrl+p sleep:0.3 "text:$1" sleep:0.2 Return sleep:0.6; }
+
+keys F12 sleep:0.4
+log_has 'feature-probe:ready'
+echo 'ok   plugins_feature_queries'
+log_has 'future: Required API features unavailable: future.api'
+log_has 'dependent: missing, disabled or cyclic dependency future'
+echo 'ok   plugins_feature_requirements_isolate_dependents'
 
 keys ctrl+a F6 sleep:0.5 ctrl+s sleep:0.3
 check_file a.txt $'HELLO\nWORLD\n'
@@ -129,6 +152,21 @@ log_has 'document_opened:'
 log_has 'document_saved:'
 log_has 'unsupported api_version'
 echo 'ok   plugins_events_broken_manifest_isolation'
+
+python3 - "$CFG/plugins/demo/plugin.json" <<'PY'
+import json,pathlib,sys
+p=pathlib.Path(sys.argv[1]);value=json.loads(p.read_text());value['requires_features'].append('future.api');p.write_text(json.dumps(value))
+PY
+keys F4 sleep:0.7 ctrl+a F6 sleep:0.3 ctrl+s sleep:0.3
+check_file a.txt 'MENU!!'
+log_has 'demo: Required API features unavailable: future.api'
+python3 - "$CFG/plugins/demo/plugin.json" <<'PY'
+import json,pathlib,sys
+p=pathlib.Path(sys.argv[1]);value=json.loads(p.read_text());value['requires_features'].remove('future.api');p.write_text(json.dumps(value))
+PY
+keys F4 sleep:0.7 ctrl+a text:recover ctrl+a F6 sleep:0.5 ctrl+s sleep:0.3
+check_file a.txt RECOVER
+echo 'ok   plugins_feature_requirements_reload'
 
 # Зависший сосед задерживает ответ, но UI продолжает менять документ. Старый снимок отклоняется.
 keys ctrl+a text:before ctrl+a F10 sleep:0.1 F6 ctrl+End 'text:-typed' sleep:2 ctrl+s sleep:0.3

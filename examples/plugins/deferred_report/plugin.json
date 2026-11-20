@@ -1,5 +1,6 @@
 {
     "api_version": 1,
+    "requires_features": ["tasks", "tasks.sleep", "ui.panels"],
     "id": "deferred_report",
     "name": "Deferred Report",
     "entry": "main.lua",

@@ -1,5 +1,6 @@
 {
     "api_version": 1,
+    "requires_features": ["editor.edits", "events.documents", "files.read_text", "files.write_text", "settings.scoped", "tasks", "ui.forms"],
     "id": "notes",
     "name": "Notes",
     "entry": "main.lua",

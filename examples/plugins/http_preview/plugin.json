@@ -1,5 +1,6 @@
 {
     "api_version": 1,
+    "requires_features": ["http.request", "settings.scoped", "tasks", "ui.panels"],
     "id": "http_preview",
     "name": "HTTP Preview",
     "entry": "main.lua",

@@ -27,6 +27,7 @@
 #include "plugins/file_write.hpp"
 #include "plugins/process_io.hpp"
 #include "plugins/http_io.hpp"
+#include "plugins/features.hpp"
 #include <limits>
 
 namespace b3ed::plugins {
@@ -290,6 +291,17 @@ struct Runtime::Impl {
         runtime.json_value(lua, 1, 0, nodes, ancestors, kind);
         runtime.mark_json_table(lua, 1, kind);
         lua_pushvalue(lua, 1); return 1;
+    }
+    static int list_features(lua_State* lua) {
+        json::Array result;
+        const auto supported = available_features(); result.reserve(supported.size());
+        for (const auto& feature : supported) result.emplace_back(std::string(feature.id));
+        self(lua).push(lua, json::Value(std::move(result))); return 1;
+    }
+    static int query_feature(lua_State* lua) {
+        const auto id = string(lua, 1);
+        if (!feature_id_ok(id)) return luaL_error(lua, "Expected an API feature id (up to 80 lowercase ASCII bytes)");
+        lua_pushboolean(lua, has_feature(id)); return 1;
     }
     void effect(lua_State* lua, json::Object value) {
         if (task_running) luaL_error(lua, "Task work cannot request editor actions");
@@ -716,7 +728,9 @@ struct Runtime::Impl {
         for (const auto* name : {"dofile", "loadfile", "load", "collectgarbage", "print"}) { lua_pushnil(state); lua_setglobal(state, name); }
         lua_pushcfunction(state, require); lua_setglobal(state, "require");
         lua_newtable(state);
-        lua_pushinteger(state, 1); lua_setfield(state, -2, "api_version");
+        lua_pushinteger(state, kApiVersion); lua_setfield(state, -2, "api_version");
+        lua_pushcfunction(state, list_features); lua_setfield(state, -2, "features");
+        lua_pushcfunction(state, query_feature); lua_setfield(state, -2, "has_feature");
         lua_pushlightuserdata(state, this); lua_setfield(state, -2, "null");
         lua_newtable(state);
         lua_pushcfunction(state, json_encode); lua_setfield(state, -2, "encode");
@@ -789,6 +803,8 @@ struct Runtime::Impl {
         if (operation != "activate" && operation != "command" && operation != "event" && operation != "ui_reply" && operation != "ui_drop") return failure("Unknown host method");
         if (*method->as_string() == "activate") {
             if (loaded) return failure("Plugin is already active");
+            if (const auto supported = check_required_features(manifest.requires_features); !supported)
+                return failure(supported.error().message, true);
             const auto source = read_resource(manifest.root, manifest.entry);
             if (!source) return failure(source.error().message, true);
             activating = true;

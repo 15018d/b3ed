@@ -1,5 +1,6 @@
 {
     "api_version": 1,
+    "requires_features": ["files.read_text", "files.write_text", "tasks"],
     "id": "file_writer",
     "name": "File Writer",
     "entry": "main.lua",

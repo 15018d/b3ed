@@ -1,5 +1,6 @@
 {
     "api_version": 1,
+    "requires_features": ["resources.language_packages"],
     "id": "b3script",
     "name": "B3 Script",
     "contributes": {

@@ -1,5 +1,6 @@
 {
     "api_version": 1,
+    "requires_features": ["editor.edits", "ui.quick_pick"],
     "id": "quick_pick",
     "name": "Quick Pick",
     "entry": "main.lua",

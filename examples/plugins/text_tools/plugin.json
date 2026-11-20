@@ -1,5 +1,6 @@
 {
     "api_version": 1,
+    "requires_features": ["editor.edits", "events.documents"],
     "id": "text_tools",
     "name": "Text Tools",
     "entry": "main.lua",

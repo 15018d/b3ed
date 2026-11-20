@@ -39,6 +39,7 @@ struct Manifest {
     std::vector<Command> commands;
     std::vector<std::string> events;
     std::vector<std::string> dependencies;
+    std::vector<std::string> requires_features;
     std::vector<Contribution> contributions;
     std::vector<config::SettingSpec> settings;
     std::optional<std::vector<std::string>> activation_languages;

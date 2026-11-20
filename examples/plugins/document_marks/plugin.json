@@ -1,5 +1,6 @@
 {
     "api_version": 1,
+    "requires_features": ["editor.decorations", "events.documents", "settings.scoped", "tasks"],
     "id": "document_marks",
     "name": "Document Marks",
     "entry": "main.lua",

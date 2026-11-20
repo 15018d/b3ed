@@ -1,5 +1,6 @@
 {
     "api_version": 1,
+    "requires_features": ["files.read_text", "tasks", "ui.panels"],
     "id": "file_reader",
     "name": "File Reader",
     "entry": "main.lua",

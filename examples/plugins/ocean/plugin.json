@@ -1,5 +1,6 @@
 {
     "api_version": 1,
+    "requires_features": ["resources.color_themes", "resources.icon_themes"],
     "id": "ocean",
     "name": "Ocean",
     "contributes": {

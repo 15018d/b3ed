@@ -1,5 +1,6 @@
 {
     "api_version": 1,
+    "requires_features": ["ui.panels"],
     "id": "output_panel",
     "name": "Output Panel",
     "entry": "main.lua",

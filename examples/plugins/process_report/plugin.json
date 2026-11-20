@@ -1,5 +1,6 @@
 {
     "api_version": 1,
+    "requires_features": ["process.run", "settings.scoped", "tasks", "ui.panels"],
     "id": "process_report",
     "name": "Process Report",
     "entry": "main.lua",

@@ -11,6 +11,7 @@
 
 #include "core/utf8.hpp"
 #include "plugins/settings.hpp"
+#include "plugins/features.hpp"
 #include "platform/fs.hpp"
 
 namespace b3ed::plugins {
@@ -71,14 +72,15 @@ Status contributions(const json::Value& value, std::string_view key, ResourceKin
 }  // namespace
 Result<Manifest> parse_manifest(std::string_view text) {
     if (text.size() > std::size_t{64} * 1024 || !utf8::is_valid(text)) return Error{0, "Plugin manifest must be UTF-8 and at most 64 KiB"};
-    const auto root = json::parse(text, {.max_depth = 16});
+    const auto root = json::parse(text, {.max_depth = 16, .reject_duplicate_keys = true});
     if (!root) return root.error();
     if (!root->as_object()) return Error{0, "Plugin manifest must be an object"};
     for (const auto& [key, unused] : *root->as_object())
-        if (key != "api_version" && key != "id" && key != "name" && key != "entry" && key != "commands" && key != "events" && key != "dependencies" && key != "contributes" && key != "activation_languages")
+        if (key != "api_version" && key != "id" && key != "name" && key != "entry" && key != "commands" && key != "events" && key != "dependencies" && key != "requires_features" && key != "contributes" && key != "activation_languages")
             return Error{0, "Unknown plugin manifest key: " + key};
     const auto* version = root->find("api_version");
-    if (!version || !version->is_integer() || version->as_integer() != 1) return Error{0, "Plugin requires unsupported api_version (expected 1)"};
+    if (!version || !version->is_integer() || version->as_integer() != kApiVersion)
+        return Error{0, "Plugin requires unsupported api_version (expected " + std::to_string(kApiVersion) + ")"};
     Manifest result;
     result.source = std::string(text);
     for (const auto* key : {"id", "name"}) {
@@ -101,14 +103,17 @@ Result<Manifest> parse_manifest(std::string_view text) {
     }
     auto events = names(*root, "events");
     auto dependencies = names(*root, "dependencies");
+    auto required = names(*root, "requires_features");
     if (!events) return events.error();
     if (!dependencies) return dependencies.error();
+    if (!required) return required.error();
     for (const auto& event : *events)
         if (event != "startup" && event != "document_opened" && event != "document_saved" &&
             event != "document_changed" && event != "document_closed") return Error{0, "Unsupported plugin event: " + event};
     if (std::ranges::find(*dependencies, result.id) != dependencies->end()) return Error{0, "Plugin cannot depend on itself"};
     result.events = std::move(*events);
     result.dependencies = std::move(*dependencies);
+    result.requires_features = std::move(*required);
     if (const auto* commands = root->find("commands")) {
         const auto* array = commands->as_array();
         if (!array || array->size() > 32) return Error{0, "Plugin can declare at most 32 commands"};
@@ -139,6 +144,8 @@ Result<Manifest> parse_manifest(std::string_view text) {
             if (!status) return status.error();
         }
     }
+    if (const auto supported = check_required_features(result.requires_features); !supported)
+        return Error{0, result.id + ": " + supported.error().message};
     return result;
 }
 Result<std::filesystem::path> resource_path(const std::filesystem::path& root, std::string_view relative) {
