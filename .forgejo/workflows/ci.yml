@@ -16,7 +16,7 @@ on:
 env:
   # Системные заголовки для GUI (SDL3: X11/Wayland/EGL; поиск шрифтов: fontconfig).
   GUI_PACKAGES: >-
-    pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev
+    pkg-config python3 libssl-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev
     libxss-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libegl-dev
     libgl-dev libfontconfig-dev libdbus-1-dev libibus-1.0-dev fonts-dejavu-core
   CHECKOUT: |

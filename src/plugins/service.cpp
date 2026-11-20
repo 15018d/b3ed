@@ -14,6 +14,7 @@
 #include "plugins/file_io.hpp"
 #include "plugins/file_write.hpp"
 #include "plugins/process_io.hpp"
+#include "plugins/http_io.hpp"
 
 namespace b3ed::plugins {
 namespace {
@@ -275,6 +276,7 @@ bool Service::next_job(const std::stop_token& stop, Job& job) {
             if (task.read) return task.read->ready();
             if (task.write) return task.write->ready();
             if (task.process) return task.process->ready();
+            if (task.http) return task.http->ready();
             return task.schedule.runnable(now);
         });
         if (runnable != tasks_.end()) {
@@ -288,6 +290,7 @@ bool Service::next_job(const std::stop_token& stop, Job& job) {
             if (task.read && (!due || task.read->deadline() < *due)) due = task.read->deadline();
             if (task.write && (!due || task.write->deadline() < *due)) due = task.write->deadline();
             if (task.process && (!due || task.process->deadline() < *due)) due = task.process->deadline();
+            if (task.http && (!due || task.http->deadline() < *due)) due = task.http->deadline();
         }
         if (due) condition_.wait_until(lock, stop, *due, [&] { return wake_serial_ != serial; });
         else condition_.wait(lock, stop, [&] { return wake_serial_ != serial; });
@@ -351,6 +354,7 @@ void Service::process_tasks(const Job& source, const json::Value& result, const 
         task.read.reset();
         task.write.reset();
         task.process.reset();
+        task.http.reset();
         task.context.text.reset(); task.task = std::make_shared<CancellationState>();
         task.args = json::Object{};
         bool admitted = false;
@@ -401,6 +405,13 @@ Status Service::suspend_task(Job& job, const json::Value& result, std::chrono::m
         auto write = FileWrite::start(*request, wake, cancelled);
         if (write) { job.write = std::move(*write); job.schedule = schedule; }
         else { failed(write_error("worker_failed", write.error().message)); }
+    } else if (const auto* http_options = result.find("task_http_request")) {
+        const auto request = parse_http_request(*http_options);
+        if (!request) return request.error();
+        const auto executable = executable_.empty() ? fs::executable_path() : Result<std::filesystem::path>(executable_);
+        auto http = executable ? TaskHttp::start(*request, *executable, wake, cancelled) : Result<std::shared_ptr<TaskHttp>>(executable.error());
+        if (http) { job.http = std::move(*http); job.schedule = schedule; }
+        else { failed(read_error("worker_failed", http.error().message)); }
     } else if (const auto* process_options = result.find("task_run_process")) {
         const auto request = parse_process_request(*process_options);
         if (!request) return request.error();
@@ -428,6 +439,10 @@ void Service::process_callback(Job job, const std::stop_token& stop) {
     if (job.process) {
         if (job.method == "task_step") request.set("io_result", job.process->take());
         job.process.reset();
+    }
+    if (job.http) {
+        if (job.method == "task_step") request.set("io_result", job.http->take());
+        job.http.reset();
     }
     if (job.method == "task_step" && !job.args.is_null() && job.args.find("io_result")) {
         request.set("io_result", *job.args.find("io_result"));

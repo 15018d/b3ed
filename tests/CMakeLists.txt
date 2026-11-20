@@ -40,6 +40,7 @@ add_executable(b3ed_tests
   plugins/tasks_test.cpp
   plugins/file_io_test.cpp
   plugins/notes_test.cpp
+  plugins/http_io_test.cpp
   plugins/process_io_test.cpp
   plugins/settings_test.cpp
   platform/file_watcher_test.cpp
@@ -65,6 +66,12 @@ b3ed_set_warnings(b3ed_tests)
 b3ed_link_sanitizer_support(b3ed_tests)
 add_test(NAME b3ed_tests COMMAND b3ed_tests)
 target_include_directories(b3ed_tests PRIVATE ${PROJECT_SOURCE_DIR})
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_library(b3ed_http_resolver_shim SHARED platform/http_resolver_shim.cpp)
+  target_link_libraries(b3ed_http_resolver_shim PRIVATE ${CMAKE_DL_LIBS})
+  add_dependencies(b3ed_tests b3ed_http_resolver_shim)
+  target_compile_definitions(b3ed_tests PRIVATE B3ED_HTTP_RESOLVER_SHIM="$<TARGET_FILE:b3ed_http_resolver_shim>")
+endif()
 if(B3ED_BUILD_GUI)
   target_sources(b3ed_tests PRIVATE
     render/font_test.cpp

@@ -23,6 +23,7 @@ class HostSession;
 class FileRead;
 class FileWrite;
 class TaskProcess;
+class TaskHttp;
 class ReadWake;
 struct CancellationState {
     std::atomic<bool> cancelled{false};
@@ -86,6 +87,7 @@ private:
         std::shared_ptr<FileRead> read;
         std::shared_ptr<FileWrite> write;
         std::shared_ptr<TaskProcess> process;
+        std::shared_ptr<TaskHttp> http;
         std::string task_error;
     };
     struct Change { Job job; std::chrono::steady_clock::time_point due; };

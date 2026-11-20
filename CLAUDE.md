@@ -105,6 +105,7 @@ bash tools/e2e/plugin_waits.sh              # Lua-ожидание: watchdog, в
 bash tools/e2e/plugin_files.sh              # Lua-файлы: UTF-8, создание/замена, конфликты, исходный документ, отмена и Undo
 bash tools/e2e/plugin_notes.sh              # Notes: загрузка/создание/сохранение, исходная версия, конфликты, Undo и отмена/повтор
 bash tools/e2e/plugin_processes.sh          # Lua-процессы: argv/stdin/env, вывод, watchdog, отмена потомков, фокус и выход
+bash tools/e2e/plugin_http.sh               # HTTP(S): локальный сервер, статусы/ошибки, ввод/Undo, фокус и отмена соединений
 # Один сценарий: B3ED_E2E_FILTER=rename_foreign_unsaved bash tools/e2e/rename.sh
 bash tools/e2e/plugin_settings.sh           # Lua-настройки: слои/области, lazy activation, Set Syntax и Save As
 tools/e2e/run.sh                            # e2e в изолированном Xvfb (~15 мин; можно в фоне)

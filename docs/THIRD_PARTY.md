@@ -4,6 +4,7 @@
 ядро — [cmake/Dependencies.cmake](../cmake/Dependencies.cmake),
 подсветка синтаксиса — [cmake/DependenciesSyntax.cmake](../cmake/DependenciesSyntax.cmake),
 Lua — [cmake/DependenciesLua.cmake](../cmake/DependenciesLua.cmake),
+HTTP(S) — [cmake/DependenciesHttp.cmake](../cmake/DependenciesHttp.cmake),
 GUI — [cmake/DependenciesGui.cmake](../cmake/DependenciesGui.cmake) (только при `B3ED_BUILD_GUI=ON`).
 Таблицы Unicode и проверочные данные хранятся в репозитории; их источники и генератор
 описаны в [tools/unicode](../tools/unicode/README.md).
@@ -22,13 +23,17 @@ GUI — [cmake/DependenciesGui.cmake](../cmake/DependenciesGui.cmake) (толь�
 | [Font Awesome Free Solid](https://github.com/FortAwesome/Font-Awesome/tree/6.7.2) | 6.7.2 | SIL OFL 1.1 (TTF) | `b3ed_ui`: встроенные значки дерева, общий атлас глифов | оригинальный TTF в `resources/fonts`, SHA-256 при конфигурации |
 | [Unicode UCD](https://www.unicode.org/Public/18.0.0/ucd/) | 18.0.0 | Unicode-3.0 | `b3ed_core`: свойства графем; conformance fixture только в тестах | производная таблица и официальный тест, генератор с SHA-256 — [tools/unicode](../tools/unicode/README.md) |
 | fontconfig | системная | MIT | `b3ed_render` (Linux): поиск шрифтов | пакет дистрибутива |
+| [libcurl](https://curl.se/download.html) | 8.23.0 | curl (MIT-подобная) | `b3ed_platform`: только HTTP-помощник доверенных плагинов | официальный архив + SHA-256; подпись Daniel Stenberg проверена |
+| [OpenSSL](https://openssl-library.org/) | системная, 3.x и новее | Apache-2.0 | libcurl на Linux: TLS и системное доверие; Windows использует Schannel | пакет дистрибутива (`libssl-dev`), динамическая линковка |
 | [doctest](https://github.com/doctest/doctest) | 2.4.12 | MIT | только тесты | git-тег |
 
 Все лицензии совместимы с GPL-3.0-or-later (FreeType используем под FTL). При распространении
 бинарных сборок тексты лицензий PCRE2, sljit, SDL3, FreeType (`docs/FTL.TXT`), HarfBuzz,
 tree-sitter, Lua (`docs/LUA-LICENSE.txt`), libvterm (`docs/LIBVTERM-LICENSE.txt`), грамматик, Font Awesome
 (`resources/fonts/FONT-AWESOME-LICENSE.txt`) и Unicode (`docs/UNICODE-LICENSE.txt`)
-должны поставляться вместе с b3ed.
+должны поставляться вместе с b3ed. Лицензия libcurl включена в
+[CURL-LICENSE.txt](CURL-LICENSE.txt); при поставке OpenSSL вместе с бинарником
+также требуется его лицензия Apache-2.0 и уведомления выбранного пакета.
 Шрифт и его лицензия также встроены в бинарник; источник и контрольные суммы —
 [resources/fonts/README.md](../resources/fonts/README.md).
 
@@ -40,6 +45,7 @@ tree-sitter, Lua (`docs/LUA-LICENSE.txt`), libvterm (`docs/LIBVTERM-LICENSE.txt`
 | SDL3-3.4.18 | Sam Lantinga, `1528 635D 8053 A57F 77D1 E086 30A5 9377 A776 3BE6` (+ второй его ключ `0900 1043…`) | давний известный ключ релизов SDL |
 | freetype-2.15.0 | Werner Lemberg, `E306 7470 7856 409F F194 8010 BE6C 3AAC 63AD 8E3F` | этим ключом подписаны все релизы с 2.12.1 (2022); до этого — его же ключом `58E0 C111…` |
 | harfbuzz-14.6.0 | — | проект не подписывает релизы; только TLS GitHub + фиксированный SHA-256 |
+| curl-8.23.0 | Daniel Stenberg, `27ED EAF2 2F3A BCEB 50DB 9A12 5CC9 08FD B71E 12C2` | ключ указан в [официальной инструкции проверки](https://curl.se/docs/verify.html); подпись архива проверена |
 | lua-5.4.9 | — | официальный HTTPS-архив lua.org и опубликованный на странице загрузки SHA-256; отдельная подпись архива не опубликована |
 | tree-sitter и грамматики | — | релизы не подписываются; архивы тегов GitHub (стабильны) + фиксированный SHA-256 |
 | tree-sitter-typescript 0.23.2 | Amaan Qureshi, `FCC1 3F47 A690 0D64 239F F13B E678 90AD C422 7273` | подпись коммита `f975a621f4e7f532fe322e13c4f79495e0a7b2e7`, на который указывает тег, проверена GPG; ключ опубликован в [профиле сопровождающего](https://github.com/amaanq.gpg) |

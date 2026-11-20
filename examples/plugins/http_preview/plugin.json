@@ -1,0 +1,11 @@
+{
+    "api_version": 1,
+    "id": "http_preview",
+    "name": "HTTP Preview",
+    "entry": "main.lua",
+    "commands": [{"name": "fetch", "title": "Fetch Text from URL"}],
+    "contributes": {"settings": [
+        {"id": "url", "default": "", "scope": "application",
+         "description": "Absolute HTTP(S) URL to fetch into a text panel. No document text is sent."}
+    ]}
+}
