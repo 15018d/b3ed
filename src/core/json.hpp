@@ -125,6 +125,8 @@ struct ParseOptions {
     bool allow_trailing_commas = true;
     std::size_t max_depth = 256;  // защита от переполнения стека на вредоносном вводе
     TopLevelSpans* spans = nullptr;  // заполнить позиции верхнего уровня
+    std::size_t max_nodes = 0;  // ноль — без лимита; ключи объектов узлами не считаются
+    bool reject_duplicate_keys = false;
 };
 
 // Ошибка разбора: Error::message — "строка:колонка: описание" (с 1).

@@ -33,6 +33,7 @@ add_executable(b3ed_tests
   lsp/workspace_edit_test.cpp
   packages/registry_test.cpp
   plugins/plugins_test.cpp
+  plugins/json_test.cpp
   plugins/languages_test.cpp
   plugins/quick_pick_test.cpp
   plugins/panels_test.cpp

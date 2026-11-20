@@ -35,7 +35,11 @@ namespace b3ed::plugins {
 namespace {
 constexpr std::size_t kMemory = std::size_t{16} << 20U;
 constexpr std::size_t kText = std::size_t{1} << 20U;
+constexpr std::size_t kJsonDepth = 16;
+constexpr std::size_t kJsonNodes = 4096;
+constexpr std::size_t kJsonKey = 256;
 using Clock = std::chrono::steady_clock;
+enum class JsonTableKind { Inferred, Array, Object };
 json::Value failure(std::string message, bool fatal = false) {
     if (message.size() > 32768 || !utf8::is_valid(message)) message = "Plugin returned an invalid or oversized error message";
     json::Object result;
@@ -69,6 +73,7 @@ struct Runtime::Impl {
     std::map<std::string, int, std::less<>> commands;
     std::map<std::string, int, std::less<>> events;
     std::map<std::string, int, std::less<>> modules;
+    int json_types = LUA_NOREF;  // слабые ключи: тип таблицы не удерживает её после GC
     std::set<std::string> loading;
     std::size_t module_bytes = 0;
     std::size_t effect_bytes = 0;
@@ -136,6 +141,19 @@ struct Runtime::Impl {
         if (size > kText || !utf8::is_valid(std::string_view(data, size))) luaL_error(lua, "String is too large or is not UTF-8");
         return std::string(data, size);
     }
+    void mark_json_table(lua_State* lua, int index, JsonTableKind kind) const {
+        index = lua_absindex(lua, index);
+        lua_rawgeti(lua, LUA_REGISTRYINDEX, json_types);
+        lua_pushvalue(lua, index); lua_pushinteger(lua, static_cast<lua_Integer>(kind)); lua_rawset(lua, -3);
+        lua_pop(lua, 1);
+    }
+    JsonTableKind json_table_kind(lua_State* lua, int index) const {
+        index = lua_absindex(lua, index);
+        lua_rawgeti(lua, LUA_REGISTRYINDEX, json_types);
+        lua_pushvalue(lua, index); lua_rawget(lua, -2);
+        const auto kind = static_cast<JsonTableKind>(lua_tointeger(lua, -1));
+        lua_pop(lua, 2); return kind;
+    }
     void push(lua_State* lua, const json::Value& value) {
         if (value.is_null()) { lua_pushlightuserdata(lua, this); }
         else if (const auto boolean = value.as_bool()) { lua_pushboolean(lua, *boolean); }
@@ -144,15 +162,18 @@ struct Runtime::Impl {
         else if (const auto* text = value.as_string()) { lua_pushlstring(lua, text->data(), text->size()); }
         else if (const auto* array = value.as_array()) {
             lua_createtable(lua, static_cast<int>(array->size()), 0);
+            mark_json_table(lua, -1, JsonTableKind::Array);
             lua_Integer index = 0;
             for (const auto& item : *array) { push(lua, item); lua_rawseti(lua, -2, ++index); }
         } else if (const auto* object = value.as_object()) {
             lua_createtable(lua, 0, static_cast<int>(object->size()));
+            mark_json_table(lua, -1, JsonTableKind::Object);
             for (const auto& [key, item] : *object) { lua_pushlstring(lua, key.data(), key.size()); push(lua, item); lua_rawset(lua, -3); }
         }
     }
-    json::Value json_value(lua_State* lua, int index, std::size_t depth, std::size_t& nodes, std::set<const void*>& ancestors) {
-        if (depth > 16 || ++nodes > 4096) luaL_error(lua, "JSON value is too complex");
+    json::Value json_value(lua_State* lua, int index, std::size_t depth, std::size_t& nodes,
+                           std::set<const void*>& ancestors, JsonTableKind requested = JsonTableKind::Inferred) {
+        if (depth > kJsonDepth || ++nodes > kJsonNodes) luaL_error(lua, "JSON value is too complex");
         index = lua_absindex(lua, index);
         switch (lua_type(lua, index)) {
             case LUA_TNIL: return {};
@@ -175,25 +196,27 @@ struct Runtime::Impl {
                 const void* identity = lua_topointer(lua, index);
                 if (!ancestors.insert(identity).second) luaL_error(lua, "Cyclic JSON table");
                 const std::size_t length = lua_rawlen(lua, index);
-                if (length > 4096) luaL_error(lua, "JSON array is too large");
+                if (length > kJsonNodes) luaL_error(lua, "JSON array is too large");
+                const auto kind = requested == JsonTableKind::Inferred ? json_table_kind(lua, index) : requested;
+                const bool is_array = kind == JsonTableKind::Array || (kind == JsonTableKind::Inferred && length > 0);
                 json::Object object;
                 json::Array array;
                 std::size_t count = 0;
                 lua_pushnil(lua);
                 while (lua_next(lua, index)) {
                     ++count;
-                    if (length > 0) {
+                    if (is_array) {
                         if (!lua_isinteger(lua, -2) || lua_tointeger(lua, -2) < 1 ||
                             std::cmp_greater(lua_tointeger(lua, -2), length)) luaL_error(lua, "Mixed JSON array/object table");
                     } else {
                         const auto key = string(lua, -2);
                         conversion_bytes += key.size();
-                        if (key.size() > 256 || conversion_bytes > kText) luaL_error(lua, "JSON object keys exceeded their size limit");
+                        if (key.size() > kJsonKey || conversion_bytes > kText) luaL_error(lua, "JSON object keys exceeded their size limit");
                         object.set(key, json_value(lua, -1, depth + 1, nodes, ancestors));
                     }
                     lua_pop(lua, 1);
                 }
-                if (length > 0) {
+                if (is_array) {
                     if (count != length) luaL_error(lua, "Sparse JSON array");
                     for (std::size_t i = 1; i <= length; ++i) {
                         lua_rawgeti(lua, index, static_cast<lua_Integer>(i));
@@ -202,12 +225,71 @@ struct Runtime::Impl {
                     }
                 }
                 ancestors.erase(identity);
-                return length > 0 ? json::Value(std::move(array)) : json::Value(std::move(object));
+                return is_array ? json::Value(std::move(array)) : json::Value(std::move(object));
             }
             default: break;
         }
         luaL_error(lua, "Unsupported JSON value");
         return {};
+    }
+    static int json_encode(lua_State* lua) {
+        auto& runtime = self(lua); runtime.conversion_bytes = 0;
+        std::set<const void*> ancestors; std::size_t nodes = 0;
+        const auto value = runtime.json_value(lua, 1, 0, nodes, ancestors);
+        const auto text = json::write(value, {.indent = 0});
+        if (text.size() > kText) return luaL_error(lua, "Encoded JSON exceeds 1 MiB");
+        lua_pushlstring(lua, text.data(), text.size()); return 1;
+    }
+    static int json_type(lua_State* lua) {
+        auto& runtime = self(lua);
+        const char* name = nullptr;
+        switch (lua_type(lua, 1)) {
+            case LUA_TNIL: name = "null"; break;
+            case LUA_TLIGHTUSERDATA: if (lua_touserdata(lua, 1) == &runtime) name = "null"; break;
+            case LUA_TBOOLEAN: name = "boolean"; break;
+            case LUA_TNUMBER: name = "number"; break;
+            case LUA_TSTRING: name = "string"; break;
+            case LUA_TTABLE: {
+                const auto kind = runtime.json_table_kind(lua, 1);
+                name = kind == JsonTableKind::Array || (kind == JsonTableKind::Inferred && lua_rawlen(lua, 1) > 0) ? "array" : "object";
+                break;
+            }
+            default: break;
+        }
+        lua_pushstring(lua, name); return 1;
+    }
+    static const char* json_shape_error(const json::Value& value, std::size_t depth) {
+        if (depth > kJsonDepth) return "JSON nesting exceeds depth 16";
+        if (const auto* object = value.as_object()) {
+            for (const auto& [key, item] : *object) {
+                if (key.size() > kJsonKey) return "JSON object keys exceed 256 bytes";
+                if (const auto* error = json_shape_error(item, depth + 1)) return error;
+            }
+        } else if (const auto* array = value.as_array()) {
+            for (const auto& item : *array) if (const auto* error = json_shape_error(item, depth + 1)) return error;
+        }
+        return nullptr;
+    }
+    static int json_decode(lua_State* lua) {
+        auto& runtime = self(lua);
+        const auto text = string(lua, 1);
+        const auto value = json::parse(text, {.allow_comments = false, .allow_trailing_commas = false,
+            .max_depth = kJsonDepth + 1, .max_nodes = kJsonNodes, .reject_duplicate_keys = true,});
+        if (!value) return luaL_error(lua, "Invalid JSON: %s", value.error().message.c_str());
+        if (const auto* error = json_shape_error(*value, 0)) return luaL_error(lua, "%s", error);
+        runtime.push(lua, *value); return 1;
+    }
+    static int json_table(lua_State* lua) {
+        auto& runtime = self(lua);
+        const auto kind = static_cast<JsonTableKind>(lua_tointeger(lua, lua_upvalueindex(1)));
+        if (lua_isnoneornil(lua, 1)) { lua_settop(lua, 0); lua_newtable(lua); }
+        luaL_checktype(lua, 1, LUA_TTABLE);
+        runtime.conversion_bytes = 0;
+        std::set<const void*> ancestors; std::size_t nodes = 0;
+        // Сначала валидация: пойманная ошибка не меняет ранее выбранный тип таблицы.
+        runtime.json_value(lua, 1, 0, nodes, ancestors, kind);
+        runtime.mark_json_table(lua, 1, kind);
+        lua_pushvalue(lua, 1); return 1;
     }
     void effect(lua_State* lua, json::Object value) {
         if (task_running) luaL_error(lua, "Task work cannot request editor actions");
@@ -620,6 +702,9 @@ struct Runtime::Impl {
         state = lua_newstate(allocate, this);  // NOLINT(cppcoreguidelines-prefer-member-initializer)
         if (!state) return;
         *static_cast<Impl**>(lua_getextraspace(state)) = this;
+        lua_newtable(state); lua_newtable(state);
+        lua_pushliteral(state, "k"); lua_setfield(state, -2, "__mode");
+        lua_setmetatable(state, -2); json_types = luaL_ref(state, LUA_REGISTRYINDEX);
         const std::pair<const char*, lua_CFunction> libraries[] = {
             {"_G", luaopen_base}, {LUA_TABLIBNAME, luaopen_table}, {LUA_STRLIBNAME, luaopen_string},
             {LUA_MATHLIBNAME, luaopen_math}, {LUA_UTF8LIBNAME, luaopen_utf8},
@@ -633,6 +718,16 @@ struct Runtime::Impl {
         lua_newtable(state);
         lua_pushinteger(state, 1); lua_setfield(state, -2, "api_version");
         lua_pushlightuserdata(state, this); lua_setfield(state, -2, "null");
+        lua_newtable(state);
+        lua_pushcfunction(state, json_encode); lua_setfield(state, -2, "encode");
+        lua_pushcfunction(state, json_decode); lua_setfield(state, -2, "decode");
+        lua_pushcfunction(state, json_type); lua_setfield(state, -2, "type");
+        lua_pushlightuserdata(state, this); lua_setfield(state, -2, "null");
+        for (const auto kind : {JsonTableKind::Array, JsonTableKind::Object}) {
+            lua_pushinteger(state, static_cast<lua_Integer>(kind)); lua_pushcclosure(state, json_table, 1);
+            lua_setfield(state, -2, kind == JsonTableKind::Array ? "array" : "object");
+        }
+        lua_setfield(state, -2, "json");
         lua_pushcfunction(state, quick_pick); lua_setfield(state, -2, "quick_pick");
         lua_pushcfunction(state, start_task); lua_setfield(state, -2, "start_task");
         lua_pushcfunction(state, cancel_task); lua_setfield(state, -2, "cancel_task");

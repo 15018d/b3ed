@@ -11,6 +11,23 @@
 using namespace b3ed;
 using json::Value;
 
+TEST_CASE("json: optional node budgets count values before allocation") {
+    CHECK(json::parse(R"({"items":[1,2]})", {.max_nodes = 4}));
+    CHECK_FALSE(json::parse(R"({"items":[1,2]})", {.max_nodes = 3}));
+    CHECK(json::parse("null", {.max_nodes = 1}));
+    CHECK(json::parse("[]", {.max_nodes = 1}));
+    CHECK_FALSE(json::parse("[null]", {.max_nodes = 1}));
+    CHECK_FALSE(json::parse(R"({"same":1,"same":2})", {.max_nodes = 2}));
+    CHECK(json::parse("[1,2,3]", {.max_nodes = 0}));
+}
+
+TEST_CASE("json: strict duplicate rejection is independent from JSONC defaults") {
+    CHECK(json::parse(R"({"same":1,"same":2})"));
+    CHECK_FALSE(json::parse(R"({"same":1,"same":2})", {.reject_duplicate_keys = true}));
+    CHECK_FALSE(json::parse(R"({"same":1,"\u0073ame":2})", {.reject_duplicate_keys = true}));
+    CHECK(json::parse(R"({"left":{"same":1},"right":{"same":2}})", {.reject_duplicate_keys = true}));
+}
+
 namespace {
 
 Value parse_ok(std::string_view text) {

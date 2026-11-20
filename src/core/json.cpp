@@ -190,6 +190,7 @@ private:
 
     bool parse_value(Value& out, std::size_t depth) {
         if (eof()) return fail("unexpected end of input, expected a value");
+        if (opt_.max_nodes != 0 && ++nodes_ > opt_.max_nodes) return fail("too many JSON values");
         switch (peek()) {
             case '{': return parse_object(out, depth);
             case '[': return parse_array(out, depth);
@@ -245,6 +246,7 @@ private:
             std::string key;
             if (!parse_string(key) || !skip_space()) return false;
             if (peek() != ':') return fail("expected ':' after the key");
+            if (opt_.reject_duplicate_keys && obj.contains(key)) return fail("duplicate object key");
             ++pos_;
             Value v;
             if (!skip_space()) return false;
@@ -417,6 +419,7 @@ private:
 
     std::string_view s_;
     ParseOptions opt_;
+    std::size_t nodes_ = 0;
     std::size_t pos_ = 0;
     std::string message_;
     std::size_t error_pos_ = 0;
