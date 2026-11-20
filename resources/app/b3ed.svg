@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Copyright (C) 2026 The b3ed Authors -->
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>b3ed</title>
+  <desc>Монограмма b3: светлая буква b и мятная цифра 3 на тёмной скруглённой плитке.</desc>
+  <rect x="32" y="32" width="448" height="448" rx="104" fill="#18252f"/>
+  <path fill="#eff7f3" fill-rule="evenodd" d="M108 120h44v110c16-15 34-22 56-22 47 0 78 33 78 84v4c0 52-31 86-78 86-23 0-42-8-57-25v21h-43V120zm44 174c0 29 18 48 44 48s44-19 44-48-18-48-44-48-44 19-44 48z"/>
+  <path fill="#78e4bf" d="M302 174h41c41 0 67 22 67 55 0 21-10 37-28 45 22 8 34 25 34 47 0 36-28 59-71 59h-45v-42h43c20 0 30-7 30-21 0-13-11-20-32-20h-30v-40h28c19 0 28-7 28-20s-9-20-28-20h-37v-43z"/>
+</svg>

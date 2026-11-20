@@ -8,12 +8,24 @@
 #include <utility>
 
 #include "core/assert.hpp"
+#include "core/log.hpp"
 #include "platform/window/window.hpp"
 
+namespace b3ed::embedded { std::string_view application_icon() noexcept; }
 namespace b3ed::platform {
 namespace {
 
 Error sdl_error(std::string_view what) { return Error{0, std::format("{}: {}", what, SDL_GetError())}; }
+
+void set_app_icon(SDL_Window* window) {
+    // Ресурс встроен: запуск из другого каталога не требует файлов рядом с бинарником.
+    const auto png = embedded::application_icon();
+    const std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> icon(
+        SDL_LoadPNG_IO(SDL_IOFromConstMem(png.data(), png.size()), true), SDL_DestroySurface);
+    if (!icon) { B3ED_WARN("Cannot load application icon: {}", SDL_GetError()); return; }
+    // На Wayland без xdg_toplevel_icon_v1 значок берётся из desktop-файла по app_id.
+    if (!SDL_SetWindowIcon(window, icon.get())) B3ED_DEBUG("Cannot set window icon: {}", SDL_GetError());
+}
 
 Modifiers to_mods(SDL_Keymod m) noexcept {
     Modifiers r = kModNone;
@@ -269,6 +281,7 @@ Result<Window> Platform::create_window(const WindowOptions& options) {
     auto impl = std::make_unique<Window::Impl>();
     impl->window = SDL_CreateWindow(options.title.c_str(), options.width, options.height, flags);
     if (!impl->window) return sdl_error("cannot create window");
+    set_app_icon(impl->window);
     // Wayland/macOS: размер окна — в логических единицах, SDL сам умножит на плотность
     // пикселей. X11/Windows: размер — в пикселях, а масштаб экрана — лишь подсказка.
     // Добираем разницу, чтобы окно на экране со 200% было вдвое больше в пикселях.

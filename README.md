@@ -1,5 +1,7 @@
 # b3ed
 
+<img src="resources/app/b3ed.svg" width="96" height="96" alt="Значок b3ed">
+
 **b3ed** («би-три-эд», *be free editor*) — свободный модульный редактор кода на C++.
 Из того же семейства, что и shell **b3sh**.
 
@@ -86,6 +88,18 @@ cmake --preset mingw && cmake --build --preset mingw   # кросс-сборка
 cmake --preset release && cmake --build --preset release
 ./build/release/bench/b3ed_bench 256   # бенчмарк piece tree на 256 МБ
 ```
+
+Для ярлыка Linux установите бинарник в каталог из `PATH`, затем интеграцию рабочего
+стола (значки SVG/PNG и desktop-файл, без изменения ассоциаций файлов):
+
+```bash
+install -Dm755 build/release/src/app/b3ed "$HOME/.local/bin/b3ed"
+cmake --install build/release --prefix "$HOME/.local" --component DesktopIntegration
+```
+
+`~/.local/bin` должен быть в `PATH`. На Wayland desktop-файл также обеспечивает
+значок в композиторах без протокола передачи значка окна. SVG-исходник, размеры
+и перегенерация PNG/ICO — [resources/app](resources/app/README.md).
 
 Автоматические GUI-проверки X11 и нативного Wayland, изоляция тестового окружения,
 масштаб 200%, IME и параметры санитайзеров — [docs/GUI_TESTING.md](docs/GUI_TESTING.md).

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The b3ed Authors
+[Desktop Entry]
+Type=Application
+Name=b3ed
+GenericName=Text Editor
+GenericName[ru]=Текстовый редактор
+Comment=Edit code and text
+Comment[ru]=Редактирование кода и текста
+Exec=b3ed %F
+TryExec=b3ed
+Icon=org.b3ed.editor
+Terminal=false
+Categories=Utility;TextEditor;
+Keywords=code;text;editor;
+StartupNotify=true
+StartupWMClass=org.b3ed.editor
