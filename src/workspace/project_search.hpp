@@ -8,13 +8,14 @@
 // Открытые файлы ищутся по тексту в памяти (с несохранёнными правками) — снапшоты
 // неизменяемы и безопасны для чтения из потока. Бинарные и огромные файлы пропускаются.
 
-#include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -45,12 +46,12 @@ public:
     static constexpr std::size_t kMaxFileSize = std::size_t{32} << 20;
     static constexpr std::size_t kMaxHits = 100000;
 
-    explicit ProjectSearch(std::function<void()> notify) : notify_(std::move(notify)) {}
+    explicit ProjectSearch(std::function<void()> notify);
     ProjectSearch(const ProjectSearch&) = delete;
     ProjectSearch& operator=(const ProjectSearch&) = delete;
     ProjectSearch(ProjectSearch&&) = delete;
     ProjectSearch& operator=(ProjectSearch&&) = delete;
-    ~ProjectSearch() { cancel(); }
+    ~ProjectSearch();
 
     struct Stats {
         std::size_t files_searched = 0;
@@ -68,24 +69,37 @@ public:
     std::vector<FileHits> take(Stats* stats = nullptr);
 
     // Поиск в одном тексте (для потока и тестов).
-    static std::vector<LineHit> search_text(const Finder& finder, const TextSnapshot& text, std::size_t limit,
-                                            bool* truncated);
+    static std::vector<LineHit> search_text(const Finder& finder, const TextSnapshot& text,
+                                            std::size_t limit, bool* truncated,
+                                            const std::stop_token& stop = {});
 
 private:
-    void run(const Finder& finder, const SearchScope& scope, const std::map<std::filesystem::path, TextSnapshot>& open,
-             const std::atomic<bool>& cancelled, std::uint64_t generation);
+    void run(const Finder& finder, const SearchScope& scope,
+             const std::map<std::filesystem::path, TextSnapshot>& open, const std::stop_token& stop,
+             std::uint64_t generation);
     void publish(std::uint64_t generation, FileHits hits, const Stats& stats, bool flush);
 
+    struct Job {
+        Finder finder;
+        SearchScope scope;
+        std::map<std::filesystem::path, TextSnapshot> open;
+        std::stop_token stop;
+        std::uint64_t generation;
+    };
+    void work(const std::stop_token& stop);
+
     std::function<void()> notify_;
-    std::jthread worker_;
-    std::shared_ptr<std::atomic<bool>> cancelled_;
+    std::stop_source cancellation_;
     std::uint64_t generation_ = 0;
     bool running_ = false;
 
     std::mutex mutex_;
+    std::condition_variable_any cv_;
+    std::optional<Job> pending_;
     std::uint64_t ready_generation_ = 0;
     std::vector<FileHits> ready_;
     Stats stats_;
+    std::jthread worker_;  // уничтожается до очереди и мьютекса
 };
 
 }  // namespace b3ed

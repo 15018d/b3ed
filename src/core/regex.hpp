@@ -22,6 +22,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -40,6 +41,7 @@ struct RegexOptions {
     bool dot_all = false;     // '.' совпадает и с '\n'
     bool multiline = true;
     std::uint32_t match_limit = 0;  // 0 — предел PCRE2; интерактивные преобразования задают свой
+    bool cancellable = false;       // автоматические callout для отмены внутри сопоставления
 };
 
 class Regex {
@@ -67,9 +69,10 @@ private:
     std::unique_ptr<Impl> impl_;
 
     friend class RegexMatch;
-    friend Status for_each_regex_match(const TextSnapshot& text, const Regex& regex, TextRange range,
+    friend Status for_each_regex_match(const TextSnapshot& text, const Regex& regex,
+                                       TextRange range,
                                        const std::function<bool(const RegexMatch&)>& fn,
-                                       std::size_t window);
+                                       std::size_t window, const std::stop_token& stop);
 };
 
 // Совпадение. Действительно только внутри колбэка for_each_regex_match.
@@ -85,9 +88,10 @@ public:
     Result<std::string> expand(std::string_view replacement) const;
 
 private:
-    friend Status for_each_regex_match(const TextSnapshot& text, const Regex& regex, TextRange range,
+    friend Status for_each_regex_match(const TextSnapshot& text, const Regex& regex,
+                                       TextRange range,
                                        const std::function<bool(const RegexMatch&)>& fn,
-                                       std::size_t window);
+                                       std::size_t window, const std::stop_token& stop);
     RegexMatch() = default;
 
     const Regex* regex_ = nullptr;
@@ -104,7 +108,8 @@ private:
 // window — размер окна чтения (параметр настройки; в тестах — маленький).
 Status for_each_regex_match(const TextSnapshot& text, const Regex& regex, TextRange range,
                             const std::function<bool(const RegexMatch&)>& fn,
-                            std::size_t window = std::size_t{1} << 20);
+                            std::size_t window = std::size_t{1} << 20U,
+                            const std::stop_token& stop = {});
 
 Result<std::optional<TextRange>> regex_find_next(const TextSnapshot& text, const Regex& regex,
                                                  std::size_t from);

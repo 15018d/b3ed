@@ -9,6 +9,7 @@
 #include "core/document.hpp"
 #include "core/editing.hpp"
 #include "core/find.hpp"
+#include "core/search.hpp"
 
 using namespace b3ed;
 
@@ -245,4 +246,56 @@ TEST_CASE("find: replacement deletion, reversed selection and other cursors use 
     CHECK(primary_last.primary_index() == 1);
     CHECK(primary_last[0] == Selection::caret(0));
     CHECK(primary_last.primary() == Selection::caret(8));
+}
+
+TEST_CASE("find: previous preserves forward nonoverlap, full regex context and wrapping") {
+    for (const bool regex : {false, true}) {
+        const Document doc("aaaaa", LineEnding::LF);
+        const auto finder = Finder::create({.pattern = "aa", .regex = regex}); REQUIRE(finder);
+        CHECK(finder->find_prev(doc.text(), 5, false)->value() == TextRange{2, 4});
+        CHECK(finder->find_prev(doc.text(), 3, false)->value() == TextRange{0, 2});
+        CHECK_FALSE(finder->find_prev(doc.text(), 1, false)->has_value());
+        CHECK(finder->find_prev(doc.text(), 0, true)->value() == TextRange{2, 4});
+        CHECK(finder->find_prev(doc.text(), 100, false)->value() == TextRange{2, 4});
+    }
+    const Document doc("foobar foo", LineEnding::LF);
+    const auto finder = Finder::create({.pattern = "foo(?=bar)|foo$", .regex = true}); REQUIRE(finder);
+    CHECK(finder->find_prev(doc.text(), 3, false)->value() == TextRange{0, 3});
+    CHECK(finder->find_prev(doc.text(), 0, true)->value() == TextRange{7, 10});
+    const auto empty = Finder::create({.pattern = "^|$", .regex = true}); REQUIRE(empty);
+    CHECK_FALSE(empty->find_prev(doc.text(), 0, true)->has_value());
+}
+
+TEST_CASE("find: cancellation stops scans with and without matches") {
+    const Document doc(std::string(262144, 'a'), LineEnding::LF);
+    std::stop_source cancellation; cancellation.request_stop();
+    for (const bool regex : {false, true}) {
+        for (const auto* pattern : {"a", "missing"}) {
+            const auto finder = Finder::create({.pattern = pattern, .regex = regex}); REQUIRE(finder);
+            CHECK_FALSE(finder->find_all(doc.text(), {0, doc.text().size()}, 10000, nullptr, cancellation.get_token()));
+            CHECK_FALSE(finder->find_next(doc.text(), 0, true, cancellation.get_token()));
+            CHECK_FALSE(finder->find_prev(doc.text(), doc.text().size(), true, cancellation.get_token()));
+        }
+    }
+    std::stop_source during;
+    std::size_t matches = 0;
+    for_each_match(doc.text(), "a", {0, doc.text().size()}, {}, false, [&](TextRange) {
+        ++matches; during.request_stop(); return true;
+    }, during.get_token());
+    CHECK(matches == 1);
+    std::stop_source regex_stop;
+    const auto regex = Regex::compile("a", {.cancellable = true}); REQUIRE(regex);
+    const auto result = for_each_regex_match(doc.text(), *regex, {0, doc.text().size()}, [&](const RegexMatch&) {
+        regex_stop.request_stop(); return true;
+    }, 64, regex_stop.get_token());
+    CHECK_FALSE(result);
+}
+
+TEST_CASE("find: block boundaries retain Unicode folding and matches spanning blocks") {
+    std::string text(65535, '.'); text += "Я🙂suffix";
+    const Document doc(text, LineEnding::LF);
+    CHECK(all(doc, {.pattern = "я🙂SUFFIX"}) == std::vector<TextRange>{{65535, text.size()}});
+    std::string pattern(70000, 'a');
+    const Document long_needle("!" + pattern + "!", LineEnding::LF);
+    CHECK(all(long_needle, {.pattern = pattern}) == std::vector<TextRange>{{1, 70001}});
 }

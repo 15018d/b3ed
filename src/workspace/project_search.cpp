@@ -48,33 +48,56 @@ SearchScope parse_where(std::string_view where, const std::filesystem::path& pro
     return scope;
 }
 
-std::vector<LineHit> ProjectSearch::search_text(const Finder& finder, const TextSnapshot& text, std::size_t limit,
-                                                bool* truncated) {
-    auto matches = finder.find_all(text, {0, text.size()}, limit, truncated);
+std::vector<LineHit> ProjectSearch::search_text(const Finder& finder, const TextSnapshot& text,
+                                                std::size_t limit, bool* truncated,
+                                                const std::stop_token& stop) {
+    auto matches = finder.find_all(text, {0, text.size()}, limit, truncated, stop);
     if (!matches) return {};  // сбой сопоставления (лимиты PCRE2) — файл пропускается
     return line_hits(text, *matches);
 }
 
+ProjectSearch::ProjectSearch(std::function<void()> notify)
+    : notify_(std::move(notify)), worker_([this](const std::stop_token& stop) { work(stop); }) {}
+
+ProjectSearch::~ProjectSearch() {
+    cancel();
+    worker_.request_stop();
+    cv_.notify_all();
+}
+
+void ProjectSearch::work(const std::stop_token& stop) {
+    while (!stop.stop_requested()) {
+        std::optional<Job> job;
+        {
+            std::unique_lock lock(mutex_);
+            if (!cv_.wait(lock, stop, [this] { return pending_.has_value(); })) return;
+            job = std::exchange(pending_, std::nullopt);
+        }
+        if (!job) continue;
+        run(job->finder, job->scope, job->open, job->stop, job->generation);
+    }
+}
+
 void ProjectSearch::cancel() {
-    if (cancelled_) cancelled_->store(true);
-    if (worker_.joinable()) worker_.join();
-    worker_ = {};
+    cancellation_.request_stop();
+    const std::scoped_lock lock(mutex_);
+    ready_generation_ = ++generation_;
+    pending_.reset();
+    ready_.clear();
+    stats_ = {};
     running_ = false;
 }
 
 void ProjectSearch::start(Finder finder, SearchScope scope, std::map<std::filesystem::path, TextSnapshot> open) {
     cancel();
-    const std::uint64_t generation = ++generation_;
+    cancellation_ = std::stop_source{};
     {
         const std::scoped_lock lock(mutex_);
-        ready_.clear();
-        ready_generation_ = generation;
-        stats_ = {};
+        pending_.emplace(std::move(finder), std::move(scope), std::move(open),
+                         cancellation_.get_token(), generation_);
     }
     running_ = true;
-    cancelled_ = std::make_shared<std::atomic<bool>>(false);
-    worker_ = std::jthread([this, finder = std::move(finder), scope = std::move(scope), open = std::move(open),
-                            cancelled = cancelled_, generation] { run(finder, scope, open, *cancelled, generation); });
+    cv_.notify_one();
 }
 
 std::vector<FileHits> ProjectSearch::take(Stats* stats) {
@@ -97,8 +120,8 @@ void ProjectSearch::publish(std::uint64_t generation, FileHits hits, const Stats
 }
 
 void ProjectSearch::run(const Finder& finder, const SearchScope& scope,
-                        const std::map<std::filesystem::path, TextSnapshot>& open, const std::atomic<bool>& cancelled,
-                        std::uint64_t generation) {
+                        const std::map<std::filesystem::path, TextSnapshot>& open,
+                        const std::stop_token& stop, std::uint64_t generation) {
     using Clock = std::chrono::steady_clock;
     Stats stats;
     auto last_flush = Clock::now();
@@ -110,6 +133,7 @@ void ProjectSearch::run(const Finder& finder, const SearchScope& scope,
     };
 
     const auto search_file = [&](const std::filesystem::path& path) {
+        if (stop.stop_requested()) return;
         if (stats.hits >= kMaxHits) {
             stats.truncated = true;
             return;
@@ -117,14 +141,15 @@ void ProjectSearch::run(const Finder& finder, const SearchScope& scope,
         FileHits fh{path, {}};
         bool truncated = false;
         if (const auto it = open.find(path); it != open.end()) {
-            fh.hits = search_text(finder, it->second, kMaxHits - stats.hits, &truncated);
+            fh.hits = search_text(finder, it->second, kMaxHits - stats.hits, &truncated, stop);
         } else {
             std::error_code ec;
             const auto size = std::filesystem::file_size(path, ec);
             if (ec || size > kMaxFileSize) return;
             auto loaded = load_document(path);
-            if (!loaded || loaded->info.binary) return;
-            fh.hits = search_text(finder, loaded->document.text(), kMaxHits - stats.hits, &truncated);
+            if (!loaded || loaded->info.binary || stop.stop_requested()) return;
+            fh.hits = search_text(finder, loaded->document.text(), kMaxHits - stats.hits,
+                                  &truncated, stop);
         }
         ++stats.files_searched;
         stats.truncated = stats.truncated || truncated;
@@ -138,6 +163,7 @@ void ProjectSearch::run(const Finder& finder, const SearchScope& scope,
     };
 
     for (const auto& root : scope.roots) {
+        if (stop.stop_requested()) return;
         std::error_code ec;
         if (std::filesystem::is_regular_file(root, ec)) {
             search_file(root);
@@ -145,12 +171,13 @@ void ProjectSearch::run(const Finder& finder, const SearchScope& scope,
         }
         std::vector<std::filesystem::path> dirs{root};
         for (std::size_t next = 0; next < dirs.size(); ++next) {
+            if (stop.stop_requested()) return;
             std::vector<std::filesystem::path> files;
             std::filesystem::directory_iterator it(dirs[next], std::filesystem::directory_options::skip_permission_denied, ec);
             if (ec) continue;
             for (const std::filesystem::directory_iterator end; it != end; it.increment(ec)) {
                 if (ec) break;
-                if (cancelled.load(std::memory_order_relaxed)) return;
+                if (stop.stop_requested()) return;
                 std::error_code type_ec;
                 const bool is_link = it->is_symlink(type_ec);
                 const bool is_dir = it->is_directory(type_ec);
@@ -168,7 +195,7 @@ void ProjectSearch::run(const Finder& finder, const SearchScope& scope,
                 return natural_compare(fs::to_utf8(a.filename()), fs::to_utf8(b.filename())) < 0;
             });
             for (const auto& f : files) {
-                if (cancelled.load(std::memory_order_relaxed)) return;
+                if (stop.stop_requested()) return;
                 search_file(f);
             }
         }
@@ -177,11 +204,12 @@ void ProjectSearch::run(const Finder& finder, const SearchScope& scope,
     // обход не встретил, исключены (Where, настройки) — их не трогаем.
     if (scope.roots.empty()) {
         for (const auto& [path, text] : open) {
-            if (cancelled.load(std::memory_order_relaxed)) return;
+            if (stop.stop_requested()) return;
             const std::string name = fs::to_utf8(path.filename());
             if (included(name) && !excluded(name)) search_file(path);
         }
     }
+    if (stop.stop_requested()) return;
     stats.done = true;
     publish(generation, {}, stats, true);
 }

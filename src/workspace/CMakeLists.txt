@@ -1,4 +1,4 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-add_library(b3ed_workspace STATIC auto_save.cpp buffer.cpp document_file.cpp edit_batch.cpp file_loader.cpp file_filter.cpp file_ops.cpp file_index.cpp git.cpp navigation_history.cpp project_search.cpp project_tree.cpp session.cpp workspace.cpp)
+add_library(b3ed_workspace STATIC auto_save.cpp buffer.cpp document_file.cpp document_search.cpp edit_batch.cpp file_loader.cpp file_filter.cpp file_ops.cpp file_index.cpp git.cpp navigation_history.cpp project_search.cpp project_tree.cpp session.cpp workspace.cpp)
 target_link_libraries(b3ed_workspace PUBLIC b3ed_core b3ed_platform)
 b3ed_set_warnings(b3ed_workspace)

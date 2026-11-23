@@ -15,6 +15,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <stop_token>
 #include <string_view>
 #include <vector>
 
@@ -33,7 +34,7 @@ struct SearchOptions {
 // ("aa" в "aaa" — два), иначе следующее ищется после конца предыдущего.
 void for_each_match(const TextSnapshot& text, std::string_view needle, TextRange range,
                     const SearchOptions& options, bool overlapping,
-                    const std::function<bool(TextRange)>& fn);
+                    const std::function<bool(TextRange)>& fn, const std::stop_token& stop = {});
 
 // Первое совпадение, начинающееся не раньше from.
 std::optional<TextRange> find_next(const TextSnapshot& text, std::string_view needle,

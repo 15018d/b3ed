@@ -59,6 +59,7 @@ add_executable(b3ed_tests
   workspace/project_search_test.cpp
   workspace/project_tree_test.cpp
   workspace/session_test.cpp
+  workspace/document_search_test.cpp
   workspace/document_file_test.cpp
   workspace/file_ops_test.cpp
   workspace/git_test.cpp

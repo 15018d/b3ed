@@ -34,11 +34,14 @@ public:
 
     const FindQuery& query() const noexcept { return query_; }
     // Все совпадения в range по возрастанию, не больше limit (truncated — упёрлись).
-    Result<std::vector<TextRange>> find_all(const TextSnapshot& text, TextRange range, std::size_t limit,
-                                            bool* truncated = nullptr) const;
+    Result<std::vector<TextRange>> find_all(const TextSnapshot& text, TextRange range,
+                                            std::size_t limit, bool* truncated = nullptr,
+                                            const std::stop_token& stop = {}) const;
     // Следующее совпадение с позиции from (по кругу, если wrap); пустые совпадения пропускаются.
-    Result<std::optional<TextRange>> find_next(const TextSnapshot& text, std::size_t from, bool wrap) const;
-    Result<std::optional<TextRange>> find_prev(const TextSnapshot& text, std::size_t before, bool wrap) const;
+    Result<std::optional<TextRange>> find_next(const TextSnapshot& text, std::size_t from,
+                                               bool wrap, const std::stop_token& stop = {}) const;
+    Result<std::optional<TextRange>> find_prev(const TextSnapshot& text, std::size_t before,
+                                               bool wrap, const std::stop_token& stop = {}) const;
     // План замены совпадений в range (regex: $1, \U…\E; иначе — буквально).
     Result<std::vector<TextReplacement>> plan_replace(const TextSnapshot& text, std::string_view replacement,
                                                       TextRange range, std::size_t limit = kNoLimit) const;
@@ -50,6 +53,8 @@ public:
                                   std::string_view replacement) const;
 
 private:
+    Status visit(const TextSnapshot& text, TextRange range,
+                 const std::function<bool(TextRange)>& fn, const std::stop_token& stop) const;
     FindQuery query_;
     std::optional<Regex> regex_;
 };

@@ -30,22 +30,43 @@ Result<Finder> Finder::create(const FindQuery& query) {
     Finder f;
     f.query_ = query;
     if (query.regex && !query.pattern.empty()) {
-        auto rx = Regex::compile(query.pattern, RegexOptions{.case_sensitive = query.case_sensitive,
-                                                             .whole_word = query.whole_word,
-                                                             .dot_all = false});
+        auto rx = Regex::compile(query.pattern, RegexOptions{
+                                                    .case_sensitive = query.case_sensitive,
+                                                    .whole_word = query.whole_word,
+                                                    .dot_all = false,
+                                                    .cancellable = true,
+                                                });
         if (!rx) return Error{rx.error()};
         f.regex_.emplace(std::move(*rx));
     }
     return f;
 }
 
-Result<std::vector<TextRange>> Finder::find_all(const TextSnapshot& text, TextRange range, std::size_t limit,
-                                                bool* truncated) const {
+Status Finder::visit(const TextSnapshot& text, TextRange range,
+                     const std::function<bool(TextRange)>& fn, const std::stop_token& stop) const {
+    if (stop.stop_requested()) return Error{0, "Search cancelled"};
+    if (query_.pattern.empty()) return {};
+    const auto take = [&](TextRange r) { return r.empty() || fn(r); };
+    if (regex_) {
+        if (const auto status = for_each_regex_match(
+                text, *regex_, range, [&](const RegexMatch& match) { return take(match.range()); },
+                std::size_t{1} << 20U, stop);
+            !status)
+            return status;
+    } else {
+        for_each_match(text, query_.pattern, range, plain_options(query_), false, take, stop);
+    }
+    if (stop.stop_requested()) return Error{0, "Search cancelled"};
+    return {};
+}
+
+Result<std::vector<TextRange>> Finder::find_all(const TextSnapshot& text, TextRange range,
+                                                std::size_t limit, bool* truncated,
+                                                const std::stop_token& stop) const {
     std::vector<TextRange> out;
     if (truncated) *truncated = false;
     if (query_.pattern.empty() || limit == 0) return out;
     const auto take = [&](TextRange r) {
-        if (r.empty()) return true;  // пустые совпадения (^, \b) не показываем
         if (out.size() >= limit) {
             if (truncated) *truncated = true;
             return false;
@@ -53,38 +74,48 @@ Result<std::vector<TextRange>> Finder::find_all(const TextSnapshot& text, TextRa
         out.push_back(r);
         return true;
     };
-    if (regex_) {
-        if (auto st = for_each_regex_match(text, *regex_, range, [&](const RegexMatch& m) { return take(m.range()); }); !st)
-            return Error{st.error()};
-        return out;
-    }
-    for_each_match(text, query_.pattern, range, plain_options(query_), false, take);
+    if (const auto status = visit(text, range, take, stop); !status) return status.error();
     return out;
 }
 
-Result<std::optional<TextRange>> Finder::find_next(const TextSnapshot& text, std::size_t from, bool wrap) const {
+Result<std::optional<TextRange>> Finder::find_next(const TextSnapshot& text, std::size_t from,
+                                                   bool wrap, const std::stop_token& stop) const {
     if (query_.pattern.empty()) return std::optional<TextRange>{};
     const auto first_in = [&](TextRange range) -> Result<std::optional<TextRange>> {
-        auto all = find_all(text, range, 1);
-        if (!all) return Error{all.error()};
-        if (all->empty()) return std::optional<TextRange>{};
-        return std::optional<TextRange>(all->front());
+        std::optional<TextRange> found;
+        const auto status = visit(
+            text, range,
+            [&](TextRange match) {
+                found = match;
+                return false;
+            },
+            stop);
+        if (!status) return status.error();
+        return found;
     };
     auto r = first_in({std::min(from, text.size()), text.size()});
     if (!r || r->has_value() || !wrap) return r;
     return first_in({0, text.size()});  // с начала документа
 }
 
-Result<std::optional<TextRange>> Finder::find_prev(const TextSnapshot& text, std::size_t before, bool wrap) const {
+Result<std::optional<TextRange>> Finder::find_prev(const TextSnapshot& text, std::size_t before,
+                                                   bool wrap, const std::stop_token& stop) const {
     if (query_.pattern.empty()) return std::optional<TextRange>{};
     // Последнее совпадение, заканчивающееся не позже before (иначе — последнее в документе).
-    auto all = find_all(text, {0, text.size()}, kNoLimit);
-    if (!all) return Error{all.error()};
     std::optional<TextRange> best;
-    for (const TextRange& m : *all)
-        if (m.end <= before && m.start < before) best = m;
-    if (!best && wrap && !all->empty()) best = all->back();
-    return best;
+    std::optional<TextRange> last;
+    const auto status = visit(
+        text, {0, text.size()},
+        [&](TextRange match) {
+            last = match;
+            if (match.end <= before && match.start < before) best = match;
+            // Полный субъект сохраняет контекст lookahead/$ и неперекрывающуюся семантику.
+            return match.start < before || (!best && wrap);
+        },
+        stop);
+    if (!status) return status.error();
+    if (best) return best;
+    return wrap ? last : std::nullopt;
 }
 
 Result<std::vector<TextReplacement>> Finder::plan_replace(const TextSnapshot& text, std::string_view replacement,

@@ -28,6 +28,7 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
     watcher_ = std::make_unique<platform::FileWatcher>([p = platform_] { p->wake(); });
     index_ = std::make_unique<FileIndex>([p = platform_] { p->wake(); });
     search_ = std::make_unique<ProjectSearch>([p = platform_] { p->wake(); });
+    document_search_ = std::make_unique<DocumentSearch>([p = platform_] { p->wake(); });
     syntax_ = std::make_unique<syntax::SyntaxService>([p = platform_] { p->wake(); });
     git_ = std::make_unique<git::GitService>([p = platform_] { p->wake(); });
     plugins_ = std::make_unique<plugins::Service>([p = platform_] { p->wake(); });
@@ -272,6 +273,7 @@ void EditorApp::after_events() {
         (void)h->poll();  // готовый разбор → перерисовка через ревизию
     if (layout_->find_panel().visible())
         update_find(false);  // правки, другая вкладка — подсветка заново
+    poll_find();
     // Вкладка потеряла фокус (палитра, другая вкладка, окно) — повод для on_focus_change.
     auto* focused_view = dynamic_cast<ui::EditorWidget*>(host_->focus());
     if (!buffer_of(focused_view)) focused_view = nullptr;         // поле ввода панели — не вкладка

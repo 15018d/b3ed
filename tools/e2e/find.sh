@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 The b3ed Authors
-# Замена одного совпадения: каретка, полный контекст regex, Undo и реальные клавиши.
+# Поиск и замена: фоновые результаты, каретка, полный контекст regex и Undo.
 set -euo pipefail
 if [[ -z "${B3ED_E2E_IN_XVFB:-}" ]]; then
     export B3ED_E2E_IN_XVFB=1
@@ -40,9 +40,13 @@ check() {
     LIVE_PID=$!
     sleep "${B3ED_E2E_STARTUP:-3}"
     local -a setup=(ctrl+h)
-    if [[ "$mode" == regex ]]; then setup+=(alt+r); fi
-    setup+=("text:$query" Tab)
-    if [[ "$replacement" == unicode ]]; then setup+=(F6); else setup+=("text:$replacement"); fi
+    if [[ "$mode" == find* ]]; then setup=(ctrl+f); fi
+    if [[ "$mode" == *regex ]]; then setup+=(alt+r); fi
+    setup+=("text:$query")
+    if [[ "$mode" != find* ]]; then
+        setup+=(Tab)
+        if [[ "$replacement" == unicode ]]; then setup+=(F6); else setup+=("text:$replacement"); fi
+    fi
     python3 "$HERE/xkeys.py" "${setup[@]}" "$@" ctrl+s sleep:0.3 ctrl+q
     for _ in {1..30}; do kill -0 "$LIVE_PID" 2>/dev/null || break; sleep 0.1; done
     if kill -0 "$LIVE_PID" 2>/dev/null; then echo "FAIL $name: did not quit"; return 1; fi
@@ -67,3 +71,11 @@ check replace_delete_adjacent 'catcatcat' 'Xcat' plain cat '' Return Escape text
 check replace_inserted_match 'cat cat cat' 'cat! X cat' plain cat 'cat!' Return Escape text:X
 check replace_unicode 'cat cat cat' 'é🙂 X cat' plain cat unicode Return Escape text:X
 check replace_all_regression 'cat cat cat' 'elephant elephant elephant' plain cat elephant ctrl+alt+Return Escape
+check find_next_queue 'x1 x2 x3' 'x1 x2 Y3' find x '' Return Return sleep:0.3 Escape text:Y
+check find_previous_nonoverlap 'aaaaa' 'aaZa' find aa '' shift+Return sleep:0.3 Escape text:Z
+check find_regex_context 'xfoo foo' 'xfoo Z' find_regex '\bfoo' '' shift+Return sleep:0.3 Escape text:Z
+check find_query_change 'ab cd ab' 'ab Z ab' find ab '' ctrl+a text:cd sleep:0.3 Escape text:Z
+check find_invalid_recovery 'ab ab' 'ab Z' find_regex '(' '' ctrl+a text:ab Return sleep:0.3 Escape text:Z
+check find_multicursors 'ab ab ab' 'Z Z Z' find ab '' alt+Return sleep:0.3 text:Z
+check find_after_close 'ab ab ab' 'ab Z ab' find ab '' Escape F3 sleep:0.3 text:Z
+check find_undo_refresh 'ab ab' 'Z ab' find ab '' Escape text:X ctrl+z ctrl+f text:ab sleep:0.3 Escape text:Z

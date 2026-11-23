@@ -69,6 +69,7 @@
 #include "ui/widget.hpp"
 #include "app/theme_service.hpp"
 #include "workspace/navigation_history.hpp"
+#include "workspace/document_search.hpp"
 #include "workspace/file_index.hpp"
 #include "workspace/file_loader.hpp"
 #include "workspace/file_ops.hpp"
@@ -391,10 +392,14 @@ private:
     void close_find();
     const Finder* compile_find();
     void update_find(bool move_selection);
+    void poll_find();
+    void start_document_search(DocumentSearch::Mode mode, bool move_selection = false);
 
     void update_find_status(std::string_view suffix = {}) {
         ui::FindPanel& panel = layout_->find_panel();
         const ui::EditorController* target = find_target();
+        if (pending_find_) { panel.set_status("Searching...", false); return; }
+        if (find_error_) { panel.set_status(*find_error_, true); return; }
         if (find_matches_.empty()) {
             panel.set_status(panel.query().pattern.empty() ? "" : "No results",
                              !panel.query().pattern.empty());
@@ -705,6 +710,7 @@ private:
     std::unique_ptr<ProjectTree> project_;                             // открытая папка
     std::unique_ptr<FileIndex> index_;       // файлы папки для Ctrl+P (фоновый обход)
     std::unique_ptr<ProjectSearch> search_;  // Find in Files (фоновый поиск)
+    std::unique_ptr<DocumentSearch> document_search_;
     // Подсветка синтаксиса: один поток разбора, подсветка на буфер (общая для его видов).
     std::unique_ptr<syntax::SyntaxService> syntax_;
     std::unique_ptr<plugins::Service> plugins_;
@@ -762,11 +768,22 @@ private:
     std::size_t find_anchor_ = 0;  // откуда искать по мере набора
     struct FindCache {
         const ui::EditorController* editor = nullptr;
+        std::uint64_t buffer = 0;
         std::uint64_t version = 0;
         std::optional<FindQuery> query;
         friend bool operator==(const FindCache&, const FindCache&) = default;
     };
     FindCache find_cache_;
+    struct PendingFind {
+        FindCache key;
+        SelectionSet source;
+        DocumentSearch::Mode mode;
+        std::uint64_t generation;
+        bool move_selection;
+    };
+    std::optional<PendingFind> pending_find_;
+    std::vector<bool> queued_find_steps_;
+    std::optional<std::string> find_error_;
     std::vector<TextRange> find_matches_;
     bool find_truncated_ = false;
     ui::EditorController* highlighted_editor_ = nullptr;

@@ -6,3 +6,7 @@ b3ed_set_warnings(b3ed_bench)
 add_executable(b3ed_editing_bench editing_bench.cpp)
 target_link_libraries(b3ed_editing_bench PRIVATE b3ed_core)
 b3ed_set_warnings(b3ed_editing_bench)
+
+add_executable(b3ed_search_bench search_bench.cpp)
+target_link_libraries(b3ed_search_bench PRIVATE b3ed_core)
+b3ed_set_warnings(b3ed_search_bench)

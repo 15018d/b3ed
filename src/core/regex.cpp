@@ -87,6 +87,7 @@ Result<Regex> Regex::compile(std::string_view pattern, const RegexOptions& optio
     if (options.multiline) flags |= PCRE2_MULTILINE;
     if (!options.case_sensitive) flags |= PCRE2_CASELESS;
     if (options.dot_all) flags |= PCRE2_DOTALL;
+    if (options.cancellable) flags |= PCRE2_AUTO_CALLOUT;
 
     pcre2_compile_context* cctx = pcre2_compile_context_create(nullptr);
     if (!cctx) return Error{0, "out of memory"};
@@ -155,15 +156,32 @@ Result<std::string> RegexMatch::expand(std::string_view replacement) const {
 // ----------------------------------------------------------------------- поиск
 
 Status for_each_regex_match(const TextSnapshot& text, const Regex& regex, TextRange range,
-                            const std::function<bool(const RegexMatch&)>& fn, std::size_t window) {
+                            const std::function<bool(const RegexMatch&)>& fn, std::size_t window,
+                            const std::stop_token& stop) {
+    if (stop.stop_requested()) return Error{0, "Search cancelled"};
     range.end = std::min(range.end, text.size());
     if (range.start > range.end) return {};
     const Regex::Impl& re = *regex.impl_;
 
     const MatchDataPtr md(pcre2_match_data_create_from_pattern(re.code, nullptr));
     if (!md) return Error{0, "out of memory"};
-    const auto context_limit = match_context(re.options);
+    auto context_limit = match_context(re.options);
     if (re.options.match_limit != 0 && !context_limit) return Error{0, "out of memory"};
+    struct Cancellation {
+        const std::stop_token* token;
+    } cancellation{&stop};
+    if (stop.stop_possible()) {
+        if (!context_limit) context_limit.reset(pcre2_match_context_create(nullptr));
+        if (!context_limit) return Error{0, "out of memory"};
+        pcre2_set_callout(
+            context_limit.get(),
+            [](pcre2_callout_block*, void* data) {
+                return static_cast<const Cancellation*>(data)->token->stop_requested()
+                           ? PCRE2_ERROR_CALLOUT
+                           : 0;
+            },
+            &cancellation);
+    }
 
     // Контекст перед окном: lookbehind (до 4 байт на символ) и предыдущий символ для \b и ^.
     const std::size_t context = (re.max_lookbehind + 1) * 4;
@@ -175,6 +193,7 @@ Status for_each_regex_match(const TextSnapshot& text, const Regex& regex, TextRa
     std::optional<std::size_t> last_empty;  // пустое совпадение не сообщаем дважды на стыке окон
 
     for (;;) {
+        if (stop.stop_requested()) return Error{0, "Search cancelled"};
         // Контекст берём и левее range.start: \b, ^ и lookbehind должны видеть реальный
         // текст перед позицией поиска (иначе \bfoo нашлось бы с середины "xfoo").
         const std::size_t ctx_start = pos - std::min(pos, context);
@@ -192,6 +211,7 @@ Status for_each_regex_match(const TextSnapshot& text, const Regex& regex, TextRa
 
         std::size_t off = pos - ctx_start;
         for (;;) {
+            if (stop.stop_requested()) return Error{0, "Search cancelled"};
             const int rc = pcre2_match(re.code, as_sptr(buf), buf.size(), off, opts, md.get(), context_limit.get());
             if (rc == PCRE2_ERROR_NOMATCH) {
                 if (final) return {};
