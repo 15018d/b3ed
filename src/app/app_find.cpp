@@ -472,13 +472,29 @@ void EditorApp::drain_project_search() {
         }
     }
     if (stats.done) {
+        const auto skipped = stats.skipped_binary + stats.skipped_large + stats.skipped_other;
+        const bool incomplete = stats.truncated || stats.errors != 0 || skipped != 0;
         add(std::format("\n{} matches in {} files ({} files searched){}\n", stats.hits,
                         stats.files_matched, stats.files_searched,
                         stats.truncated ? " — stopped at the limit" : ""));
+        if (stats.errors != 0 || skipped != 0) {
+            add(std::format(
+                "Results incomplete: {} errors; skipped {} binary, {} oversized and {} other "
+                "entries.\n",
+                stats.errors, stats.skipped_binary, stats.skipped_large, stats.skipped_other));
+            for (const auto& issue : stats.issues)
+                add(std::format("  {}: {}\n", issue.path, issue.message));
+            if (stats.omitted_issues != 0)
+                add(std::format("  {} additional issues omitted.\n", stats.omitted_issues));
+        }
         search_done_reported_ = true;
         set_status(
-            std::format("Find in Files: {} matches in {} files", stats.hits, stats.files_matched),
-            false);
+            std::format("Find in Files: {} matches in {} files{}", stats.hits, stats.files_matched,
+                        incomplete
+                            ? std::format(" — incomplete ({} errors, {} skipped{})", stats.errors,
+                                          skipped, stats.truncated ? ", match limit" : "")
+                            : ""),
+            stats.errors != 0 || stats.truncated);
     }
     if (text.empty()) return;
     write_results(doc, doc.text().size(), 0, text);

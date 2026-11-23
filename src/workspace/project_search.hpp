@@ -45,6 +45,12 @@ class ProjectSearch {
 public:
     static constexpr std::size_t kMaxFileSize = std::size_t{32} << 20;
     static constexpr std::size_t kMaxHits = 100000;
+    static constexpr std::size_t kMaxIssues = 64;
+    struct Issue {
+        std::string path;  // ограниченный UTF-8, управляющие символы экранированы
+        std::string message;
+        bool error = false;
+    };
 
     explicit ProjectSearch(std::function<void()> notify);
     ProjectSearch(const ProjectSearch&) = delete;
@@ -54,9 +60,15 @@ public:
     ~ProjectSearch();
 
     struct Stats {
-        std::size_t files_searched = 0;
+        std::size_t files_searched = 0;  // только успешно завершённые поиски по файлу
         std::size_t files_matched = 0;
         std::size_t hits = 0;
+        std::size_t skipped_binary = 0;
+        std::size_t skipped_large = 0;
+        std::size_t skipped_other = 0;  // специальные файлы и ссылки на каталоги
+        std::size_t errors = 0;         // чтение, обход, метаданные или сопоставление
+        std::size_t omitted_issues = 0;
+        std::vector<Issue> issues;  // пояснения добавляются только при завершении
         bool truncated = false;  // упёрлись в kMaxHits
         bool done = false;
     };
@@ -68,10 +80,10 @@ public:
     // Новые результаты с прошлого вызова (UI-поток) и текущая статистика.
     std::vector<FileHits> take(Stats* stats = nullptr);
 
-    // Поиск в одном тексте (для потока и тестов).
-    static std::vector<LineHit> search_text(const Finder& finder, const TextSnapshot& text,
-                                            std::size_t limit, bool* truncated,
-                                            const std::stop_token& stop = {});
+    // Поиск в одном тексте: ошибка сопоставления/отмена сохраняется как ошибка.
+    static Result<std::vector<LineHit>> search_text(const Finder& finder, const TextSnapshot& text,
+                                                    std::size_t limit, bool* truncated,
+                                                    const std::stop_token& stop = {});
 
 private:
     void run(const Finder& finder, const SearchScope& scope,

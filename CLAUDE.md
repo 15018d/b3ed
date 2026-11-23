@@ -85,6 +85,7 @@ bash tools/e2e/recovery.sh                  # удаление/замена с �
 bash tools/e2e/find.sh                      # фоновый поиск/переходы, повторные замены, regex, Unicode и Undo/Redo
 python3 tools/e2e/replace_async.py          # отмена плана замен: текст, выделение, поля, вкладки и закрытие
 bash tools/e2e/search_results.sh            # Find in Files: полные диапазоны, Unicode, история, сплиты и удалённые файлы
+python3 tools/e2e/search_diagnostics.py     # ошибки/пропуски, FIFO, лимиты пояснений, сброс и навигация
 python3 tools/e2e/wayland.py build/release/src/app/b3ed  # нативный Wayland в отдельном KWin: ввод, IME, clipboard, фокус и файлы
 # Масштаб 200%, зависимости и санитайзеры — docs/GUI_TESTING.md
 bash tools/e2e/completion.sh                # LSP e2e с управляемым Python-сервером (без clangd)

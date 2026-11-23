@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The b3ed Authors
 
+#include "workspace/project_search.hpp"
+
 #include <doctest/doctest.h>
 
 #include <condition_variable>
@@ -11,8 +13,9 @@
 #include <vector>
 
 #include "core/document.hpp"
+#include "core/utf8.hpp"
+#include "platform/fs.hpp"
 #include "tests/temp_dir.hpp"
-#include "workspace/project_search.hpp"
 
 using namespace b3ed;
 
@@ -84,6 +87,11 @@ TEST_CASE("project search: files, exclusions, binary files, open buffers win ove
     CHECK_FALSE(r.contains("data.bin"));   // бинарный
     CHECK(stats.hits == 4);
     CHECK(stats.files_matched == 3);
+    CHECK(stats.files_searched == 4);
+    CHECK(stats.skipped_binary == 1);
+    CHECK(stats.errors == 0);
+    REQUIRE(stats.issues.size() == 1);
+    CHECK(stats.issues.front().message == "Binary file skipped");
 
     r = run(root, {.pattern = "needle", .case_sensitive = true}, "*.cpp, -build");
     CHECK(r.size() == 1);
@@ -97,4 +105,161 @@ TEST_CASE("project search: files, exclusions, binary files, open buffers win ove
     // Без папки — только открытые файлы.
     r = run({}, {.pattern = "memory"}, "", {{root / "open.txt", unsaved.snapshot()}});
     CHECK(r.size() == 1);
+}
+
+TEST_CASE("project search: matching failures discard that file and preserve other results") {
+    test::TempDir dir;
+    put(dir.path() / "a_good.txt", "needle\n");
+    put(dir.path() / "b_bad.txt", "needle\n" + std::string(100, 'a') + "!");
+    ProjectSearch::Stats stats;
+    const auto result = run(
+        dir.path(), {.pattern = "(*LIMIT_MATCH=100)(*NO_START_OPT)(needle|(a+)+$)", .regex = true},
+        "", {}, &stats);
+    REQUIRE(result.size() == 1);
+    CHECK(result.contains("a_good.txt"));
+    CHECK(stats.files_searched == 1);
+    CHECK(stats.files_matched == 1);
+    CHECK(stats.hits == 1);
+    CHECK(stats.errors == 1);
+    REQUIRE(stats.issues.size() == 1);
+    CHECK(stats.issues.front().error);
+    CHECK(stats.issues.front().path.ends_with("b_bad.txt"));
+    CHECK(stats.issues.front().message.find("regex matching failed") != std::string::npos);
+}
+
+TEST_CASE(
+    "project search: missing roots report errors and open snapshots override missing disk files") {
+    test::TempDir dir;
+    const auto path = dir.path() / "missing.txt";
+    ProjectSearch::Stats stats;
+    CHECK(run(dir.path(), {.pattern = "needle"}, "missing.txt", {}, &stats).empty());
+    CHECK(stats.errors == 1);
+    CHECK(stats.files_searched == 0);
+    REQUIRE(stats.issues.size() == 1);
+    CHECK(stats.issues.front().path == fs::to_utf8(path));
+    const Document doc("needle\n", LineEnding::LF);
+    const auto result =
+        run(dir.path(), {.pattern = "needle"}, "missing.txt", {{path, doc.snapshot()}}, &stats);
+    CHECK(result.contains("missing.txt"));
+    CHECK(stats.files_searched == 1);
+    CHECK(stats.errors == 0);
+    CHECK(stats.issues.empty());
+}
+
+TEST_CASE(
+    "project search: read limits and binary skips are visible and excluded files remain quiet") {
+    test::TempDir dir;
+    const auto big = dir.path() / "big.txt";
+    put(big, "needle");
+    std::filesystem::resize_file(big, ProjectSearch::kMaxFileSize + 1);
+    put(dir.path() / "binary.dat", std::string("needle\0binary", 13));
+    put(dir.path() / "good.txt", "needle\n");
+    ProjectSearch::Stats stats;
+    const auto result = run(dir.path(), {.pattern = "needle"}, "", {}, &stats);
+    CHECK(result.size() == 1);
+    CHECK(stats.skipped_large == 1);
+    CHECK(stats.skipped_binary == 1);
+    CHECK(stats.errors == 0);
+    CHECK(stats.files_searched == 1);
+    CHECK(stats.issues.size() == 2);
+    CHECK(run(dir.path(), {.pattern = "needle"}, "-big.txt, -binary.dat", {}, &stats).size() == 1);
+    CHECK(stats.skipped_binary == 0);
+    CHECK(stats.skipped_large == 0);
+    CHECK(stats.issues.empty());
+}
+
+TEST_CASE("project search: diagnostics are bounded, single-line UTF-8 and prioritize errors") {
+    test::TempDir dir;
+    for (std::size_t i = 0; i < ProjectSearch::kMaxIssues + 10; ++i)
+        put(dir.path() / ("binary" + std::to_string(i)), std::string("\0binary", 7));
+    ProjectSearch::Stats stats;
+    CHECK(run(dir.path(), {.pattern = "needle"}, "., missing\nline", {}, &stats).empty());
+    CHECK(stats.skipped_binary == ProjectSearch::kMaxIssues + 10);
+    CHECK(stats.errors == 1);
+    REQUIRE(stats.issues.size() == ProjectSearch::kMaxIssues);
+    CHECK(stats.omitted_issues == 11);
+    CHECK(stats.issues.front().error);
+    CHECK(stats.issues.front().path.ends_with("missing\\nline"));
+    std::string huge;
+    for (int i = 0; i < 1000; ++i) huge += "é🙂";
+    CHECK(run(dir.path(), {.pattern = "needle"}, huge, {}, &stats).empty());
+    REQUIRE(stats.issues.size() == 1);
+    CHECK(stats.issues.front().path.size() <= 1024);
+    CHECK(utf8::is_valid(stats.issues.front().path));
+    CHECK(stats.issues.front().message.size() <= 512);
+    CHECK(utf8::is_valid(stats.issues.front().message));
+    CHECK(stats.issues.front().path.ends_with("..."));
+}
+
+TEST_CASE(
+    "project search: cancellation remains an error result and never masquerades as no matches") {
+    const Document doc("needle", LineEnding::LF);
+    const auto finder = Finder::create({.pattern = "needle"});
+    REQUIRE(finder);
+    std::stop_source stop;
+    stop.request_stop();
+    const auto result =
+        ProjectSearch::search_text(*finder, doc.snapshot(), 100, nullptr, stop.get_token());
+    CHECK_FALSE(result);
+}
+
+#ifndef _WIN32
+TEST_CASE(
+    "project search: directory links and dangling links are reported without following cycles") {
+    test::TempDir dir;
+    put(dir.path() / "good.txt", "needle\n");
+    std::filesystem::create_directory_symlink(".", dir.path() / "loop");
+    std::filesystem::create_symlink("missing", dir.path() / "dangling");
+    ProjectSearch::Stats stats;
+    CHECK(run(dir.path(), {.pattern = "needle"}, "", {}, &stats).size() == 1);
+    CHECK(stats.skipped_other == 1);
+    CHECK(stats.errors == 1);
+    CHECK(stats.issues.size() == 2);
+    CHECK(run(dir.path(), {.pattern = "needle"}, "-loop, -dangling", {}, &stats).size() == 1);
+    CHECK(stats.skipped_other == 0);
+    CHECK(stats.errors == 0);
+    CHECK(stats.issues.empty());
+}
+
+TEST_CASE("project search: inaccessible files and directories report separate errors") {
+    test::TempDir dir;
+    const auto file = dir.path() / "unreadable.txt", folder = dir.path() / "hidden";
+    put(file, "needle");
+    put(folder / "nested.txt", "needle");
+    put(dir.path() / "good.txt", "needle");
+    struct Restore {
+        std::filesystem::path file, folder;
+        ~Restore() {
+            std::filesystem::permissions(file, std::filesystem::perms::owner_all);
+            std::filesystem::permissions(folder, std::filesystem::perms::owner_all);
+        }
+    } restore{file, folder};
+    std::filesystem::permissions(file, std::filesystem::perms::none);
+    std::filesystem::permissions(folder, std::filesystem::perms::none);
+    if (fs::read_file_bounded(file, 1024)) {
+        MESSAGE("Access checks bypassed by the current user");
+        return;
+    }
+    ProjectSearch::Stats stats;
+    CHECK(run(dir.path(), {.pattern = "needle"}, "", {}, &stats).size() == 1);
+    CHECK(stats.errors == 2);
+    CHECK(stats.files_searched == 1);
+    CHECK(stats.issues.size() == 2);
+}
+#endif
+
+TEST_CASE("project search: reaching the match cap is reported as an incomplete search") {
+    test::TempDir dir;
+    put(dir.path() / "a_many.txt", std::string(ProjectSearch::kMaxHits + 1, 'a'));
+    put(dir.path() / "z_after.txt", "a");
+    ProjectSearch::Stats stats;
+    const auto result = run(dir.path(), {.pattern = "a", .case_sensitive = true}, "", {}, &stats);
+    CHECK(stats.truncated);
+    CHECK(stats.hits == ProjectSearch::kMaxHits);
+    CHECK(stats.files_searched == 1);
+    CHECK(stats.errors == 0);
+    CHECK(stats.issues.empty());
+    CHECK(result.size() == 1);
+    CHECK(result.contains("a_many.txt"));
+    CHECK_FALSE(result.contains("z_after.txt"));
 }

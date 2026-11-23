@@ -7,8 +7,9 @@
 #include <chrono>
 #include <utility>
 
+#include "core/document.hpp"
+#include "core/utf8.hpp"
 #include "platform/fs.hpp"
-#include "workspace/document_file.hpp"
 
 namespace b3ed {
 namespace {
@@ -19,11 +20,132 @@ std::string_view trim(std::string_view s) {
     return s;
 }
 
-bool has_glob(std::string_view s) { return s.find_first_of("*?") != std::string_view::npos; }
+bool has_glob(std::string_view s) {
+    return s.find_first_of("*?") != std::string_view::npos;
+}
+
+// Диагностика занимает одну строку и не позволяет необычному имени подделать вывод.
+std::string diagnostic_text(std::string_view text, std::size_t limit) {
+    std::string result;
+    std::size_t position = 0;
+    constexpr std::string_view kHex = "0123456789abcdef";
+    while (position < text.size()) {
+        const auto decoded = utf8::decode(text, position);
+        std::string next;
+        if (decoded.cp == '\n') {
+            next = "\\n";
+        } else if (decoded.cp == '\r') {
+            next = "\\r";
+        } else if (decoded.cp == '\t') {
+            next = "\\t";
+        } else if (decoded.cp < 32 || decoded.cp == 127) {
+            next = "\\x";
+            next += kHex[static_cast<std::size_t>(decoded.cp) / 16];
+            next += kHex[static_cast<std::size_t>(decoded.cp) % 16];
+        } else {
+            utf8::append(next, decoded.cp);
+        }
+        if (result.size() + next.size() > limit - 3) break;
+        result += next;
+        position += decoded.len;
+    }
+    if (position != text.size()) result += "...";
+    return result;
+}
+
+enum class IssueReason { kError, kBinary, kLarge, kOther };
+
+void report_issue(ProjectSearch::Stats& stats, std::vector<ProjectSearch::Issue>& issues,
+                  const std::filesystem::path& path, IssueReason reason, std::string_view message) {
+    const bool error = reason == IssueReason::kError;
+    switch (reason) {
+        case IssueReason::kError:
+            ++stats.errors;
+            break;
+        case IssueReason::kBinary:
+            ++stats.skipped_binary;
+            break;
+        case IssueReason::kLarge:
+            ++stats.skipped_large;
+            break;
+        case IssueReason::kOther:
+            ++stats.skipped_other;
+            break;
+    }
+    ProjectSearch::Issue issue{
+        .path = diagnostic_text(fs::to_utf8(path), 1024),
+        .message = diagnostic_text(message, 512),
+        .error = error,
+    };
+    if (issues.size() < ProjectSearch::kMaxIssues) {
+        issues.push_back(std::move(issue));
+    } else {
+        ++stats.omitted_issues;
+        // Ошибка чтения важнее очередного ожидаемо пропущенного бинарного файла.
+        if (error) {
+            const auto replace = std::ranges::find(issues, false, &ProjectSearch::Issue::error);
+            if (replace != issues.end()) *replace = std::move(issue);
+        }
+    }
+}
+
+std::optional<FileHits> search_file(const Finder& finder, const std::filesystem::path& path,
+                                    const std::map<std::filesystem::path, TextSnapshot>& open,
+                                    const std::stop_token& stop, ProjectSearch::Stats& stats,
+                                    std::vector<ProjectSearch::Issue>& issues) {
+    if (stop.stop_requested()) return std::nullopt;
+    if (stats.hits >= ProjectSearch::kMaxHits) {
+        stats.truncated = true;
+        return std::nullopt;
+    }
+    FileHits fh{path, {}};
+    bool truncated = false;
+    TextSnapshot text;
+    if (const auto it = open.find(path); it != open.end()) {
+        text = it->second;
+    } else {
+        auto bytes = fs::read_file_bounded(path, ProjectSearch::kMaxFileSize);
+        if (stop.stop_requested()) return std::nullopt;
+        if (!bytes) {
+            if (bytes.error().code == fs::kErrorTooLarge)
+                report_issue(stats, issues, path, IssueReason::kLarge,
+                             "File exceeds the 32 MiB read limit");
+            else if (bytes.error().code == fs::kErrorNotRegular)
+                report_issue(stats, issues, path, IssueReason::kOther, "Not a regular file");
+            else
+                report_issue(stats, issues, path, IssueReason::kError,
+                             "Cannot read file: " + bytes.error().message);
+            return std::nullopt;
+        }
+        LoadInfo info;
+        const auto document = Document::from_bytes(std::move(*bytes), &info);
+        if (info.binary) {
+            report_issue(stats, issues, path, IssueReason::kBinary, "Binary file skipped");
+            return std::nullopt;
+        }
+        text = document.snapshot();
+    }
+    auto hits = ProjectSearch::search_text(finder, text, ProjectSearch::kMaxHits - stats.hits,
+                                           &truncated, stop);
+    if (stop.stop_requested()) return std::nullopt;
+    if (!hits) {
+        report_issue(stats, issues, path, IssueReason::kError,
+                     "Cannot search file: " + hits.error().message);
+        return std::nullopt;
+    }
+    fh.hits = std::move(*hits);
+    ++stats.files_searched;
+    stats.truncated = stats.truncated || truncated;
+    if (fh.hits.empty()) return std::nullopt;
+    ++stats.files_matched;
+    stats.hits += fh.hits.size();
+    return fh;
+}
 
 }  // namespace
 
-SearchScope parse_where(std::string_view where, const std::filesystem::path& project_root, FileFilter filter) {
+SearchScope parse_where(std::string_view where, const std::filesystem::path& project_root,
+                        FileFilter filter) {
     SearchScope scope;
     scope.filter = std::move(filter);
     std::size_t pos = 0;
@@ -34,7 +156,8 @@ SearchScope parse_where(std::string_view where, const std::filesystem::path& pro
         if (item.empty()) continue;
         if (item.front() == '-') {
             item = trim(item.substr(1));
-            while (!item.empty() && (item.back() == '/' || item.back() == '\\')) item.remove_suffix(1);
+            while (!item.empty() && (item.back() == '/' || item.back() == '\\'))
+                item.remove_suffix(1);
             if (!item.empty()) scope.exclude.emplace_back(item);
         } else if (has_glob(item)) {
             scope.include.emplace_back(item);
@@ -48,11 +171,12 @@ SearchScope parse_where(std::string_view where, const std::filesystem::path& pro
     return scope;
 }
 
-std::vector<LineHit> ProjectSearch::search_text(const Finder& finder, const TextSnapshot& text,
-                                                std::size_t limit, bool* truncated,
-                                                const std::stop_token& stop) {
+Result<std::vector<LineHit>> ProjectSearch::search_text(const Finder& finder,
+                                                        const TextSnapshot& text, std::size_t limit,
+                                                        bool* truncated,
+                                                        const std::stop_token& stop) {
     auto matches = finder.find_all(text, {0, text.size()}, limit, truncated, stop);
-    if (!matches) return {};  // сбой сопоставления (лимиты PCRE2) — файл пропускается
+    if (!matches) return matches.error();
     return line_hits(text, *matches);
 }
 
@@ -88,7 +212,8 @@ void ProjectSearch::cancel() {
     running_ = false;
 }
 
-void ProjectSearch::start(Finder finder, SearchScope scope, std::map<std::filesystem::path, TextSnapshot> open) {
+void ProjectSearch::start(Finder finder, SearchScope scope,
+                          std::map<std::filesystem::path, TextSnapshot> open) {
     cancel();
     cancellation_ = std::stop_source{};
     {
@@ -107,7 +232,8 @@ std::vector<FileHits> ProjectSearch::take(Stats* stats) {
     return std::exchange(ready_, {});
 }
 
-void ProjectSearch::publish(std::uint64_t generation, FileHits hits, const Stats& stats, bool flush) {
+void ProjectSearch::publish(std::uint64_t generation, FileHits hits, const Stats& stats,
+                            bool flush) {
     bool notify = false;
     {
         const std::scoped_lock lock(mutex_);
@@ -124,70 +250,94 @@ void ProjectSearch::run(const Finder& finder, const SearchScope& scope,
                         const std::stop_token& stop, std::uint64_t generation) {
     using Clock = std::chrono::steady_clock;
     Stats stats;
+    std::vector<Issue> issues;
+    const auto report = [&](const std::filesystem::path& path, IssueReason reason,
+                            std::string_view message) {
+        report_issue(stats, issues, path, reason, message);
+    };
     auto last_flush = Clock::now();
     const auto included = [&](const std::string& name) {
-        return scope.include.empty() || std::ranges::any_of(scope.include, [&](const auto& p) { return glob_match(p, name); });
+        return scope.include.empty() || std::ranges::any_of(scope.include, [&](const auto& p) {
+                   return glob_match(p, name);
+               });
     };
     const auto excluded = [&](const std::string& name) {
-        return std::ranges::any_of(scope.exclude, [&](const auto& p) { return glob_match(p, name); });
+        return std::ranges::any_of(scope.exclude,
+                                   [&](const auto& p) { return glob_match(p, name); });
     };
 
-    const auto search_file = [&](const std::filesystem::path& path) {
-        if (stop.stop_requested()) return;
-        if (stats.hits >= kMaxHits) {
-            stats.truncated = true;
-            return;
+    const auto visit_file = [&](const std::filesystem::path& path) {
+        if (auto hits = search_file(finder, path, open, stop, stats, issues)) {
+            // Порции — не чаще ~20 раз в секунду: UI не тонет в мелких обновлениях.
+            const bool flush = Clock::now() - last_flush > std::chrono::milliseconds(50);
+            if (flush) last_flush = Clock::now();
+            publish(generation, std::move(*hits), stats, flush);
         }
-        FileHits fh{path, {}};
-        bool truncated = false;
-        if (const auto it = open.find(path); it != open.end()) {
-            fh.hits = search_text(finder, it->second, kMaxHits - stats.hits, &truncated, stop);
-        } else {
-            std::error_code ec;
-            const auto size = std::filesystem::file_size(path, ec);
-            if (ec || size > kMaxFileSize) return;
-            auto loaded = load_document(path);
-            if (!loaded || loaded->info.binary || stop.stop_requested()) return;
-            fh.hits = search_text(finder, loaded->document.text(), kMaxHits - stats.hits,
-                                  &truncated, stop);
-        }
-        ++stats.files_searched;
-        stats.truncated = stats.truncated || truncated;
-        if (fh.hits.empty()) return;
-        ++stats.files_matched;
-        stats.hits += fh.hits.size();
-        // Порции — не чаще ~20 раз в секунду: UI не тонет в мелких обновлениях.
-        const bool flush = Clock::now() - last_flush > std::chrono::milliseconds(50);
-        if (flush) last_flush = Clock::now();
-        publish(generation, std::move(fh), stats, flush);
     };
 
     for (const auto& root : scope.roots) {
         if (stop.stop_requested()) return;
+        if (stats.truncated) break;
         std::error_code ec;
-        if (std::filesystem::is_regular_file(root, ec)) {
-            search_file(root);
+        const auto root_status = std::filesystem::status(root, ec);
+        if (open.contains(root) || (!ec && std::filesystem::is_regular_file(root_status))) {
+            visit_file(root);
+            continue;
+        }
+        if (ec) {
+            report(root, IssueReason::kError, "Cannot inspect search root: " + ec.message());
+            continue;
+        }
+        if (!std::filesystem::exists(root_status)) {
+            report(root, IssueReason::kError, "Search root does not exist");
+            continue;
+        }
+        if (!std::filesystem::is_directory(root_status)) {
+            report(root, IssueReason::kOther, "Not a regular file or directory");
             continue;
         }
         std::vector<std::filesystem::path> dirs{root};
-        for (std::size_t next = 0; next < dirs.size(); ++next) {
+        for (std::size_t next = 0; next < dirs.size() && !stats.truncated; ++next) {
             if (stop.stop_requested()) return;
             std::vector<std::filesystem::path> files;
-            std::filesystem::directory_iterator it(dirs[next], std::filesystem::directory_options::skip_permission_denied, ec);
-            if (ec) continue;
-            for (const std::filesystem::directory_iterator end; it != end; it.increment(ec)) {
-                if (ec) break;
+            std::filesystem::directory_iterator it(dirs[next], ec);
+            if (ec) {
+                report(dirs[next], IssueReason::kError, "Cannot read directory: " + ec.message());
+                continue;
+            }
+            const std::filesystem::directory_iterator end;
+            while (it != end) {
                 if (stop.stop_requested()) return;
+                const auto entry = *it;
+                it.increment(ec);
+                if (ec)
+                    report(dirs[next], IssueReason::kError,
+                           "Cannot continue directory traversal: " + ec.message());
                 std::error_code type_ec;
-                const bool is_link = it->is_symlink(type_ec);
-                const bool is_dir = it->is_directory(type_ec);
-                if (type_ec) continue;
-                const std::string name = fs::to_utf8(it->path().filename());
+                const auto status = entry.status(type_ec);
+                const bool is_dir = !type_ec && std::filesystem::is_directory(status);
+                const std::string name = fs::to_utf8(entry.path().filename());
                 if (scope.filter.excluded(name, is_dir) || excluded(name)) continue;
+                if (type_ec) {
+                    if (included(name))
+                        report(entry.path(), IssueReason::kError,
+                               "Cannot inspect entry: " + type_ec.message());
+                    continue;
+                }
                 if (is_dir) {
-                    if (!is_link) dirs.push_back(it->path());
+                    const bool is_link = entry.is_symlink(type_ec);
+                    if (type_ec)
+                        report(entry.path(), IssueReason::kError,
+                               "Cannot inspect directory: " + type_ec.message());
+                    else if (is_link)
+                        report(entry.path(), IssueReason::kOther, "Directory symlink not followed");
+                    else
+                        dirs.push_back(entry.path());
                 } else if (included(name)) {
-                    files.push_back(it->path());
+                    if (std::filesystem::is_regular_file(status) || open.contains(entry.path()))
+                        files.push_back(entry.path());
+                    else
+                        report(entry.path(), IssueReason::kOther, "Not a regular file");
                 }
             }
             // Внутри каталога — по имени: результаты в предсказуемом порядке.
@@ -196,7 +346,8 @@ void ProjectSearch::run(const Finder& finder, const SearchScope& scope,
             });
             for (const auto& f : files) {
                 if (stop.stop_requested()) return;
-                search_file(f);
+                if (stats.truncated) break;
+                visit_file(f);
             }
         }
     }
@@ -205,13 +356,17 @@ void ProjectSearch::run(const Finder& finder, const SearchScope& scope,
     if (scope.roots.empty()) {
         for (const auto& [path, text] : open) {
             if (stop.stop_requested()) return;
+            if (stats.truncated) break;
             const std::string name = fs::to_utf8(path.filename());
-            if (included(name) && !excluded(name)) search_file(path);
+            if (included(name) && !excluded(name)) visit_file(path);
         }
     }
     if (stop.stop_requested()) return;
+    std::ranges::stable_sort(issues, {}, [](const Issue& issue) { return !issue.error; });
+    stats.issues = std::move(issues);
     stats.done = true;
-    publish(generation, {}, stats, true);
+    FileHits completion;
+    publish(generation, std::move(completion), stats, true);
 }
 
 }  // namespace b3ed
