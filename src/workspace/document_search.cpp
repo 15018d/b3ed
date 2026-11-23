@@ -40,7 +40,28 @@ DocumentSearch::Reply DocumentSearch::search(const Job& job) {
         reply.error = finder.error();
         return reply;
     }
-    if (request.mode == Mode::kHighlights || request.mode == Mode::kSelections) {
+    if (request.mode == Mode::kReplaceNext || request.mode == Mode::kReplaceAll) {
+        const bool single = request.mode == Mode::kReplaceNext;
+        if (single) {
+            const auto match =
+                finder->find_next(request.text, request.selection.start, false, job.stop);
+            if (!match) {
+                reply.error = match.error();
+                return reply;
+            }
+            if (!*match || **match != request.selection) return reply;
+        }
+        auto edits =
+            finder->plan_replace(request.text, request.replacement,
+                                 {single ? request.selection.start : 0, request.text.size()},
+                                 single ? 1 : kMaxReplacements + 1, job.stop, kMaxReplacementBytes);
+        if (!edits)
+            reply.error = edits.error();
+        else if (edits->size() > kMaxReplacements)
+            reply.error = Error{0, "Too many replacements (limit: 100000)"};
+        else if (!single || (edits->size() == 1 && edits->front().range == request.selection))
+            reply.edits = std::move(*edits);
+    } else if (request.mode == Mode::kHighlights || request.mode == Mode::kSelections) {
         auto matches = finder->find_all(request.text, {0, request.text.size()}, request.limit,
                                         &reply.truncated, job.stop);
         if (matches)

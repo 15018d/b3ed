@@ -131,12 +131,17 @@ std::string RegexMatch::group_text(std::size_t i) const {
     return std::string(buffer_.substr(g->start - buffer_start_, g->length()));
 }
 
-Result<std::string> RegexMatch::expand(std::string_view replacement) const {
+Result<std::string> RegexMatch::expand(std::string_view replacement, std::size_t max_bytes) const {
     auto* md = static_cast<pcre2_match_data*>(match_data_);
     constexpr uint32_t kFlags = PCRE2_SUBSTITUTE_MATCHED | PCRE2_SUBSTITUTE_REPLACEMENT_ONLY |
                                 PCRE2_SUBSTITUTE_EXTENDED | PCRE2_SUBSTITUTE_UNSET_EMPTY |
                                 PCRE2_SUBSTITUTE_OVERFLOW_LENGTH;
-    std::string out(std::max<std::size_t>(64, replacement.size() * 2), '\0');
+    const auto capacity =
+        max_bytes == std::numeric_limits<std::size_t>::max() ? max_bytes : max_bytes + 1;
+    std::string out(
+        std::min(capacity,
+                 std::max<std::size_t>(64, std::min<std::size_t>(replacement.size(), 4096) * 2)),
+        '\0');
     for (int attempt = 0; attempt < 2; ++attempt) {
         PCRE2_SIZE out_len = out.size();
         const int rc = pcre2_substitute(regex_->impl_->code, as_sptr(buffer_), buffer_.size(),
@@ -144,10 +149,13 @@ Result<std::string> RegexMatch::expand(std::string_view replacement) const {
                                         replacement.size(),
                                         reinterpret_cast<PCRE2_UCHAR*>(out.data()), &out_len);
         if (rc >= 0) {
+            if (out_len > max_bytes) return Error{0, "Replacement text exceeds its size limit"};
             out.resize(out_len);
             return out;
         }
         if (rc != PCRE2_ERROR_NOMEMORY) return Error{rc, "invalid replacement: " + pcre2_message(rc)};
+        if (out_len == 0 || out_len - 1 > max_bytes)
+            return Error{0, "Replacement text exceeds its size limit"};
         out.resize(out_len);  // OVERFLOW_LENGTH сообщил нужный размер — повторяем один раз
     }
     return Error{PCRE2_ERROR_NOMEMORY, "replacement is too large"};

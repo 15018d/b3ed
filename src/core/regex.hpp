@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stop_token>
@@ -85,7 +86,9 @@ public:
 
     // Подстановка шаблона замены: $1, ${1}, ${name}, $0 / $&, $$, а также \n, \t,
     // \u \l \U \L \E (смена регистра). Синтаксис — PCRE2_SUBSTITUTE_EXTENDED.
-    Result<std::string> expand(std::string_view replacement) const;
+    Result<std::string> expand(
+        std::string_view replacement,
+        std::size_t max_bytes = std::numeric_limits<std::size_t>::max()) const;
 
 private:
     friend Status for_each_regex_match(const TextSnapshot& text, const Regex& regex,

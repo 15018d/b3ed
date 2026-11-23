@@ -43,8 +43,11 @@ public:
     Result<std::optional<TextRange>> find_prev(const TextSnapshot& text, std::size_t before,
                                                bool wrap, const std::stop_token& stop = {}) const;
     // План замены совпадений в range (regex: $1, \U…\E; иначе — буквально).
-    Result<std::vector<TextReplacement>> plan_replace(const TextSnapshot& text, std::string_view replacement,
-                                                      TextRange range, std::size_t limit = kNoLimit) const;
+    Result<std::vector<TextReplacement>> plan_replace(const TextSnapshot& text,
+                                                      std::string_view replacement, TextRange range,
+                                                      std::size_t limit = kNoLimit,
+                                                      const std::stop_token& stop = {},
+                                                      std::size_t max_bytes = kNoLimit) const;
     // Заменить только точное совпадение в основном выделении. Regex видит полный
     // контекст документа; выделения и история переносятся из исходных координат.
     // Основное выделение становится кареткой в конце вставки; остальные переносятся.

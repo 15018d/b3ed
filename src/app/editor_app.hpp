@@ -390,10 +390,13 @@ private:
     ui::EditorController* find_target() const;
     void show_find(ui::FindMode mode);
     void close_find();
-    const Finder* compile_find();
     void update_find(bool move_selection);
+    struct PendingFind;
     void poll_find();
     void start_document_search(DocumentSearch::Mode mode, bool move_selection = false);
+    void request_find_action(DocumentSearch::Mode mode);
+    bool continue_find_actions();
+    void apply_find_replacements(const PendingFind& pending, const DocumentSearch::Reply& reply);
 
     void update_find_status(std::string_view suffix = {}) {
         ui::FindPanel& panel = layout_->find_panel();
@@ -763,8 +766,6 @@ private:
     std::unordered_map<std::uint64_t, std::string>
         languages_;  // id буфера → язык при последнем attach_syntax
     // ---- поиск в файле
-    std::optional<Finder> finder_;  // скомпилированный запрос панели (nullopt — пусто/ошибка)
-    std::optional<FindQuery> finder_query_;
     std::size_t find_anchor_ = 0;  // откуда искать по мере набора
     struct FindCache {
         const ui::EditorController* editor = nullptr;
@@ -780,9 +781,14 @@ private:
         DocumentSearch::Mode mode;
         std::uint64_t generation;
         bool move_selection;
+        std::optional<std::string> replacement = std::nullopt;
     };
     std::optional<PendingFind> pending_find_;
-    std::vector<bool> queued_find_steps_;
+    struct QueuedFindAction {
+        DocumentSearch::Mode mode = DocumentSearch::Mode::kNext;
+        std::optional<std::string> replacement;
+    };
+    std::vector<QueuedFindAction> queued_find_actions_;
     std::optional<std::string> find_error_;
     std::vector<TextRange> find_matches_;
     bool find_truncated_ = false;

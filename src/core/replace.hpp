@@ -28,19 +28,27 @@ struct TextReplacement {
 
 inline constexpr std::size_t kNoLimit = std::numeric_limits<std::size_t>::max();
 
-// Замена подстроки: replacement вставляется буквально.
-std::vector<TextReplacement> plan_replace(const TextSnapshot& text, std::string_view needle,
-                                          std::string_view replacement, const SearchOptions& options,
-                                          TextRange range, std::size_t limit = kNoLimit);
+// Замена подстроки: replacement вставляется буквально. Отмена и превышение max_bytes
+// возвращают ошибку без частичного плана; limit ограничивает число найденных правок.
+Result<std::vector<TextReplacement>> plan_replace(const TextSnapshot& text, std::string_view needle,
+                                                  std::string_view replacement,
+                                                  const SearchOptions& options, TextRange range,
+                                                  std::size_t limit = kNoLimit,
+                                                  const std::stop_token& stop = {},
+                                                  std::size_t max_bytes = kNoLimit);
 
 // Замена по регулярному выражению: в replacement работают $1, ${name}, \n, \U…\E и т. д.
 // (см. RegexMatch::expand). Ошибка — при невалидном шаблоне замены или сбое сопоставления.
-Result<std::vector<TextReplacement>> plan_regex_replace(const TextSnapshot& text, const Regex& regex,
-                                                        std::string_view replacement, TextRange range,
-                                                        std::size_t limit = kNoLimit);
+Result<std::vector<TextReplacement>> plan_regex_replace(
+    const TextSnapshot& text, const Regex& regex, std::string_view replacement, TextRange range,
+    std::size_t limit = kNoLimit, const std::stop_token& stop = {},
+    std::size_t max_bytes = kNoLimit);
 
 // Применить план одной правкой. Выделения переносятся через изменения и записываются
 // в историю (undo вернёт их на место). Пустой план — ничего не делает.
 Status apply_replacements(Document& doc, SelectionSet& sels, std::span<const TextReplacement> plan);
+
+// Одно совпадение: основная каретка — в конце вставки; Undo возвращает выделение.
+Status apply_selected_replacement(Document& doc, SelectionSet& sels, const TextReplacement& edit);
 
 }  // namespace b3ed

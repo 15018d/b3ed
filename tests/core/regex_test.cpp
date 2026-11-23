@@ -206,8 +206,9 @@ TEST_CASE("replace: plan and apply as a single undo step") {
 
     const auto plain = plan_replace(doc.text(), "LET", "var", {.case_sensitive = false},
                                     {0, doc.text().size()}, 1);
-    REQUIRE(plain.size() == 1);
-    CHECK(plain[0] == TextReplacement{{0, 3}, "var"});
+    REQUIRE(plain);
+    REQUIRE(plain->size() == 1);
+    CHECK((*plain)[0] == TextReplacement{{0, 3}, "var"});
 
     auto bad = plan_regex_replace(doc.text(), re("let"), "$7", {0, doc.text().size()});
     CHECK_FALSE(bad);

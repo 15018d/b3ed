@@ -450,6 +450,7 @@ bash "$HERE/smart_indent.sh" "$B3ED" || failed=1
 bash "$HERE/snippets.sh" "$B3ED" || failed=1
 bash "$HERE/recovery.sh" "$B3ED" || failed=1
 bash "$HERE/find.sh" "$B3ED" || failed=1
+python3 "$HERE/replace_async.py" "$B3ED" || failed=1
 bash "$HERE/search_results.sh" "$B3ED" || failed=1
 
 # Управляемый LSP-сервер: дополнение, сниппеты, диапазоны, отмена, подсказки параметров.

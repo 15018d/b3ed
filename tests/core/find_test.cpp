@@ -299,3 +299,51 @@ TEST_CASE("find: block boundaries retain Unicode folding and matches spanning bl
     const Document long_needle("!" + pattern + "!", LineEnding::LF);
     CHECK(all(long_needle, {.pattern = pattern}) == std::vector<TextRange>{{1, 70001}});
 }
+
+TEST_CASE("replace: planners cancel without returning partial edits") {
+    const Document doc("a a a", LineEnding::LF);
+    std::stop_source cancellation;
+    cancellation.request_stop();
+    for (const bool regex : {false, true}) {
+        const auto finder = Finder::create({.pattern = "a", .regex = regex});
+        REQUIRE(finder);
+        CHECK_FALSE(finder->plan_replace(doc.text(), "X", {0, doc.text().size()}, kNoLimit,
+                                         cancellation.get_token()));
+    }
+    CHECK(doc.text().text() == "a a a");
+    CHECK_FALSE(doc.can_undo());
+}
+
+TEST_CASE("replace: payload limits are exact and errors discard the entire plan") {
+    const Document doc("a a", LineEnding::LF);
+    for (const bool regex : {false, true}) {
+        const auto finder = Finder::create({.pattern = "a", .regex = regex});
+        REQUIRE(finder);
+        const auto exact =
+            finder->plan_replace(doc.text(), "XY", {0, doc.text().size()}, kNoLimit, {}, 4);
+        REQUIRE(exact);
+        CHECK(exact->size() == 2);
+        CHECK_FALSE(
+            finder->plan_replace(doc.text(), "XY", {0, doc.text().size()}, kNoLimit, {}, 3));
+        const auto empty =
+            finder->plan_replace(doc.text(), "", {0, doc.text().size()}, kNoLimit, {}, 0);
+        REQUIRE(empty);
+        CHECK(empty->size() == 2);
+    }
+    CHECK_FALSE(doc.can_undo());
+}
+
+TEST_CASE("replace: regex expansion checks the output budget before retry allocation") {
+    const Document doc(std::string(9000, 'a'), LineEnding::LF);
+    const auto finder = Finder::create({.pattern = "(a+)", .regex = true});
+    REQUIRE(finder);
+    CHECK_FALSE(
+        finder->plan_replace(doc.text(), "$1$1", {0, doc.text().size()}, kNoLimit, {}, 17999));
+    const auto exact =
+        finder->plan_replace(doc.text(), "$1$1", {0, doc.text().size()}, kNoLimit, {}, 18000);
+    REQUIRE(exact);
+    REQUIRE(exact->size() == 1);
+    CHECK(exact->front().text.size() == 18000);
+    CHECK_FALSE(
+        finder->plan_replace(doc.text(), "$9", {0, doc.text().size()}, kNoLimit, {}, 18000));
+}

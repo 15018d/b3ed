@@ -118,11 +118,16 @@ Result<std::optional<TextRange>> Finder::find_prev(const TextSnapshot& text, std
     return wrap ? last : std::nullopt;
 }
 
-Result<std::vector<TextReplacement>> Finder::plan_replace(const TextSnapshot& text, std::string_view replacement,
-                                                          TextRange range, std::size_t limit) const {
+Result<std::vector<TextReplacement>> Finder::plan_replace(const TextSnapshot& text,
+                                                          std::string_view replacement,
+                                                          TextRange range, std::size_t limit,
+                                                          const std::stop_token& stop,
+                                                          std::size_t max_bytes) const {
     if (query_.pattern.empty()) return std::vector<TextReplacement>{};
-    if (regex_) return plan_regex_replace(text, *regex_, replacement, range, limit);
-    return b3ed::plan_replace(text, query_.pattern, replacement, plain_options(query_), range, limit);
+    if (regex_)
+        return plan_regex_replace(text, *regex_, replacement, range, limit, stop, max_bytes);
+    return b3ed::plan_replace(text, query_.pattern, replacement, plain_options(query_), range,
+                              limit, stop, max_bytes);
 }
 
 Result<bool> Finder::replace_selected(Document& document, SelectionSet& selections,
@@ -138,20 +143,9 @@ Result<bool> Finder::replace_selected(Document& document, SelectionSet& selectio
     const auto plan = plan_replace(text, replacement, {selected.start, text.size()}, 1);
     if (!plan) return plan.error();
     if (plan->size() != 1 || plan->front().range != selected) return false;
-    // Каретка задаётся в исходных координатах и переносится ровно один раз.
-    // В Undo остаётся исходное выделение, в Redo — каретка после вставки.
-    const auto& edit = plan->front();
-    const auto primary = selections.primary_index();
-    std::vector<Selection> mapped(selections.begin(), selections.end());
-    mapped[primary] = Selection::caret(selected.end);
-    SelectionSet after(std::move(mapped), primary);
-    const TextChange change{edit.range.start, edit.range.length(), edit.text.size()};
-    after.map_through(std::span(&change, 1));
-    const TextEdit replacement_edit{edit.range.start, edit.range.length(), edit.text};
-    if (const auto status = document.apply(std::span(&replacement_edit, 1),
-            {.selections_before = selections, .selections_after = after}); !status)
+    if (const auto status = apply_selected_replacement(document, selections, plan->front());
+        !status)
         return status.error();
-    selections = std::move(after);
     return true;
 }
 

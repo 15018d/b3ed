@@ -13,13 +13,19 @@
 namespace b3ed {
 class DocumentSearch {
 public:
-    enum class Mode { kHighlights, kNext, kPrevious, kSelections };
+    enum class Mode { kHighlights, kNext, kPrevious, kSelections, kReplaceNext, kReplaceAll };
+    static constexpr std::size_t kMaxReplacements = 100000;
+    static constexpr std::size_t kMaxReplacementBytes = std::size_t{32} << 20U;
     struct Request {
         FindQuery query;
         TextSnapshot text;
         Mode mode = Mode::kHighlights;
         std::size_t from = 0;
         std::size_t limit = 10000;
+        // NOLINTBEGIN(readability-redundant-member-init): умолчания для коротких запросов
+        std::string replacement = {};
+        TextRange selection = {};
+        // NOLINTEND(readability-redundant-member-init)
     };
     struct Reply {
         std::uint64_t generation = 0;
@@ -27,6 +33,7 @@ public:
         std::optional<TextRange> selected;
         bool truncated = false;
         std::optional<Error> error;
+        std::vector<TextReplacement> edits;
     };
 
     explicit DocumentSearch(std::function<void()> notify);

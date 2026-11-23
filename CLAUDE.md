@@ -82,7 +82,8 @@ bash tools/e2e/smart_indent.sh              # контекст C/C++ и Python: 
 bash tools/e2e/comments.sh                  # Ctrl+/: языки, выделения, Undo, Set Syntax/Save As и reload
 bash tools/e2e/snippets.sh                  # сниппеты: переходы, повторы, вложенность, выбор, переменные, фокус и сплиты
 bash tools/e2e/recovery.sh                  # удаление/замена с сохранённым mtime: backup, hot exit, autosave и crash
-bash tools/e2e/find.sh                      # фоновый поиск/переходы, смена запроса, regex, Unicode, замены и Undo/Redo
+bash tools/e2e/find.sh                      # фоновый поиск/переходы, повторные замены, regex, Unicode и Undo/Redo
+python3 tools/e2e/replace_async.py          # отмена плана замен: текст, выделение, поля, вкладки и закрытие
 bash tools/e2e/search_results.sh            # Find in Files: полные диапазоны, Unicode, история, сплиты и удалённые файлы
 python3 tools/e2e/wayland.py build/release/src/app/b3ed  # нативный Wayland в отдельном KWin: ввод, IME, clipboard, фокус и файлы
 # Масштаб 200%, зависимости и санитайзеры — docs/GUI_TESTING.md

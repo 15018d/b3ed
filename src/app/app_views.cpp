@@ -466,7 +466,7 @@ void EditorApp::remove_view(ui::EditorWidget& view) {
     if (pending_find_ && pending_find_->key.editor == &view.controller()) {
         document_search_->cancel();
         pending_find_.reset();
-        queued_find_steps_.clear();
+        queued_find_actions_.clear();
     }
     if (pending_tab_drop_ && pending_tab_drop_->view == &view) pending_tab_drop_.reset();
     ui::EditorGroup* g = group_of(&view);

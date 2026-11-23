@@ -10,6 +10,7 @@
 #include <thread>
 
 #include "core/document.hpp"
+#include "core/editing.hpp"
 #include "workspace/project_search.hpp"
 using namespace b3ed;
 using namespace std::chrono_literals;
@@ -142,4 +143,91 @@ TEST_CASE("project search: replacement and cancel return while the old worker is
     CHECK(hits[0].hits[0].column == 6);
     CHECK(stats.hits == 1);
     CHECK(stats.files_searched == 1);
+}
+
+TEST_CASE("document search: replacement plans retain full regex context and commit in one undo") {
+    Document doc("foobar foobar", LineEnding::LF);
+    DocumentSearch search(nullptr);
+    DocumentSearch::Request request{{.pattern = "foo(?=(bar))", .regex = true},
+                                    doc.snapshot(),
+                                    DocumentSearch::Mode::kReplaceNext};
+    request.replacement = "$1";
+    request.selection = {0, 3};
+    search.start(request);
+    auto reply = wait_reply(search);
+    REQUIRE(reply);
+    REQUIRE_FALSE(reply->error);
+    REQUIRE(reply->edits.size() == 1);
+    CHECK(reply->edits.front() == TextReplacement{{0, 3}, "bar"});
+    SelectionSet selections(Selection::range(0, 3));
+    REQUIRE(apply_selected_replacement(doc, selections, reply->edits.front()));
+    CHECK(doc.text().text() == "barbar foobar");
+    CHECK(selections.primary() == Selection::caret(3));
+    REQUIRE(editing::undo(doc, selections));
+    CHECK(doc.text().text() == "foobar foobar");
+    CHECK(selections.primary() == Selection::range(0, 3));
+    request.selection = {0, 2};
+    search.start(request);
+    reply = wait_reply(search);
+    REQUIRE(reply);
+    CHECK_FALSE(reply->error);
+    CHECK(reply->edits.empty());
+    request.mode = DocumentSearch::Mode::kReplaceAll;
+    search.start(request);
+    reply = wait_reply(search);
+    REQUIRE(reply);
+    REQUIRE_FALSE(reply->error);
+    REQUIRE(reply->edits.size() == 2);
+    REQUIRE(apply_replacements(doc, selections, reply->edits));
+    CHECK(doc.text().text() == "barbar barbar");
+    REQUIRE(editing::undo(doc, selections));
+    CHECK(doc.text().text() == "foobar foobar");
+}
+
+TEST_CASE("document search: excessive replacement plans are rejected without truncating the edit") {
+    const Document doc(std::string(DocumentSearch::kMaxReplacements + 1, 'a'), LineEnding::LF);
+    DocumentSearch search(nullptr);
+    DocumentSearch::Request request{
+        {.pattern = "a"}, doc.snapshot(), DocumentSearch::Mode::kReplaceAll};
+    request.replacement = "X";
+    search.start(request);
+    auto reply = wait_reply(search);
+    REQUIRE(reply);
+    CHECK(reply->error.has_value());
+    CHECK(reply->edits.empty());
+    request.query.pattern = "a+";
+    request.query.regex = true;
+    request.replacement = std::string(400, 'X') + "$0";
+    search.start(request);
+    reply = wait_reply(search);
+    REQUIRE(reply);
+    REQUIRE_FALSE(reply->error);
+    REQUIRE(reply->edits.size() == 1);
+    CHECK(reply->edits.front().text.size() == doc.text().size() + 400);
+    CHECK_FALSE(doc.can_undo());
+}
+
+TEST_CASE("document search: cancelled replacement plans cannot escape the ready queue") {
+    const Document doc("a a", LineEnding::LF);
+    Gate gate;
+    DocumentSearch search([&] { gate.notify(); });
+    std::jthread release([&] { gate.release_when_returned(); });
+    DocumentSearch::Request request{
+        {.pattern = "a"}, doc.snapshot(), DocumentSearch::Mode::kReplaceAll};
+    request.replacement = "old";
+    search.start(request);
+    gate.wait_entered();
+    search.cancel();
+    CHECK_FALSE(search.take());
+    request.replacement = "new";
+    const auto latest = search.start(request);
+    gate.acknowledge();
+    const auto reply = wait_reply(search);
+    REQUIRE(reply);
+    CHECK(reply->generation == latest);
+    REQUIRE_FALSE(reply->error);
+    REQUIRE(reply->edits.size() == 2);
+    CHECK(reply->edits.front().text == "new");
+    CHECK(doc.text().text() == "a a");
+    CHECK_FALSE(doc.can_undo());
 }

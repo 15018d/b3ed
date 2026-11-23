@@ -61,16 +61,16 @@ PY
     if rg -q 'Sanitizer|runtime error:' "$log"; then cat "$log"; return 1; fi
     echo "ok   $name"
 }
-check replace_long 'cat cat cat' 'elephant X cat' plain cat elephant Return Escape text:X
-check replace_lookahead 'foobar foobar' 'Xbar Ybar' regex 'foo(?=bar)' X Return Escape text:Y
-check replace_lookahead_capture 'foobar foobar' 'barbar Ybar' regex 'foo(?=(bar))' '$1' Return Escape text:Y
-check replace_full_context_branch 'foo foo' '-foo Y' regex '(foo$)|(foo(?= ))' '$1-$2' Return Escape text:Y
-check replace_long_undo 'cat cat cat' 'X cat cat' plain cat elephant Return Escape ctrl+z text:X
-check replace_long_redo 'cat cat cat' 'elephant! cat cat' plain cat elephant Return Escape ctrl+z ctrl+shift+z text:!
-check replace_delete_adjacent 'catcatcat' 'Xcat' plain cat '' Return Escape text:X
-check replace_inserted_match 'cat cat cat' 'cat! X cat' plain cat 'cat!' Return Escape text:X
-check replace_unicode 'cat cat cat' 'é🙂 X cat' plain cat unicode Return Escape text:X
-check replace_all_regression 'cat cat cat' 'elephant elephant elephant' plain cat elephant ctrl+alt+Return Escape
+check replace_long 'cat cat cat' 'elephant X cat' plain cat elephant Return sleep:0.2 Escape text:X
+check replace_lookahead 'foobar foobar' 'Xbar Ybar' regex 'foo(?=bar)' X Return sleep:0.2 Escape text:Y
+check replace_lookahead_capture 'foobar foobar' 'barbar Ybar' regex 'foo(?=(bar))' '$1' Return sleep:0.2 Escape text:Y
+check replace_full_context_branch 'foo foo' '-foo Y' regex '(foo$)|(foo(?= ))' '$1-$2' Return sleep:0.2 Escape text:Y
+check replace_long_undo 'cat cat cat' 'X cat cat' plain cat elephant Return sleep:0.2 Escape ctrl+z text:X
+check replace_long_redo 'cat cat cat' 'elephant! cat cat' plain cat elephant Return sleep:0.2 Escape ctrl+z ctrl+shift+z text:!
+check replace_delete_adjacent 'catcatcat' 'Xcat' plain cat '' Return sleep:0.2 Escape text:X
+check replace_inserted_match 'cat cat cat' 'cat! X cat' plain cat 'cat!' Return sleep:0.2 Escape text:X
+check replace_unicode 'cat cat cat' 'é🙂 X cat' plain cat unicode Return sleep:0.2 Escape text:X
+check replace_all_regression 'cat cat cat' 'elephant elephant elephant' plain cat elephant ctrl+alt+Return sleep:0.2 Escape
 check find_next_queue 'x1 x2 x3' 'x1 x2 Y3' find x '' Return Return sleep:0.3 Escape text:Y
 check find_previous_nonoverlap 'aaaaa' 'aaZa' find aa '' shift+Return sleep:0.3 Escape text:Z
 check find_regex_context 'xfoo foo' 'xfoo Z' find_regex '\bfoo' '' shift+Return sleep:0.3 Escape text:Z
@@ -79,3 +79,7 @@ check find_invalid_recovery 'ab ab' 'ab Z' find_regex '(' '' ctrl+a text:ab Retu
 check find_multicursors 'ab ab ab' 'Z Z Z' find ab '' alt+Return sleep:0.3 text:Z
 check find_after_close 'ab ab ab' 'ab Z ab' find ab '' Escape F3 sleep:0.3 text:Z
 check find_undo_refresh 'ab ab' 'Z ab' find ab '' Escape text:X ctrl+z ctrl+f text:ab sleep:0.3 Escape text:Z
+
+check replace_repeated 'cat cat cat' 'X X cat' plain cat X Return Return sleep:0.3 Escape
+check replace_all_undo 'cat cat cat' 'Z cat cat' plain cat X ctrl+alt+Return sleep:0.3 Escape ctrl+z text:Z
+check replace_invalid_recovery 'cat cat' 'X cat' regex '(cat)' '$9' Return sleep:0.2 ctrl+a text:X Return sleep:0.3 Escape
