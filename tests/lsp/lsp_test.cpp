@@ -56,13 +56,11 @@ TEST_CASE("lsp: message framing survives any split") {
 }
 
 TEST_CASE("lsp: URIs and positions") {
-#ifndef _WIN32
     const std::filesystem::path p = "/tmp/b3ed dir/файл#1.c";
     const std::string uri = uri_from_path(p);
     CHECK(uri == "file:///tmp/b3ed%20dir/%D1%84%D0%B0%D0%B9%D0%BB%231.c");
     CHECK(path_from_uri(uri) == p);
     CHECK(path_from_uri("file://localhost/a/b") == std::filesystem::path("/a/b"));
-#endif
     CHECK_FALSE(path_from_uri("https://example.com/x"));
 
     // "aé😀b": é — 2 байта/1 UTF-16, 😀 — 4 байта/2 UTF-16.

@@ -113,3 +113,18 @@ TEST_CASE("path picker: save as — typed name first, existing file marked") {
     CHECK(p.enter() == QuickAccept::kClose);
     CHECK(*p.picked == dir.path() / "n");
 }
+
+TEST_CASE("path picker: backslash belongs to the file or directory name") {
+    test::TempDir dir;
+    const auto folder = dir.path() / "src\\";
+    touch(folder / "file\\.txt");
+    Picker p(PathPickerMode::kOpenFile, dir.path());
+    p.query = directory_query(dir.path()) + "src\\";
+    REQUIRE(labels(p.items()) == std::vector<std::string>{"src\\/"});
+    p.tab();
+    CHECK(p.query == directory_query(dir.path()) + "src\\/");
+    p.query += "file\\";
+    REQUIRE(labels(p.items()) == std::vector<std::string>{"file\\.txt"});
+    p.enter();
+    CHECK(p.picked == folder / "file\\.txt");
+}

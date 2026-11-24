@@ -12,10 +12,8 @@
 #include "platform/fs.hpp"
 #include "tests/temp_dir.hpp"
 
-#ifndef _WIN32
 #include <sys/stat.h>
 #include <unistd.h>
-#endif
 
 using namespace b3ed;
 namespace stdfs = std::filesystem;
@@ -110,7 +108,6 @@ TEST_CASE("fs: checked replacement detects external changes during staging with 
     CHECK(*fs::read_file(path) == "external"); CHECK(count_entries(dir.path()) == 1);
 }
 
-#ifndef _WIN32
 TEST_CASE("fs: checked writes reject leaf symlinks and special files while preserving hard links") {
     test::TempDir dir;
     const auto path = dir.path() / "file";
@@ -135,7 +132,6 @@ TEST_CASE("fs: checked writes reject leaf symlinks and special files while prese
     CHECK(*fs::read_file(hard) == "old"); CHECK(*fs::read_file(path) == "new");
     CHECK(std::filesystem::status(path).permissions() == (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
 }
-#endif
 
 TEST_CASE("fs: bounded reads preserve bytes and enforce exact size limits") {
     test::TempDir dir;
@@ -152,7 +148,6 @@ TEST_CASE("fs: bounded reads preserve bytes and enforce exact size limits") {
     REQUIRE_FALSE(folder); CHECK(folder.error().code == fs::kErrorNotRegular);
     CHECK_FALSE(fs::read_file_bounded(dir.path() / "missing", 1024));
 }
-#ifndef _WIN32
 TEST_CASE("fs: bounded reads reject FIFOs and devices without waiting for a producer") {
     test::TempDir dir;
     const auto path = dir.path() / "pipe";
@@ -166,7 +161,6 @@ TEST_CASE("fs: bounded reads reject FIFOs and devices without waiting for a prod
     const auto proc = fs::read_file_bounded("/proc/self/status", 1);
     REQUIRE_FALSE(proc); CHECK(proc.error().code == fs::kErrorTooLarge);
 }
-#endif
 
 TEST_CASE("fs: read_file") {
     test::TempDir dir;
@@ -228,7 +222,6 @@ TEST_CASE("fs: writing into a missing directory fails cleanly") {
     CHECK_FALSE(st.error().message.empty());
 }
 
-#ifndef _WIN32
 TEST_CASE("fs: permissions are preserved") {
     test::TempDir dir;
     const auto path = dir.path() / "script.sh";
@@ -284,7 +277,6 @@ TEST_CASE("fs: read-only files are not overwritten") {
     CHECK(slurp(path) == "locked");
     stdfs::permissions(path, stdfs::perms::owner_all);
 }
-#endif
 
 TEST_CASE("fs: UTF-8 path round trip") {
     const std::string name = "проект/файл ✓.txt";
@@ -312,7 +304,7 @@ TEST_CASE("fs: file lock is exclusive and released with the object") {
 
 TEST_CASE("fs: state directory") {
     const auto dir = fs::state_dir();
-    REQUIRE(dir);  // в тестовом окружении HOME/LOCALAPPDATA заданы
+    REQUIRE(dir);  // в тестовом окружении HOME заданы
     CHECK(dir->filename() == "b3ed");
 }
 
@@ -336,7 +328,6 @@ TEST_CASE("fs: create_new_file and rename_no_replace never overwrite") {
     CHECK(stdfs::is_directory(dir.path() / "f" / "e"));
 }
 
-#ifndef _WIN32
 TEST_CASE("fs: move to trash (freedesktop layout)") {
     test::TempDir dir;
     const auto data = dir.path() / "data";
@@ -368,7 +359,6 @@ TEST_CASE("fs: move to trash (freedesktop layout)") {
     }
     // NOLINTEND(concurrency-mt-unsafe)
 }
-#endif
 
 TEST_CASE("fs: revisions distinguish missing files, regular files and metadata errors") {
     test::TempDir dir;
@@ -394,7 +384,6 @@ TEST_CASE("fs: revisions distinguish missing files, regular files and metadata e
     CHECK(*replaced != *before);
 }
 
-#ifndef _WIN32
 TEST_CASE("fs: revisions notice in-place changes with restored mtime and follow symlinks") {
     test::TempDir dir;
     const auto path = dir.path() / "revision.txt";
@@ -418,4 +407,3 @@ TEST_CASE("fs: revisions notice in-place changes with restored mtime and follow 
     CHECK_FALSE(fs::file_revision(link));
     CHECK_FALSE(fs::file_revision(path / "child"));  // ENOTDIR — ошибка пути
 }
-#endif

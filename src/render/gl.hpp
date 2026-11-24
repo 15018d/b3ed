@@ -12,12 +12,6 @@
 
 #include "core/result.hpp"
 
-#if defined(_WIN32) && !defined(_WIN64)
-#define B3ED_GLAPI __stdcall
-#else
-#define B3ED_GLAPI
-#endif
-
 namespace b3ed::gl {
 
 using GLenum = unsigned int;
@@ -120,7 +114,7 @@ inline constexpr GLenum kVersion = 0x1F02;
 // Таблица функций текущего контекста.
 // NOLINTBEGIN(bugprone-macro-parentheses): X-macro раскрывается в объявления — скобки невозможны
 struct Api {
-#define B3ED_GL_DECLARE(name, ret, args) ret(B3ED_GLAPI* name) args = nullptr;
+#define B3ED_GL_DECLARE(name, ret, args) ret(*name) args = nullptr;
     B3ED_GL_FUNCTIONS(B3ED_GL_DECLARE)
 #undef B3ED_GL_DECLARE
 };

@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 cmake_minimum_required(VERSION 3.25)
-project(b3ed VERSION 0.0.1 LANGUAGES C CXX)
+# Определяем целевую ОС до настройки компиляторов и загрузки зависимостей.
+project(b3ed VERSION 0.0.1 LANGUAGES NONE)
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  message(FATAL_ERROR "b3ed supports Linux only")
+endif()
+enable_language(C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,9 +29,6 @@ include(cmake/DependenciesLua.cmake)
 include(cmake/DependenciesHttp.cmake)
 option(B3ED_BUILD_GUI "Build the graphical editor (SDL3, FreeType, HarfBuzz)" ON)
 if(B3ED_BUILD_GUI)
-  if(WIN32)
-    enable_language(RC)
-  endif()
   include(cmake/DependenciesGui.cmake)
 endif()
 

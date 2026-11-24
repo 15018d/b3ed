@@ -93,7 +93,6 @@ TEST_CASE("files: typed path → directory and name prefix") {
     q = split_path_query("main", base);
     CHECK(q.dir == base);
     CHECK(q.name == "main");
-#ifndef _WIN32
     q = split_path_query("/etc/ho", base);
     CHECK(q.dir == std::filesystem::path("/etc"));
     CHECK(q.name == "ho");
@@ -104,7 +103,6 @@ TEST_CASE("files: typed path → directory and name prefix") {
         CHECK(q.dir == home->lexically_normal());
         CHECK(q.name == "doc");
     }
-#endif
 }
 
 TEST_CASE("project tree: lazy loading, rows, reveal, refresh keeps expansion") {

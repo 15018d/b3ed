@@ -15,8 +15,6 @@ set(new [=[
 static inline uint32_t atomic_load_u32(const volatile uint32_t *p) {
 #if defined(__TINYC__)
   return *p;
-#elif defined(_WIN32)
-  return (uint32_t)InterlockedCompareExchange((long volatile *)p, 0, 0);
 #elif defined(__ATOMIC_RELAXED)
   return __atomic_load_n(p, __ATOMIC_RELAXED);
 #else

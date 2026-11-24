@@ -11,7 +11,7 @@
 // Process — долгоживущий процесс (языковой сервер): stdout и stderr читают свои потоки и
 // отдают данные колбэками (на этих потоках), запись в stdin — блокирующая (вызывающий —
 // свой поток-писатель), завершение — колбэком. Деструктор убивает процесс и ждёт потоки.
-// Linux — posix_spawnp, Windows — CreateProcessW (окно консоли не появляется).
+// Запуск — через posix_spawnp.
 
 #include <cstddef>
 #include <functional>
@@ -48,7 +48,7 @@ inline constexpr int kErrorNotFound = -3;
 // Код ошибки: отменено через stop_token.
 inline constexpr int kErrorCancelled = -4;
 
-// Найти программу в PATH (на Windows — и с расширениями из PATHEXT); nullopt — нет.
+// Найти программу в PATH; nullopt — нет.
 std::optional<std::filesystem::path> find_executable(std::string_view name);
 
 // Запустить, передать input на stdin и дождаться завершения. Вывод (stdout + stderr) больше
@@ -74,7 +74,7 @@ public:
     // закрыл stdin или завершился.
     Status write(std::string_view data);
     void close_stdin();
-    void kill();  // завершить немедленно (SIGKILL / TerminateProcess)
+    void kill();  // завершить немедленно (SIGKILL)
     bool running() const;
 
     struct Impl;

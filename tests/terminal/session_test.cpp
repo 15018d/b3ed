@@ -36,7 +36,6 @@ TEST_CASE("terminal session: an invalid shell reports failure without blocking t
     CHECK_FALSE(result->error.empty());
     CHECK_FALSE(session.text("input after failed launch"));
 }
-#ifndef _WIN32
 TEST_CASE("terminal session: real PTY has size, directory and terminal environment") {
     test::TempDir dir;
     Session session(
@@ -113,4 +112,3 @@ TEST_CASE("terminal session: launch errors preserve the caller and early close i
     closing.close();
     wait(closing, [](const Snapshot& snapshot) { return snapshot.state == State::Exited; });
 }
-#endif

@@ -98,11 +98,7 @@ void trim_unchanged(TextReplacement& edit, const TextSnapshot& text) {
     edit.text = std::string(fresh.substr(prefix, fresh.size() - prefix - suffix));
 }
 
-#ifdef _WIN32
-constexpr auto kRangeUri = "file:///C:/text";
-#else
 constexpr auto kRangeUri = "file:///text";
-#endif
 
 }  // namespace
 

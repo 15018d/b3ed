@@ -15,14 +15,6 @@ namespace {
 constexpr char fold(char c) noexcept { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; }
 constexpr bool is_digit(char c) noexcept { return c >= '0' && c <= '9'; }
 
-bool same_char(char a, char b) noexcept {
-#ifdef _WIN32
-    return fold(a) == fold(b);  // имена файлов Windows не различают регистр
-#else
-    return a == b;
-#endif
-}
-
 // Длина кодовой точки UTF-8 по первому байту (невалидный — 1 байт).
 std::size_t cp_len(std::string_view s, std::size_t i) noexcept { return std::max<std::size_t>(1, utf8::decode(s, i).len); }
 
@@ -41,7 +33,7 @@ bool glob_match(std::string_view pattern, std::string_view name) noexcept {
         } else if (p < pattern.size() && pattern[p] == '?') {
             ++p;
             n += cp_len(name, n);
-        } else if (p < pattern.size() && same_char(pattern[p], name[n])) {
+        } else if (p < pattern.size() && pattern[p] == name[n]) {
             ++p;
             ++n;
         } else if (star != std::string_view::npos) {
@@ -116,11 +108,11 @@ Result<std::vector<DirEntry>> list_directory(const std::filesystem::path& dir, c
 
 PathQuery split_path_query(std::string_view text, const std::filesystem::path& base) {
     std::string t(text);
-    if (t == "~" || t.starts_with("~/") || t.starts_with("~\\")) {
+    if (t == "~" || t.starts_with("~/")) {
         if (const auto home = fs::home_dir()) t = fs::to_utf8(*home) + (t.size() > 1 ? t.substr(1) : std::string("/"));
     }
     // Последний разделитель отделяет каталог от начала имени.
-    const std::size_t sep = t.find_last_of("/\\");
+    const std::size_t sep = t.find_last_of('/');
     std::filesystem::path dir;
     std::string name;
     if (sep == std::string::npos) {

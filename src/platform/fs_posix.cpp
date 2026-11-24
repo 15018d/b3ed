@@ -24,15 +24,11 @@
 namespace b3ed::fs {
 
 Result<std::filesystem::path> executable_path() {
-#ifdef __linux__
     std::string buffer(32768, '\0');
     const auto size = ::readlink("/proc/self/exe", buffer.data(), buffer.size());
     if (size < 0 || static_cast<std::size_t>(size) == buffer.size()) return Error{0, "Cannot locate the editor executable"};
     buffer.resize(static_cast<std::size_t>(size));
     return from_utf8(buffer);
-#else
-    return Error{0, "Executable lookup is not implemented on this platform"};
-#endif
 }
 namespace {
 
@@ -53,7 +49,7 @@ mode_t current_umask() {
     while (std::getline(status, line)) {
         if (line.starts_with("Umask:")) return static_cast<mode_t>(std::strtoul(line.c_str() + 6, nullptr, 8));
     }
-    return 022;  // нет procfs (не Linux) — типичное значение
+    return 022;  // procfs недоступна — типичное значение
 }
 
 int fsync_dir(const stdfs::path& dir) noexcept {
@@ -75,13 +71,8 @@ Result<std::optional<std::string>> file_revision(const stdfs::path& path) {
         return errno_error(error, "cannot stat", path);
     }
     if (!S_ISREG(st.st_mode)) return errno_error(EINVAL, "not a regular file", path);
-#ifdef __APPLE__
-    const auto modified = st.st_mtimespec;
-    const auto changed = st.st_ctimespec;
-#else
     const auto modified = st.st_mtim;
     const auto changed = st.st_ctim;
-#endif
     return std::optional<std::string>{std::format("posix1:{}:{}:{}:{}:{}:{}:{}", st.st_dev,
         st.st_ino, st.st_size, modified.tv_sec, modified.tv_nsec, changed.tv_sec, changed.tv_nsec)};
 }
@@ -261,16 +252,12 @@ Status AtomicFile::commit_checked(bool create_only, const std::function<Status()
             return errno_error(errno, "cannot create", target_);
         }
     } else {
-#ifdef __linux__
         // EXCHANGE не создаст исчезнувшую цель. Старый inode остаётся под нашим
         // временным именем до уборки; hard links сохраняют прежнее содержимое.
         if (::renameat2(AT_FDCWD, temp_.c_str(), AT_FDCWD, target_.c_str(), RENAME_EXCHANGE) != 0) {
             if (errno == ENOENT) return Error{kErrorConflict, "File disappeared before replacement"};
             return errno_error(errno, "cannot replace", target_);
         }
-#else
-        return Error{ENOTSUP, "Checked replacement is not supported on this platform"};
-#endif
     }
     published = true;
     if (::unlink(temp_.c_str()) != 0) return errno_error(errno, "cannot remove temporary file", temp_);
@@ -337,10 +324,8 @@ std::string percent_encode(std::string_view s) {
 }
 
 int rename_no_replace_errno(const stdfs::path& from, const stdfs::path& to) {
-#ifdef __linux__
     if (::renameat2(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) == 0) return 0;
     if (errno != EINVAL && errno != ENOSYS) return errno;  // ФС без RENAME_NOREPLACE — как ниже
-#endif
     struct stat st{};
     if (::lstat(to.c_str(), &st) == 0) return EEXIST;
     return ::rename(from.c_str(), to.c_str()) == 0 ? 0 : errno;

@@ -20,13 +20,9 @@ enum class LineEnding { LF, CRLF, CR };
 std::string_view to_string(LineEnding e) noexcept;
 std::string_view line_ending_chars(LineEnding e) noexcept;  // "\n", "\r\n", "\r"
 
-// Окончание строк по умолчанию для новых файлов на текущей платформе.
+// Окончание строк по умолчанию для новых файлов (LF).
 constexpr LineEnding native_line_ending() noexcept {
-#ifdef _WIN32
-    return LineEnding::CRLF;
-#else
     return LineEnding::LF;
-#endif
 }
 
 struct LineEndingStats {

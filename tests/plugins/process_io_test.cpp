@@ -129,7 +129,7 @@ struct ReleaseGate {
 };
 }
 
-TEST_CASE("plugin process IO: pure validation requires argv, absolute cwd and portable bounded environment") {
+TEST_CASE("plugin process IO: pure validation requires argv, absolute cwd and bounded environment") {
     test::TempDir dir;
     auto value = options(dir.path(), {"program", "", "a b;$HOME"});
     const auto parsed = parse_process_request(value); REQUIRE(parsed);
@@ -138,7 +138,7 @@ TEST_CASE("plugin process IO: pure validation requires argv, absolute cwd and po
     for (const auto* raw : {R"({})", R"({"argv":"program","cwd":"/tmp"})", R"({"argv":[],"cwd":"/tmp"})",
         R"({"argv":[""],"cwd":"/tmp"})", R"({"argv":["x\u0000y"],"cwd":"/tmp"})", R"({"argv":["p"],"cwd":"relative"})",
         R"({"argv":["p"],"cwd":"/tmp","env":{"X":1}})", R"({"argv":["p"],"cwd":"/tmp","env":{"A=B":"x"}})",
-        R"({"argv":["p"],"cwd":"/tmp","env":{"Path":"a","PATH":"b"}})", R"({"argv":["p"],"cwd":"/tmp","stdin":false})",
+        R"({"argv":["p"],"cwd":"/tmp","stdin":false})",
         R"({"argv":["p"],"cwd":"/tmp","timeout_ms":0})", R"({"argv":["p"],"cwd":"/tmp","max_output_bytes":1048577})",
         R"({"argv":["p"],"cwd":"/tmp","shell":true})"}) {
         const auto options = json::parse(raw); REQUIRE(options); CHECK_FALSE(parse_process_request(*options));
@@ -211,7 +211,6 @@ TEST_CASE("plugin process IO: cancelled operations retain quota until native cle
     REQUIRE(wait_until([&] { return (*task)->ready(); })); CHECK(error_code((*task)->take()) == "not_found");
 }
 
-#ifndef _WIN32
 namespace {
 bool running(int pid) {
     std::ifstream status("/proc/" + std::to_string(pid) + "/stat"); std::string line; std::getline(status, line);
@@ -231,9 +230,9 @@ json::Value blocked_options(const std::filesystem::path& cwd) {
 TEST_CASE("plugin process IO: service preserves UTF-8, environment, stdin and nonzero exit") {
     Loader loader;
     auto request = options(loader.dir.path(), {"python3", "-c",
-        "import os,sys;sys.stdout.write(sys.stdin.read()+os.environ['B3ED_VALUE']+'|'+sys.argv[1]);sys.stderr.write('err');sys.exit(3)", "$HOME;literal"});
-    json::Object env; env.set("B3ED_VALUE", "é🙂"); request.as_object()->set("env", std::move(env)); request.as_object()->set("stdin", "input:");
-    loader.run(request); loader.wait_status("process:1:3:input:é🙂|$HOME;literal:err"); loader.probe("alive:1");
+        "import os,sys;sys.stdout.write(sys.stdin.read()+os.environ['B3ED_VALUE']+'|'+os.environ['b3ed_value']+'|'+sys.argv[1]);sys.stderr.write('err');sys.exit(3)", "$HOME;literal"});
+    json::Object env; env.set("B3ED_VALUE", "é🙂"); env.set("b3ed_value", "lower"); request.as_object()->set("env", std::move(env)); request.as_object()->set("stdin", "input:");
+    loader.run(request); loader.wait_status("process:1:3:input:é🙂|lower|$HOME;literal:err"); loader.probe("alive:1");
     for (const auto& update : loader.updates) CHECK_FALSE(update.stopped);
 }
 
@@ -321,4 +320,3 @@ TEST_CASE("plugin process IO: shipped Process Report example runs its configured
     std::istringstream counts(output.substr(start + 8)); int lines = 0; int words = 0; int bytes = 0;
     counts >> lines >> words >> bytes; CHECK(lines == 0); CHECK(words == 1); CHECK(bytes == 6);
 }
-#endif

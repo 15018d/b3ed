@@ -206,8 +206,8 @@ public:
     void wake() noexcept;
 
     // Системный диалог выбора файла/папки (асинхронно, окно не блокируется): результат —
-    // FileDialogEvent с тем же id. Linux — xdg-desktop-portal (или zenity), Windows/macOS —
-    // родные диалоги. Недоступен — событие с error (вызывающий покажет встроенный диалог).
+    // FileDialogEvent с тем же id. Использует xdg-desktop-portal (или zenity).
+    // Недоступен — событие с error (вызывающий покажет встроенный диалог).
     void show_file_dialog(const Window& parent, const FileDialogRequest& request);
 
     std::string clipboard_text() const;
@@ -216,7 +216,7 @@ public:
     std::string primary_selection_text() const;
     void set_primary_selection_text(std::string_view text);
 
-    // Имя видеодрайвера ("wayland", "x11", "windows", ...) — для диагностики.
+    // Имя видеодрайвера ("wayland", "x11", ...) — для диагностики.
     std::string video_driver() const;
 
 private:

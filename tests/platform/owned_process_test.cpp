@@ -13,7 +13,6 @@ using namespace b3ed;
 using namespace b3ed::platform;
 using namespace std::chrono_literals;
 
-#ifndef _WIN32
 namespace {
 bool running(int pid) {
     std::ifstream status("/proc/" + std::to_string(pid) + "/stat");
@@ -142,4 +141,3 @@ TEST_CASE("owned process: internal launcher cannot execute a program without the
     const auto result = run_process({.argv = {fs::to_utf8(*executable), "--process-launcher", "touch", fs::to_utf8(marker)}});
     REQUIRE(result); CHECK(result->exit_code == 125); CHECK_FALSE(std::filesystem::exists(marker));
 }
-#endif

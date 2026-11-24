@@ -128,7 +128,7 @@ public:
     Parser(std::string_view text, const ParseOptions& options) : s_(text), opt_(options) {}
 
     Result<Value> run() {
-        if (s_.starts_with("\xEF\xBB\xBF")) pos_ = 3;  // BOM от редакторов Windows
+        if (s_.starts_with("\xEF\xBB\xBF")) pos_ = 3;  // необязательный UTF-8 BOM
         Value v;
         if (!skip_space() || !parse_value(v, 0) || !skip_space()) return error();
         if (pos_ != s_.size()) {

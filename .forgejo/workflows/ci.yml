@@ -4,7 +4,6 @@
 #
 # Используем чистые образы ubuntu и клонируем репозиторий вручную: в образах нет
 # Node.js, который нужен actions/checkout, а лишние сторонние actions нам не нужны.
-# Windows-раннеров на Codeberg нет, поэтому Windows-код проверяется кросс-сборкой MinGW.
 # Лимит раннера codeberg-medium — 10 минут на задачу.
 
 name: CI
@@ -153,23 +152,3 @@ jobs:
         working-directory: src
         # Фоновые потоки: наблюдатель за файлами, индекс файлов.
         run: TSAN_OPTIONS="suppressions=$PWD/tools/sanitizers/tsan.supp" build/tsan/tests/b3ed_tests
-
-  windows-cross:
-    name: windows-mingw (compile only)
-    runs-on: codeberg-medium
-    container:
-      image: ubuntu:26.04
-    steps:
-      - name: Install toolchain
-        run: |
-          apt-get update -qq
-          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            ca-certificates git cmake ninja-build g++-mingw-w64-x86-64-posix
-      - name: Checkout
-        run: eval "$CHECKOUT"
-      - name: Configure
-        working-directory: src
-        run: cmake --preset mingw -DB3ED_WERROR=ON
-      - name: Build
-        working-directory: src
-        run: cmake --build --preset mingw

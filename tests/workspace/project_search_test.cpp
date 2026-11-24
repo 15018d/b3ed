@@ -66,6 +66,7 @@ TEST_CASE("project search: where field") {
     CHECK(s.exclude == std::vector<std::string>{"*.min.js", "build"});
     CHECK(parse_where("", "/p", {}).roots == std::vector<std::filesystem::path>{"/p"});
     CHECK(parse_where("", "", {}).roots.empty());
+    CHECK(parse_where("-build\\", "/p", {}).exclude == std::vector<std::string>{"build\\"});
 }
 
 TEST_CASE("project search: files, exclusions, binary files, open buffers win over disk") {
@@ -203,7 +204,6 @@ TEST_CASE(
     CHECK_FALSE(result);
 }
 
-#ifndef _WIN32
 TEST_CASE(
     "project search: directory links and dangling links are reported without following cycles") {
     test::TempDir dir;
@@ -246,7 +246,6 @@ TEST_CASE("project search: inaccessible files and directories report separate er
     CHECK(stats.files_searched == 1);
     CHECK(stats.issues.size() == 2);
 }
-#endif
 
 TEST_CASE("project search: reaching the match cap is reported as an incomplete search") {
     test::TempDir dir;

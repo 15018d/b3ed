@@ -83,7 +83,7 @@ class Document {
 public:
     using Clock = History::Clock;
 
-    Document();  // пустой документ: UTF-8 без BOM, переводы строк платформы
+    Document();  // пустой документ: UTF-8 без BOM, переводы строк LF
     explicit Document(std::string_view text, LineEnding fallback = native_line_ending());
 
     // Разбор сырых байт файла: BOM/кодировка, переводы строк. Буфер забирается без копии.

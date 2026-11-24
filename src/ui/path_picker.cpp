@@ -32,10 +32,10 @@ std::string directory_query(const std::filesystem::path& dir) {
     // Домашний каталог — "~" (короче; split_path_query понимает его обратно).
     if (const auto home = fs::home_dir()) {
         const std::string h = fs::to_utf8(home->lexically_normal());
-        if (!h.empty() && h != "/" && s.starts_with(h) && (s.size() == h.size() || s[h.size()] == '/' || s[h.size()] == '\\'))
+        if (!h.empty() && h != "/" && s.starts_with(h) && (s.size() == h.size() || s[h.size()] == '/'))
             s = "~" + s.substr(h.size());
     }
-    if (s.empty() || (s.back() != '/' && s.back() != '\\'))
+    if (s.empty() || s.back() != '/')
         s.push_back(static_cast<char>(std::filesystem::path::preferred_separator));
     return s;
 }

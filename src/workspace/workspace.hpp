@@ -21,7 +21,7 @@ public:
     static constexpr std::size_t kMaxClosed = 50;
 
     // Открыть файл или вернуть уже открытый (сравнение — по самому файлу: ссылки,
-    // «..», регистр на Windows). opened = false — буфер уже был.
+    // «..»). opened = false — буфер уже был.
     struct Opened {
         Buffer* buffer;
         bool opened;

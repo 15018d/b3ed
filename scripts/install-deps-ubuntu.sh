@@ -13,5 +13,4 @@ sudo apt-get install -y \
   libdbus-1-dev libibus-1.0-dev \
   libwayland-dev wayland-protocols libdecor-0-dev \
   libgl-dev libegl-dev libfontconfig-dev \
-  xvfb xauth python3 \
-  g++-mingw-w64-x86-64-posix  # кросс-сборка под Windows: cmake --preset mingw
+  xvfb xauth python3

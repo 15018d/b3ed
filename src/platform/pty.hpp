@@ -4,7 +4,7 @@
 #pragma once
 // PTY: запускается и обслуживается только фоновыми потоками. Один читатель,
 // один писатель/управляющий; read и write допускают одновременный вызов.
-// Linux — forkpty, Windows — ConPTY. После terminate читатель дочитывает EOF.
+// Запуск — через forkpty. После terminate читатель дочитывает EOF.
 
 #include <memory>
 #include <span>

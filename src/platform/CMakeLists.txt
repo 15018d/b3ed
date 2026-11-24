@@ -1,21 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-add_library(b3ed_platform STATIC fs_common.cpp checked_write.cpp background_process.cpp owned_process.cpp http.cpp)
+add_library(b3ed_platform STATIC
+  fs_common.cpp fs_posix.cpp checked_write.cpp
+  background_process.cpp owned_process.cpp process_posix.cpp pty_posix.cpp
+  http.cpp file_watcher_inotify.cpp)
 target_link_libraries(b3ed_platform PRIVATE CURL::libcurl)
-if(WIN32)
-  target_sources(b3ed_platform PRIVATE fs_win32.cpp process_win32.cpp owned_process_win32.cpp pty_win32.cpp)
-  target_link_libraries(b3ed_platform PRIVATE shell32)  # корзина: SHFileOperationW
-else()
-  target_sources(b3ed_platform PRIVATE fs_posix.cpp process_posix.cpp pty_posix.cpp)
-  find_library(B3ED_UTIL_LIBRARY util)
-  if(B3ED_UTIL_LIBRARY)
-    target_link_libraries(b3ed_platform PRIVATE ${B3ED_UTIL_LIBRARY})
-  endif()
-endif()
-# Слежение за файлами: inotify на Linux; иначе — заглушка (проверка при возврате фокуса).
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  target_sources(b3ed_platform PRIVATE file_watcher_inotify.cpp)
-else()
-  target_sources(b3ed_platform PRIVATE file_watcher_none.cpp)
+find_library(B3ED_UTIL_LIBRARY util)
+if(B3ED_UTIL_LIBRARY)
+  target_link_libraries(b3ed_platform PRIVATE ${B3ED_UTIL_LIBRARY})
 endif()
 find_package(Threads REQUIRED)
 target_link_libraries(b3ed_platform PUBLIC b3ed_core Threads::Threads)

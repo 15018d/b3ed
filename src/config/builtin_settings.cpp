@@ -69,7 +69,7 @@ const SettingsSchema& builtin_schema() {
 
         // ---- терминал: программы — только из пользовательских настроек
         s.add({.key = "terminal_shell", .default_value = json::Array{},
-               .description = "Terminal shell argv. Empty: $SHELL on Unix, %COMSPEC% on Windows.\n"
+               .description = "Terminal shell argv. Empty: $SHELL or /bin/sh.\n"
                               "Only user settings may configure programs; applies to the next terminal session.",
                .user_only = true});
         s.add({.key = "terminal_scrollback", .default_value = 2000,

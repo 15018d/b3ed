@@ -11,7 +11,6 @@
 // Поведение при перезаписи существующего файла:
 //  * символьные ссылки сохраняются — пишется файл, на который они указывают;
 //  * права доступа (и владелец, если позволено) копируются с оригинала;
-//    на Windows ReplaceFileW переносит атрибуты и ACL;
 //  * файл, доступный только для чтения, не перезаписывается (ошибка);
 //  * известное ограничение: жёсткие ссылки «отцепляются» (как у большинства
 //    редакторов с атомарным сохранением); расширенные атрибуты POSIX не копируются.
@@ -72,11 +71,7 @@ private:
 
     std::filesystem::path target_;
     std::filesystem::path temp_;
-#ifdef _WIN32
-    void* handle_ = nullptr;  // HANDLE
-#else
     int fd_ = -1;
-#endif
 };
 
 inline constexpr int kErrorConflict = -7;
@@ -93,12 +88,12 @@ WriteOutcome write_file_checked(const std::filesystem::path& path, std::string_v
     const std::optional<std::string>& expected, const std::function<bool()>& cancelled);
 
 // Каталог пользовательской конфигурации b3ed (не создаётся):
-// Linux — $XDG_CONFIG_HOME/b3ed или ~/.config/b3ed; Windows — %APPDATA%\b3ed.
+// $XDG_CONFIG_HOME/b3ed или ~/.config/b3ed.
 // nullopt, если ни одна из переменных окружения не задана.
 std::optional<std::filesystem::path> config_dir();
 // Каталог состояния b3ed — то, что не настройки, но должно пережить перезапуск
 // (сессия, несохранённые правки; не создаётся): Linux — $XDG_STATE_HOME/b3ed или
-// ~/.local/state/b3ed; Windows — %LOCALAPPDATA%\b3ed. nullopt — переменные не заданы.
+// ~/.local/state/b3ed. nullopt — переменные не заданы.
 std::optional<std::filesystem::path> state_dir();
 // Домашний каталог пользователя ("~" в путях).
 std::optional<std::filesystem::path> home_dir();
@@ -122,7 +117,7 @@ Status create_new_file(const std::filesystem::path& path);
 Status rename_no_replace(const std::filesystem::path& from, const std::filesystem::path& to);
 // Переместить в корзину: Linux — по спецификации freedesktop (корзина в $XDG_DATA_HOME или
 // $раздел/.Trash-$uid для файлов на другом разделе; восстанавливается из файлового
-// менеджера), Windows — корзина системы. Ошибка — файл не тронут.
+// менеджера). Ошибка — файл не тронут.
 Status move_to_trash(const std::filesystem::path& path);
 
 // Удобная обёртка: записать data в path атомарно.
@@ -131,7 +126,7 @@ Status write_file_atomic(const std::filesystem::path& path, std::string_view dat
 // Исключительная блокировка файла между процессами (сессию ведёт одно окно b3ed).
 // Держится, пока жив объект; если процесс упал, ОС снимает её сама — «зависших»
 // блокировок не бывает. Файл создаётся при необходимости и не удаляется.
-// Linux — flock(LOCK_EX | LOCK_NB); Windows — открытие без общего доступа.
+// flock(LOCK_EX | LOCK_NB).
 class FileLock {
 public:
     // Ошибка с кодом kLockBusy — блокировку держит другой процесс.
@@ -147,11 +142,7 @@ public:
 private:
     FileLock() = default;
     void release() noexcept;
-#ifdef _WIN32
-    void* handle_ = nullptr;  // HANDLE
-#else
     int fd_ = -1;
-#endif
 };
 
 }  // namespace b3ed::fs

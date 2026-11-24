@@ -31,7 +31,7 @@ const std::string_view ${symbol} = R\"b3ed_embed(@content@)b3ed_embed\";
 endfunction()
 
 # Двоичный ресурс: массив байтов сохраняет NUL и не упирается в ограничения
-# длины строковых литералов MSVC/Clang. Генератор и файлы рядом с b3ed не нужны.
+# длины строковых литералов компилятора. Генератор и файлы рядом с b3ed не нужны.
 function(b3ed_embed_binary target file symbol expected_sha256)
   set(src "${PROJECT_SOURCE_DIR}/${file}")
   file(SHA256 "${src}" actual_sha256)

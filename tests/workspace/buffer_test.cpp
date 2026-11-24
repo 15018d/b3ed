@@ -369,7 +369,6 @@ TEST_CASE("buffer: new named files and untitled documents are not externally del
     CHECK_FALSE(untitled.is_modified());
 }
 
-#ifndef _WIN32
 TEST_CASE("buffer: a filesystem error is not reported as external deletion") {
     test::TempDir dir;
     const auto path = dir.path() / "loop.txt";
@@ -384,7 +383,6 @@ TEST_CASE("buffer: a filesystem error is not reported as external deletion") {
     CHECK_FALSE(b.disk_missing());
     CHECK(b.document().text().text() == "original");
 }
-#endif
 
 TEST_CASE("buffer: replacements with preserved mtime are external changes") {
     test::TempDir dir;
@@ -455,11 +453,9 @@ TEST_CASE("buffer: recovery retains the original disk revision across repeated r
     CHECK_FALSE((*created)->disk_revision());
 }
 
-#ifndef _WIN32
 TEST_CASE("buffer: opening a symlink loop returns an error instead of an empty new file") {
     test::TempDir dir;
     const auto path = dir.path() / "loop.txt";
     std::filesystem::create_symlink(path.filename(), path);
     CHECK_FALSE(Buffer::open(path));
 }
-#endif

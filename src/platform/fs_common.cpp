@@ -51,36 +51,24 @@ Result<std::filesystem::path> resolve_write_target(const std::filesystem::path& 
 
 std::optional<std::filesystem::path> config_dir() {
     // NOLINTBEGIN(concurrency-mt-unsafe): окружение читается при запуске, до потоков
-#ifdef _WIN32
-    if (const char* appdata = std::getenv("APPDATA"); appdata && *appdata) return std::filesystem::path(appdata) / "b3ed";
-#else
     if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg) return std::filesystem::path(xdg) / "b3ed";
     if (const char* home = std::getenv("HOME"); home && *home) return std::filesystem::path(home) / ".config" / "b3ed";
-#endif
     // NOLINTEND(concurrency-mt-unsafe)
     return std::nullopt;
 }
 
 std::optional<std::filesystem::path> state_dir() {
     // NOLINTBEGIN(concurrency-mt-unsafe): окружение читается при запуске, до потоков
-#ifdef _WIN32
-    if (const char* local = std::getenv("LOCALAPPDATA"); local && *local) return std::filesystem::path(local) / "b3ed";
-#else
     if (const char* xdg = std::getenv("XDG_STATE_HOME"); xdg && *xdg) return std::filesystem::path(xdg) / "b3ed";
     if (const char* home = std::getenv("HOME"); home && *home)
         return std::filesystem::path(home) / ".local" / "state" / "b3ed";
-#endif
     // NOLINTEND(concurrency-mt-unsafe)
     return std::nullopt;
 }
 
 std::optional<std::filesystem::path> home_dir() {
     // NOLINTBEGIN(concurrency-mt-unsafe): окружение читается при запуске, до потоков
-#ifdef _WIN32
-    if (const char* profile = std::getenv("USERPROFILE"); profile && *profile) return std::filesystem::path(profile);
-#else
     if (const char* home = std::getenv("HOME"); home && *home) return std::filesystem::path(home);
-#endif
     // NOLINTEND(concurrency-mt-unsafe)
     return std::nullopt;
 }

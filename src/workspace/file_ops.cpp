@@ -53,16 +53,12 @@ Result<stdfs::path> resolve_name(const stdfs::path& base, std::string_view typed
     if (name.empty()) return Error{0, "Type a name"};
     for (const char c : name) {
         const auto u = static_cast<unsigned char>(c);
-#ifdef _WIN32
-        const bool bad = u < 0x20 || std::string_view(R"(<>:"|?*)").find(c) != std::string_view::npos;
-#else
         const bool bad = u == 0;
-#endif
         if (bad) return Error{0, std::format("A file name cannot contain '{}'", u < 0x20 ? std::string("\\x") + std::format("{:02x}", u) : std::string(1, c))};
     }
     // Последний компонент — до нормализации: "x/.." после неё стал бы именем родителя.
     std::string_view trimmed = name;
-    while (trimmed.size() > 1 && (trimmed.back() == '/' || trimmed.back() == '\\')) trimmed.remove_suffix(1);
+    while (trimmed.size() > 1 && trimmed.back() == '/') trimmed.remove_suffix(1);
     const stdfs::path typed_path = fs::from_utf8(trimmed);
     const stdfs::path last = typed_path.filename();
     if (last.empty() || last == "." || last == "..") return Error{0, std::format("'{}' is not a valid name", name)};

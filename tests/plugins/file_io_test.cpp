@@ -128,7 +128,6 @@ struct Loader {
         REQUIRE(service->command("files", "test", context(version), std::move(args))); wait_status(expected);
     }
 };
-#ifndef _WIN32
 std::string shell_quote(std::string_view text) {
     std::string result = "'";
     for (const char c : text) { if (c == '\'') result += "'\\''"; else result += c; }
@@ -150,7 +149,6 @@ std::filesystem::path fake_reader(test::TempDir& dir) {
     std::filesystem::permissions(path, std::filesystem::perms::owner_all);
     return path;
 }
-#endif
 
 namespace {
 json::Value write_options(const std::filesystem::path& path, std::string text, std::optional<std::string> expected = std::nullopt) {
@@ -533,7 +531,6 @@ TEST_CASE("plugin file IO: suspended IO retains its global deadline without time
     CHECK(schedule.expired(start + 30s));
 }
 
-#ifndef _WIN32
 TEST_CASE("plugin file IO: symlinks and parent components retain normal filesystem semantics") {
     test::TempDir dir;
     const auto base = dir.path() / "base";
@@ -623,4 +620,3 @@ TEST_CASE("plugin file IO: completed reads retain their result even when deliver
     std::this_thread::sleep_for(1100ms);
     CHECK(text_value((*read)->take()) == "late");
 }
-#endif

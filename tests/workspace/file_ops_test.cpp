@@ -21,6 +21,8 @@ TEST_CASE("file ops: typed names") {
     CHECK(file_ops::resolve_name(base, "../c.txt").value() == stdfs::path("/p/c.txt"));
     CHECK(file_ops::resolve_name(base, "dir/").value() == stdfs::path("/p/src/dir"));
     CHECK(file_ops::resolve_name(base, "/abs/d.txt").value() == stdfs::path("/abs/d.txt"));
+    CHECK(file_ops::resolve_name(base, "dir\\").value() == base / "dir\\");
+    CHECK(file_ops::resolve_name(base, R"(a<>:"|?*)").value() == base / R"(a<>:"|?*)");
     CHECK_FALSE(file_ops::resolve_name(base, ""));
     CHECK_FALSE(file_ops::resolve_name(base, "   "));
     CHECK_FALSE(file_ops::resolve_name(base, ".."));

@@ -24,7 +24,7 @@ GUI — [cmake/DependenciesGui.cmake](../cmake/DependenciesGui.cmake) (толь�
 | [Unicode UCD](https://www.unicode.org/Public/18.0.0/ucd/) | 18.0.0 | Unicode-3.0 | `b3ed_core`: свойства графем; conformance fixture только в тестах | производная таблица и официальный тест, генератор с SHA-256 — [tools/unicode](../tools/unicode/README.md) |
 | fontconfig | системная | MIT | `b3ed_render` (Linux): поиск шрифтов | пакет дистрибутива |
 | [libcurl](https://curl.se/download.html) | 8.23.0 | curl (MIT-подобная) | `b3ed_platform`: только HTTP-помощник доверенных плагинов | официальный архив + SHA-256; подпись Daniel Stenberg проверена |
-| [OpenSSL](https://openssl-library.org/) | системная, 3.x и новее | Apache-2.0 | libcurl на Linux: TLS и системное доверие; Windows использует Schannel | пакет дистрибутива (`libssl-dev`), динамическая линковка |
+| [OpenSSL](https://openssl-library.org/) | системная, 3.x и новее | Apache-2.0 | libcurl: TLS и системное доверие | пакет дистрибутива (`libssl-dev`), динамическая линковка |
 | [doctest](https://github.com/doctest/doctest) | 2.4.12 | MIT | только тесты | git-тег |
 
 Все лицензии совместимы с GPL-3.0-or-later (FreeType используем под FTL). При распространении

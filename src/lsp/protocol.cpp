@@ -75,14 +75,7 @@ Result<std::optional<json::Value>> MessageReader::next() {
 
 std::string uri_from_path(const std::filesystem::path& path) {
     std::error_code ec;
-    std::string p = std::filesystem::absolute(path, ec).lexically_normal().generic_string();
-#ifdef _WIN32
-    p = fs::to_utf8(std::filesystem::absolute(path, ec).lexically_normal());
-    std::ranges::replace(p, '\\', '/');
-    if (!p.empty() && p.front() != '/') p.insert(p.begin(), '/');  // file:///C:/...
-#else
-    p = fs::to_utf8(std::filesystem::path(p));
-#endif
+    const std::string p = fs::to_utf8(std::filesystem::absolute(path, ec).lexically_normal());
     static constexpr std::string_view kHex = "0123456789ABCDEF";
     std::string out = "file://";
     for (const char ch : p) {
@@ -115,9 +108,6 @@ std::optional<std::filesystem::path> path_from_uri(std::string_view uri) {
             out.push_back(uri[i]);
         }
     }
-#ifdef _WIN32
-    if (out.size() >= 3 && out[0] == '/' && out[2] == ':') out.erase(0, 1);  // /C:/x → C:/x
-#endif
     return fs::from_utf8(out);
 }
 

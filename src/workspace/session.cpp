@@ -346,10 +346,7 @@ std::string folder_key(const std::filesystem::path& folder) {
     std::error_code ec;
     const std::filesystem::path abs = std::filesystem::absolute(folder, ec).lexically_normal();
     std::string path = fs::to_utf8(abs);
-    while (path.size() > 1 && (path.back() == '/' || path.back() == '\\')) path.pop_back();
-#ifdef _WIN32
-    std::ranges::transform(path, path.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
-#endif
+    while (path.size() > 1 && path.back() == '/') path.pop_back();
     // FNV-1a: стабилен между запусками и версиями (std::hash — нет).
     std::uint64_t h = 14695981039346656037ULL;
     for (const char c : path) {

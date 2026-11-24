@@ -231,7 +231,7 @@ void Window::set_text_input_area(int x, int y, int w, int h) {
 }
 
 void* Window::gl_proc_address(const char* name) noexcept {
-    // SDL_FunctionPointer → void*: допустимо на всех поддерживаемых платформах (POSIX требует).
+    // SDL_FunctionPointer → void*: допустимо по POSIX.
     return reinterpret_cast<void*>(SDL_GL_GetProcAddress(name));
 }
 
@@ -282,8 +282,8 @@ Result<Window> Platform::create_window(const WindowOptions& options) {
     impl->window = SDL_CreateWindow(options.title.c_str(), options.width, options.height, flags);
     if (!impl->window) return sdl_error("cannot create window");
     set_app_icon(impl->window);
-    // Wayland/macOS: размер окна — в логических единицах, SDL сам умножит на плотность
-    // пикселей. X11/Windows: размер — в пикселях, а масштаб экрана — лишь подсказка.
+    // Wayland: размер окна — в логических единицах, SDL сам умножит на плотность
+    // пикселей. X11: размер — в пикселях, а масштаб экрана — лишь подсказка.
     // Добираем разницу, чтобы окно на экране со 200% было вдвое больше в пикселях.
     const float density = SDL_GetWindowPixelDensity(impl->window);
     const float scale = SDL_GetWindowDisplayScale(impl->window);

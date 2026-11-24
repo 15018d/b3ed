@@ -23,17 +23,12 @@ endforeach()
 foreach(feature ALTSVC COOKIES DOH HSTS NETRC HTTP_AUTH PROXY)
   set(CURL_DISABLE_${feature} ON CACHE BOOL "" FORCE)
 endforeach()
-if(WIN32)
-  set(CURL_USE_SCHANNEL ON CACHE BOOL "" FORCE)
-  set(CURL_USE_OPENSSL OFF CACHE BOOL "" FORCE)
-else()
-  find_package(OpenSSL 3.0 REQUIRED)
-  set(CURL_USE_OPENSSL ON CACHE BOOL "" FORCE)
-  # Пути доверия определяет OpenSSL при запуске, а не машина сборки.
-  set(CURL_CA_BUNDLE none CACHE STRING "" FORCE)
-  set(CURL_CA_PATH none CACHE STRING "" FORCE)
-  set(CURL_CA_FALLBACK ON CACHE BOOL "" FORCE)
-endif()
+find_package(OpenSSL 3.0 REQUIRED)
+set(CURL_USE_OPENSSL ON CACHE BOOL "" FORCE)
+# Пути доверия определяет OpenSSL при запуске, а не машина сборки.
+set(CURL_CA_BUNDLE none CACHE STRING "" FORCE)
+set(CURL_CA_PATH none CACHE STRING "" FORCE)
+set(CURL_CA_FALLBACK ON CACHE BOOL "" FORCE)
 FetchContent_Declare(curl
   URL https://curl.se/download/curl-8.23.0.tar.xz
   URL_HASH SHA256=8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 The b3ed Authors
 
 #pragma once
-// Внутренние помощники fs, общие для POSIX- и Win32-реализаций.
+// Внутренние помощники файловых операций.
 
 #include <filesystem>
 

@@ -1,7 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Внешние зависимости. Подключаем через FetchContent, чтобы сборка
-# была одинаковой на Linux и Windows. Новые библиотеки (SDL3, FreeType,
-# HarfBuzz, Lua, tree-sitter, PCRE2) добавляются здесь по мере фаз.
+# Внешние зависимости через FetchContent с зафиксированными версиями.
 include(FetchContent)
 set(FETCHCONTENT_QUIET OFF)
 
@@ -51,7 +49,7 @@ if(B3ED_BUILD_TESTS)
 endif()
 
 # ---------------------------------------------------------------- libvterm (MIT)
-# Парсер и экран VT: одинаковая модель на Linux и Windows. Релиз не имеет CMake;
+# Парсер и экран VT. Релиз не имеет CMake;
 # генерируемые таблицы уже включены в официальный архив, Perl для сборки не нужен.
 FetchContent_Declare(vterm
   URL https://www.leonerd.org.uk/code/libvterm/libvterm-0.3.3.tar.gz
@@ -68,9 +66,6 @@ add_library(b3ed_vterm STATIC
   ${vterm_SOURCE_DIR}/src/vterm.c)
 target_include_directories(b3ed_vterm SYSTEM PUBLIC ${vterm_SOURCE_DIR}/include)
 target_include_directories(b3ed_vterm PRIVATE ${vterm_SOURCE_DIR}/src)
-if(MINGW)
-  target_compile_options(b3ed_vterm PRIVATE -Wno-attributes) # visibility(internal) — Unix only
-endif()
 set_target_properties(b3ed_vterm PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
 
 b3ed_apply_sanitizers(b3ed_vterm)

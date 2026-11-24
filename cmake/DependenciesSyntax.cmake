@@ -26,7 +26,7 @@ target_include_directories(tree_sitter SYSTEM PUBLIC ${tree_sitter_SOURCE_DIR}/l
                                                    ${tree_sitter_SOURCE_DIR}/lib/src/wasm)
 set_target_properties(tree_sitter PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON POSITION_INDEPENDENT_CODE ON)
 target_compile_definitions(tree_sitter PRIVATE _POSIX_C_SOURCE=200112L _DEFAULT_SOURCE)
-target_compile_options(tree_sitter PRIVATE $<$<NOT:$<C_COMPILER_ID:MSVC>>:-w>)
+target_compile_options(tree_sitter PRIVATE -w)
 b3ed_apply_sanitizers(tree_sitter)
 
 # Несколько грамматик одного архива (TypeScript/TSX) используют общие исходники.
@@ -38,7 +38,7 @@ function(b3ed_grammar_library id dir scanner)
   add_library(tree_sitter_${id} STATIC ${sources})
   target_include_directories(tree_sitter_${id} SYSTEM PRIVATE "${dir}/src")
   set_target_properties(tree_sitter_${id} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON POSITION_INDEPENDENT_CODE ON)
-  target_compile_options(tree_sitter_${id} PRIVATE $<$<NOT:$<C_COMPILER_ID:MSVC>>:-w>)
+  target_compile_options(tree_sitter_${id} PRIVATE -w)
 endfunction()
 
 # b3ed_grammar(<id> <repo> <tag> <sha256> [SCANNER] [SUBDIR <путь>])

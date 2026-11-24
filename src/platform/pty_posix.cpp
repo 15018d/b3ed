@@ -18,10 +18,8 @@
 #include <system_error>
 
 #include "platform/pty.hpp"
-#ifdef __linux__
 #include <dirent.h>
 #include <sys/syscall.h>
-#endif
 
 // POSIX ABI использует int-флаги и variadic syscall/fcntl/ioctl. readdir ниже
 // работает с локальным DIR, getenv читает окружение, которое b3ed не меняет;
@@ -225,7 +223,7 @@ void Pty::terminate() {
     impl_->terminated = true;
     const pid_t foreground = ::tcgetpgrp(impl_->master);
     bool pidfds = false;
-#if defined(__linux__) && defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
+#if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
     // Обычные задания shell создают свои process groups, но остаются в сессии
     // PTY. pidfd исключает убийство чужого процесса при повторном использовании PID.
     // Лидер удерживается zombie до деструктора, поэтому id сессии не переиспользуется.

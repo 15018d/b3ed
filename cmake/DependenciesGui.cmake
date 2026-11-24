@@ -67,7 +67,5 @@ endforeach()
 
 # ---------------------------------------------------------------- fontconfig (системная, Linux)
 # Поиск шрифтов по имени ("monospace") — так, как это делает остальной рабочий стол.
-if(UNIX AND NOT APPLE)
-  find_package(PkgConfig REQUIRED)
-  pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
-endif()
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)

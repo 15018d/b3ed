@@ -21,15 +21,6 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo"
       }
-    },
-    {
-      "name": "mingw",
-      "inherits": "base",
-      "displayName": "Windows x64 cross-build (MinGW-w64)",
-      "toolchainFile": "${sourceDir}/cmake/toolchains/mingw-w64-x86_64.cmake",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug"
-      }
     }
   ],
   "buildPresets": [
@@ -40,10 +31,6 @@
     {
       "name": "release",
       "configurePreset": "release"
-    },
-    {
-      "name": "mingw",
-      "configurePreset": "mingw"
     }
   ],
   "testPresets": [

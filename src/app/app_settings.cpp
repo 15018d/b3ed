@@ -230,7 +230,7 @@ std::optional<std::filesystem::path> EditorApp::menu_file() const {
 void EditorApp::open_config_file(const std::optional<std::filesystem::path>& file,
                                  std::string_view template_text) {
     if (!file) {
-        set_status("No configuration directory (HOME / APPDATA is not set)", true);
+        set_status("No configuration directory (XDG_CONFIG_HOME / HOME is not set)", true);
         return;
     }
     std::error_code ec;

@@ -17,7 +17,6 @@ using namespace b3ed;
 using namespace b3ed::plugins;
 using namespace std::chrono_literals;
 namespace {
-#ifndef _WIN32
 bool wait_until(const std::function<bool()>& condition) {
     const auto deadline = std::chrono::steady_clock::now() + 8s;
     while (std::chrono::steady_clock::now() < deadline) { if (condition()) return true; std::this_thread::sleep_for(5ms); }
@@ -27,7 +26,6 @@ std::string code(const json::Value& value) {
     const auto* error = value.find("error"); const auto* item = error ? error->find("code") : nullptr;
     return item && item->as_string() ? *item->as_string() : "";
 }
-#endif
 json::Value options(std::string url, int timeout = 5000) {
     json::Object value; value.set("url", std::move(url)); value.set("timeout_ms", timeout); return value;
 }
@@ -116,7 +114,6 @@ TEST_CASE("plugin HTTP: non-work and non-yieldable calls are catchable without d
     const auto result = plan_effects(vm.call("task_step", json::Object{}, plan->tasks.front().token), "source"); REQUIRE(result); CHECK(result->status == "caught");
 }
 
-#ifndef _WIN32
 namespace {
 struct Server {
     test::TempDir dir;
@@ -314,5 +311,4 @@ TEST_CASE("plugin HTTP: resolver errors and a blocked getaddrinfo remain isolate
     REQUIRE(wait_until([&] { return std::filesystem::exists(dir.path() / "connect.started"); }));
     const auto connecting = std::chrono::steady_clock::now(); task->reset(); CHECK(std::chrono::steady_clock::now() - connecting < 1s);
 }
-#endif
 #endif

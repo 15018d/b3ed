@@ -14,5 +14,4 @@ sudo pacman -Syu --needed --noconfirm \
   dbus ibus \
   wayland wayland-protocols libdecor \
   mesa fontconfig openssl ca-certificates \
-  xorg-server-xvfb xorg-xauth python \
-  mingw-w64-gcc  # кросс-сборка под Windows: cmake --preset mingw
+  xorg-server-xvfb xorg-xauth python

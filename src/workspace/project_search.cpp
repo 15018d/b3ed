@@ -156,7 +156,7 @@ SearchScope parse_where(std::string_view where, const std::filesystem::path& pro
         if (item.empty()) continue;
         if (item.front() == '-') {
             item = trim(item.substr(1));
-            while (!item.empty() && (item.back() == '/' || item.back() == '\\'))
+            while (!item.empty() && item.back() == '/')
                 item.remove_suffix(1);
             if (!item.empty()) scope.exclude.emplace_back(item);
         } else if (has_glob(item)) {

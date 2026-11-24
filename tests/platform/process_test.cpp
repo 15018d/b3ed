@@ -18,7 +18,6 @@
 using namespace b3ed;
 using namespace b3ed::platform;
 
-#ifndef _WIN32
 TEST_CASE("process: background ownership bounds abandoned work and releases capacity after cancellation") {
     std::vector<std::unique_ptr<BackgroundProcess>> running;
     const auto fill_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -97,9 +96,7 @@ TEST_CASE("process: large input and output do not deadlock, limits, cancel, miss
     REQUIRE(ignored);
     CHECK(ignored->exit_code == 0);
 }
-#endif
 
-#ifndef _WIN32
 TEST_CASE("process: long-lived process with callbacks") {
     std::mutex m;
     std::condition_variable cv;
@@ -147,4 +144,3 @@ TEST_CASE("process: long-lived process with callbacks") {
     CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(3));
     CHECK_FALSE(Process::start({.argv = {"b3ed-no-such-program"}}, nullptr, nullptr, nullptr));
 }
-#endif

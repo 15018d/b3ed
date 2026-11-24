@@ -23,10 +23,6 @@ bool env_name(std::string_view name) {
     const auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; };
     return letter(name.front()) && std::ranges::all_of(name, [&](char c) { return letter(c) || (c >= '0' && c <= '9'); });
 }
-std::string env_key(std::string name) {
-    for (auto& c : name) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-    return name;
-}
 }
 Result<ProcessRequest> parse_process_request(const json::Value& options) {
     const auto* object = options.as_object();
@@ -56,8 +52,8 @@ Result<ProcessRequest> parse_process_request(const json::Value& options) {
         if (!env->as_object() || env->as_object()->size() > 128) return Error{0, "env must be an object with at most 128 entries"};
         std::set<std::string> names;
         for (const auto& [name, value] : *env->as_object()) {
-            if (!env_name(name) || !argument(value, true) || !names.insert(env_key(name)).second)
-                return Error{0, "Invalid or duplicate env name/value (names are compared without case)"};
+            if (!env_name(name) || !argument(value, true) || !names.insert(name).second)
+                return Error{0, "Invalid or duplicate env name/value"};
             request.process.env.emplace_back(name, *value.as_string()); bytes += name.size() + value.as_string()->size();
         }
     }

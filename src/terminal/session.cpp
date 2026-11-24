@@ -204,7 +204,7 @@ struct Session::Impl {
                 }
         }
         close();
-        pty.terminate();  // Windows: читатель ещё активен и дочитает финальные кадры ConPTY
+        pty.terminate();
         reader.join();
         waiter.join();
         publish(model.frame(), State::Exited, {}, exit_code);

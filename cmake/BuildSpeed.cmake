@@ -20,9 +20,7 @@ option(B3ED_CCACHE "Cache compilation with ccache when it is installed" ON)
 set(B3ED_LINK_JOBS "0" CACHE STRING "Maximum parallel link steps (0 = no limit)")
 
 # ---- кеш архивов зависимостей
-if(WIN32 AND DEFINED ENV{LOCALAPPDATA})
-  set(_b3ed_cache "$ENV{LOCALAPPDATA}/b3ed/cache")
-elseif(DEFINED ENV{XDG_CACHE_HOME} AND NOT "$ENV{XDG_CACHE_HOME}" STREQUAL "")
+if(DEFINED ENV{XDG_CACHE_HOME} AND NOT "$ENV{XDG_CACHE_HOME}" STREQUAL "")
   set(_b3ed_cache "$ENV{XDG_CACHE_HOME}/b3ed")
 elseif(DEFINED ENV{HOME})
   set(_b3ed_cache "$ENV{HOME}/.cache/b3ed")
