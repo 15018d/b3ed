@@ -162,7 +162,7 @@ TEST_CASE("packages: registry package limit rejects the whole addition") {
 }
 TEST_CASE("packages: built-in syntax and LSP metadata share one registry") {
     const auto& registry = builtin_registry();
-    CHECK(registry.packages().size() == 7);
+    CHECK(registry.packages().size() == 9);
     REQUIRE(registry.package("b3ed.c-cpp"));
     CHECK(registry.package("b3ed.c-cpp")->languages.size() == 2);
     REQUIRE(registry.language("cpp"));

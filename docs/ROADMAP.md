@@ -18,7 +18,7 @@ b3ed — свободный редактор кода для повседнев�
 | Интерфейс | Вкладки, сплиты, дерево проекта, меню, палитра команд, Ctrl+P |
 | Поиск | Текст и regex, замена в документе, фоновый Find in Files, история переходов |
 | Файлы | Атомарное сохранение, корзина, inotify, автосохранение, сессия на папку и hot exit |
-| Языки | tree-sitter: C, C++, Python, JSON, Bash, Go, Makefile, Markdown с inline-разметкой и fenced-кодом |
+| Языки | tree-sitter: C, C++, Python, JSON, Bash, Go, Makefile, Java, XML, Markdown с inline-разметкой и fenced-кодом |
 | LSP | Диагностика, определения/ссылки, hover, completion, сигнатуры, rename, форматирование, code actions |
 | Git | Изменённые строки, откат изменения, blame и статус дерева через установленный `git` |
 | Терминал | Одна PTY-сессия на окно, Unicode, ANSI/256/truecolor, scrollback, copy/paste |

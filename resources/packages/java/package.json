@@ -1,0 +1,22 @@
+{
+    "schema_version": 1,
+    "id": "b3ed.java",
+    "name": "Java",
+    "languages": [
+        {
+            "id": "java",
+            "name": "Java",
+            "scope": "source.java",
+            "extensions": [
+                "java"
+            ],
+            "filenames": [],
+            "grammar": "java",
+            "highlights": [
+                "queries/java.scm",
+                "queries/overrides.scm"
+            ],
+            "line_comment": "//"
+        }
+    ]
+}

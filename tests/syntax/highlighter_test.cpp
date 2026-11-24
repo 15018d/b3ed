@@ -304,9 +304,9 @@ TEST_CASE("syntax: closing a document mid-parse and rapid edits are safe") {
 }
 
 TEST_CASE("languages: comment markers reach runtime metadata without inventing JSON comments") {
-    const auto& specs = Languages::builtin().specs(); REQUIRE(specs.size() == 8);
+    const auto& specs = Languages::builtin().specs(); REQUIRE(specs.size() == 10);
     for (const auto& spec : specs) {
-        if (spec.id == "json" || spec.id == "markdown") CHECK(spec.line_comment.empty());
+        if (spec.id == "json" || spec.id == "markdown" || spec.id == "xml") CHECK(spec.line_comment.empty());
         else if (spec.id == "python" || spec.id == "bash" || spec.id == "make") CHECK(spec.line_comment == "#");
         else CHECK(spec.line_comment == "//");
     }
@@ -388,4 +388,92 @@ TEST_CASE("syntax: completion batches inserting headers keep incremental colors 
     REQUIRE(waiter.until_ready(highlighter)); check();
     REQUIRE(doc->undo()); REQUIRE(waiter.until_ready(highlighter)); check();
     REQUIRE(doc->redo()); REQUIRE(waiter.until_ready(highlighter)); check();
+}
+
+TEST_CASE("syntax: Java and XML file types are available without configuration") {
+    auto& languages = Languages::builtin();
+    for (const auto* path : {"Main.java", "module-info.java", "package-info.JAVA"}) CHECK(languages.detect(path, "") == "java");
+    for (const auto* path : {"pom.xml", "build.XML", "schema.xsd", "style.xsl", "style.xslt", "schema.rng", "icon.svg", "page.xhtml", "view.fxml", "form.ui", "service.wsdl", "project.csproj", "project.fsproj", "project.vbproj", "project.vcxproj", "build.props", "build.targets", "strings.resx", "Info.plist"}) CHECK(languages.detect(path, "") == "xml");
+    CHECK_FALSE(languages.detect("settings.config", ""));
+    CHECK(languages.detect("Main.java", "", {{"*.java", "plain"}}) == std::nullopt);
+    CHECK(languages.detect("pom.xml", "", {{"*.xml", "json"}}) == "json");
+    CHECK(languages.detect("index.html", "") == std::nullopt);
+}
+TEST_CASE("syntax: Java records, annotations, literals and Unicode survive incremental edits") {
+    Waiter waiter; SyntaxService service([&] { waiter.notify(); });
+    const std::string source = "package demo;\nimport java.util.List;\n// Пример\n@Deprecated\npublic record Point(int x, int y) {\n"
+        "  static final int LIMIT = 0b1010;\n  String value() { return \"Привет\\n\"; }\n"
+        "  String block() { return \"\"\"\n<note/>\n\"\"\"; }\n}\n";
+    auto doc = std::make_shared<Document>(source, LineEnding::LF);
+    const auto language = Languages::builtin().get("java"); REQUIRE(language);
+    Highlighter highlighter(service, language, doc); REQUIRE(waiter.until_ready(highlighter));
+    CHECK(style_at(highlighter, *doc, pos(*doc, "package")) == Style::kKeyword);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "Пример")) == Style::kComment);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "Deprecated")) == Style::kAttribute);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "Point")) == Style::kType);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "int x")) == Style::kTypeBuiltin);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "LIMIT")) == Style::kConstant);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "0b1010")) == Style::kNumber);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "value()")) == Style::kFunction);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "Привет")) == Style::kString);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "\\n")) == Style::kEscape);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "<note/>")) == Style::kString);
+    const auto verify = [&] {
+        REQUIRE(waiter.until_ready(highlighter));
+        Highlighter fresh(service, language, doc); REQUIRE(waiter.until_ready(fresh));
+        std::vector<StyleSpan> actual, expected;
+        highlighter.styles(doc->text(), 0, doc->text().size(), actual);
+        fresh.styles(doc->text(), 0, doc->text().size(), expected);
+        CHECK(actual == expected);
+    };
+    const std::vector<TextEdit> edits{{0, 0, "// Added\n"}, {pos(*doc, "0b1010"), 6, "4242"}};
+    REQUIRE(doc->apply(edits)); verify();
+    CHECK(style_at(highlighter, *doc, pos(*doc, "4242")) == Style::kNumber);
+    REQUIRE(doc->undo()); verify(); REQUIRE(doc->redo()); verify();
+}
+TEST_CASE("syntax: XML namespaces, declarations, entities and CDATA stay correct after batched edits") {
+    Waiter waiter; SyntaxService service([&] { waiter.notify(); });
+    const std::string source = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<!DOCTYPE root [<!ELEMENT root ANY><!ENTITY example \"value\">]>\n"
+        "<!-- Комментарий -->\n<?xml-stylesheet type=\"text/xsl\" href=\"style.xsl\"?>\n"
+        "<root xmlns:p=\"urn:demo\" name=\"значение\">\n<p:child id=\"x\"/> &amp; &#x41; &example;\n"
+        "<![CDATA[<raw> & unchanged]]>\n</root>\n";
+    auto doc = std::make_shared<Document>(source, LineEnding::LF);
+    const auto language = Languages::builtin().get("xml"); REQUIRE(language);
+    Highlighter highlighter(service, language, doc); REQUIRE(waiter.until_ready(highlighter));
+    CHECK(style_at(highlighter, *doc, pos(*doc, "1.0")) == Style::kNumber);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "UTF-8")) == Style::kString);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "DOCTYPE")) == Style::kKeyword);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "Комментарий")) == Style::kComment);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "p:child")) == Style::kTag);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "xmlns:p")) == Style::kProperty);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "значение")) == Style::kString);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "&amp;")) == Style::kConstantBuiltin);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "&#x41;")) == Style::kConstant);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "<raw>")) == Style::kEmbedded);
+    const auto verify = [&] {
+        REQUIRE(waiter.until_ready(highlighter));
+        Highlighter fresh(service, language, doc); REQUIRE(waiter.until_ready(fresh));
+        std::vector<StyleSpan> actual, expected;
+        highlighter.styles(doc->text(), 0, doc->text().size(), actual);
+        fresh.styles(doc->text(), 0, doc->text().size(), expected);
+        CHECK(actual == expected);
+    };
+    const auto first = pos(*doc, "<root ") + 1;
+    const auto last = pos(*doc, "</root>") + 2;
+    const std::vector<TextEdit> edits{{first, 4, "document"}, {last, 4, "document"}};
+    REQUIRE(doc->apply(edits)); verify();
+    CHECK(style_at(highlighter, *doc, pos(*doc, "document xmlns")) == Style::kTag);
+    REQUIRE(doc->undo()); verify(); REQUIRE(doc->redo()); verify();
+}
+TEST_CASE("syntax: Markdown fences highlight Java, XML and XML aliases") {
+    Waiter waiter; SyntaxService service([&] { waiter.notify(); });
+    auto doc = std::make_shared<Document>("```java\npublic record Point(int x) {}\n```\n\n"
+        "```xml\n<root value=\"текст\"/>\n```\n\n```svg\n<svg width=\"42\"/>\n```\n", LineEnding::LF);
+    Highlighter highlighter(service, Languages::builtin().get("markdown"), doc); REQUIRE(waiter.until_ready(highlighter));
+    CHECK(style_at(highlighter, *doc, pos(*doc, "public")) == Style::kKeyword);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "Point")) == Style::kType);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "root value")) == Style::kTag);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "текст")) == Style::kString);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "svg width")) == Style::kTag);
 }

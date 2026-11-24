@@ -45,7 +45,10 @@ std::shared_ptr<const Language> code_language(std::string name) {
     static const std::map<std::string, std::string, std::less<>> aliases{
         {"c++", "cpp"},          {"cc", "cpp"},    {"cxx", "cpp"},    {"h", "c"},
         {"hpp", "cpp"},          {"py", "python"}, {"sh", "bash"},    {"shell", "bash"},
-        {"shellscript", "bash"}, {"golang", "go"}, {"jsonc", "json"}, {"makefile", "make"}, {"mk", "make"}, {"mak", "make"},
+        {"shellscript", "bash"}, {"golang", "go"}, {"jsonc", "json"}, {"makefile", "make"},
+        {"mk", "make"},          {"mak", "make"},  {"svg", "xml"},    {"xsd", "xml"},
+        {"xsl", "xml"},          {"xslt", "xml"},  {"xhtml", "xml"},  {"fxml", "xml"},
+        {"rng", "xml"},
     };
     if (const auto found = aliases.find(name); found != aliases.end()) name = found->second;
     if (name == "markdown" || name == "md")

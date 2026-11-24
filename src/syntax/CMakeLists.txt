@@ -4,7 +4,7 @@
 add_library(b3ed_syntax STATIC highlighter.cpp embedded.cpp language.cpp builtin_resources.cpp)
 target_link_libraries(b3ed_syntax PUBLIC b3ed_core b3ed_platform b3ed_workspace b3ed_packages
   PRIVATE tree_sitter tree_sitter_c tree_sitter_cpp tree_sitter_python
-          tree_sitter_json tree_sitter_bash tree_sitter_go tree_sitter_make tree_sitter_markdown tree_sitter_markdown_inline)
+          tree_sitter_json tree_sitter_bash tree_sitter_go tree_sitter_make tree_sitter_markdown tree_sitter_markdown_inline tree_sitter_java tree_sitter_xml)
 # Запросы подсветки — прямо из репозиториев грамматик.
 b3ed_embed_text(b3ed_syntax ${B3ED_GRAMMAR_c_DIR}/queries/highlights.scm query_c_highlights)
 b3ed_embed_text(b3ed_syntax ${B3ED_GRAMMAR_cpp_DIR}/queries/highlights.scm query_cpp_highlights)
@@ -17,3 +17,8 @@ b3ed_set_warnings(b3ed_syntax)
 b3ed_embed_text(b3ed_syntax "${PROJECT_SOURCE_DIR}/resources/packages/make/highlights.scm" query_make_highlights)
 b3ed_embed_text(b3ed_syntax "${PROJECT_SOURCE_DIR}/resources/packages/markdown/highlights.scm" query_markdown_highlights)
 b3ed_embed_text(b3ed_syntax "${PROJECT_SOURCE_DIR}/resources/packages/markdown/inline.scm" query_markdown_inline_highlights)
+
+b3ed_embed_text(b3ed_syntax "${B3ED_GRAMMAR_java_DIR}/queries/highlights.scm" query_java_highlights)
+b3ed_embed_text(b3ed_syntax "${B3ED_GRAMMAR_xml_DIR}/../queries/xml/highlights.scm" query_xml_highlights)
+b3ed_embed_text(b3ed_syntax "${PROJECT_SOURCE_DIR}/resources/packages/java/highlights.scm" query_java_overrides)
+b3ed_embed_text(b3ed_syntax "${PROJECT_SOURCE_DIR}/resources/packages/xml/highlights.scm" query_xml_overrides)

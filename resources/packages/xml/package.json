@@ -1,0 +1,38 @@
+{
+    "schema_version": 1,
+    "id": "b3ed.xml",
+    "name": "XML",
+    "languages": [
+        {
+            "id": "xml",
+            "name": "XML",
+            "scope": "text.xml",
+            "extensions": [
+                "xml",
+                "xsd",
+                "xsl",
+                "xslt",
+                "rng",
+                "svg",
+                "xhtml",
+                "fxml",
+                "ui",
+                "wsdl",
+                "resx",
+                "csproj",
+                "fsproj",
+                "vbproj",
+                "vcxproj",
+                "props",
+                "targets",
+                "plist"
+            ],
+            "filenames": [],
+            "grammar": "xml",
+            "highlights": [
+                "queries/xml.scm",
+                "queries/overrides.scm"
+            ]
+        }
+    ]
+}

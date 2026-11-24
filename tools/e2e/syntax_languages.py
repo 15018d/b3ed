@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 The b3ed Authors
-"""Встроенные Makefile/Markdown: настоящая раскраска окна при отключённых Lua-плагинах."""
+"""Встроенные языки: настоящая раскраска окна при отключённых Lua-плагинах."""
 import json
 import os
 from pathlib import Path
@@ -22,13 +22,14 @@ with tempfile.TemporaryDirectory(prefix="b3ed-syntax-languages-") as temporary:
     root = Path(temporary)
     binary = root / "b3ed"
     shutil.copy2(source_binary, binary)
-    for name in ("Makefile", "GNUmakefile", "rules.mk", "README.md"):
+    for name in ("Makefile", "GNUmakefile", "rules.mk", "README.md", "Main.java", "pom.xml", "schema.xsd", "icon.svg", "view.fxml"):
         work = root / ("case-" + name)
         cfg = work / "config/b3ed"
         (cfg / "themes").mkdir(parents=True)
         theme = {"base": "dark", "name": "Syntax probe", "syntax": {
             "comment": "#11EE22", "label": "#EE2211", "variable.builtin": "#1122EE",
-            "keyword": "#11EE22", "constant": "#EE2211", "number": "#1122EE"}}
+            "keyword": "#11EE22", "constant": "#EE2211", "number": "#1122EE",
+            "type": "#EE2211", "tag": "#EE2211", "property": "#1122EE"}}
         (cfg / "themes/probe.json").write_text(json.dumps(theme))
         (cfg / "settings.json").write_text(json.dumps({"plugins": False, "lsp": False, "git": False,
             "hot_exit": False, "caret_blink": False, "font_size": 22, "color_theme": "themes/probe.json"}))
@@ -36,6 +37,10 @@ with tempfile.TemporaryDirectory(prefix="b3ed-syntax-languages-") as temporary:
         source = "# Comment\nBUILD_TARGET: dependency\n\t$(CC) $< -o $@\n"
         if name.endswith(".md"):
             source = "# Heading\n\n**strong** and *emphasis*.\n\n```cpp\nint function() { return 4242; }\n```\n"
+        elif name.endswith(".java"):
+            source = "package demo;\npublic class Main { static final int LIMIT = 4242; }\n"
+        elif name.endswith((".xml", ".xsd", ".svg", ".fxml")):
+            source = '<?xml version="1.0"?>\n<!-- note -->\n<root attribute="value"><child/></root>\n'
         path.write_text(source)
         environment = dict(os.environ, XDG_CONFIG_HOME=str(work / "config"), XDG_STATE_HOME=str(work / "state"), XDG_DATA_HOME=str(work / "data"))
         log_path = work / "editor.log"
