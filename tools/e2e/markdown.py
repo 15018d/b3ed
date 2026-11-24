@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The b3ed Authors
+"""Markdown: встроенный хост, нативный предпросмотр, навигация и дополнения через XTEST."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+here = Path(__file__).resolve().parent
+if not os.environ.get("B3ED_E2E_IN_XVFB"):
+    os.environ["B3ED_E2E_IN_XVFB"] = "1"
+    os.execvp("xvfb-run", ["xvfb-run", "-a", "-s", "-screen 0 1600x1000x24", sys.executable, __file__, *sys.argv[1:]])
+os.environ.pop("WAYLAND_DISPLAY", None)
+os.environ["SDL_VIDEO_DRIVER"] = "x11"
+source_binary = Path(sys.argv[1] if len(sys.argv) > 1 else "build/debug/src/app/b3ed").resolve()
+
+
+def keys(*steps):
+    subprocess.run([sys.executable, str(here / "xkeys.py"), *steps], check=True)
+
+
+def navigation(visible):
+    # Правая панель шириной 520 px: фон её оглавления отличается от редактора.
+    subprocess.run([sys.executable, str(here / "xpixels.py"), "count" if visible else "absent",
+                    "700", "80", "120", "180", "2B2D30", "5000"], check=True)
+
+
+scenarios = ["markdown_snippet", "markdown_auto_completion", "markdown_tags", "markdown_preview", "markdown_lifecycle", "completion_escape", "completion_move"]
+with tempfile.TemporaryDirectory(prefix="b3ed-markdown-") as temporary:
+    root = Path(temporary)
+    binary = root / "b3ed"
+    shutil.copy2(source_binary, binary)
+    for name in scenarios:
+        if os.environ.get("B3ED_E2E_FILTER", "") not in name:
+            continue
+        work = root / name
+        cfg = work / "config/b3ed"
+        cfg.mkdir(parents=True)
+        settings = {"hot_exit": False, "caret_blink": False, "git": False, "lsp": False,
+                    "auto_complete": False, "font_size": 15, "file_dialogs": "builtin"}
+        if name == "markdown_auto_completion":
+            settings["auto_complete"] = True
+        (cfg / "settings.json").write_text(json.dumps(settings))
+        bindings = [("f3", "app.reload_config"), ("f6", "plugin.markdown.preview"), ("f7", "plugin.markdown.outline"),
+                    ("f8", "plugin.markdown.bold"), ("f9", "plugins.reload")]
+        (cfg / "keybindings.json").write_text(json.dumps([{"keys": [key], "command": command} for key, command in bindings]))
+        source = "# First\n\nText **bold** with `code`.\n\n## Second\n\n#todo\n"
+        if name == "markdown_snippet":
+            source = "/he"
+        elif name == "markdown_auto_completion":
+            source = ""
+        elif name == "markdown_tags":
+            source = "#todo\n#topic\n\n#to"
+        elif name.startswith("completion_"):
+            source = "abc"
+            plugin = cfg / "plugins/delayed"
+            plugin.mkdir(parents=True)
+            (plugin / "plugin.json").write_text(json.dumps({"api_version": 1, "id": "delayed", "name": "Delayed",
+                "entry": "main.lua", "events": ["completion_requested"]}))
+            (plugin / "main.lua").write_text('''
+local api = require("b3ed")
+api.on("completion_requested", function(ctx)
+    api.start_task({id="completion"}, function() api.task_sleep(600); return true end, function()
+        api.show_completions({start=0, finish=#ctx.text, items={{label="Delayed", text="WRONG"}}})
+        api.log("completion delivered")
+    end)
+end)
+''')
+        path = work / ("notes.md" if name.startswith("markdown_") else "source.txt")
+        path.write_text(source)
+        environment = dict(os.environ, XDG_CONFIG_HOME=str(work / "config"), XDG_STATE_HOME=str(work / "state"),
+                           XDG_DATA_HOME=str(work / "data"))
+        log_path = work / "editor.log"
+        with log_path.open("w") as log:
+            editor = subprocess.Popen([str(binary), "--no-session", str(path)], env=environment, stdout=log, stderr=subprocess.STDOUT)
+            try:
+                time.sleep(float(os.environ.get("B3ED_E2E_STARTUP", "3")))
+
+                def saved(expected):
+                    keys("ctrl+s", "sleep:0.2")
+                    assert path.read_text() == expected, (name, path.read_text(), expected)
+
+                if name == "markdown_snippet":
+                    keys("ctrl+End", "ctrl+space", "sleep:0.8", "Return")
+                    saved("## Title\n")
+                    keys("ctrl+z")
+                    saved(source)
+                    keys("ctrl+End", "ctrl+space", "sleep:0.8", "Return", "text:Section", "Tab")
+                    saved("## Section\n")
+                elif name == "markdown_auto_completion":
+                    keys("text:/he", "sleep:0.8", "Return", "text:Section", "Tab")
+                    saved("## Section\n")
+                elif name == "markdown_tags":
+                    keys("ctrl+End", "ctrl+space", "sleep:0.8", "Return")
+                    saved("#todo\n#topic\n\n#todo")
+                    keys("ctrl+z")
+                    saved(source)
+                elif name == "markdown_preview":
+                    keys("F6", "sleep:0.8")
+                    navigation(True)
+                    keys("drag:1000,650,1000,650", "text:WRONG", "BackSpace", "ctrl+a", "ctrl+v")
+                    saved(source)
+                    keys("ctrl+1", "F7", "sleep:0.8", "text:Second", "Return", "sleep:0.3", "text:Replaced")
+                    updated = source.replace("## Second", "Replaced")
+                    saved(updated)
+                    keys("ctrl+a", "text:# Updated", "sleep:0.8")
+                    # Щелчок по первому заголовку обновлённого оглавления выделяет исходник.
+                    keys("drag:710,110,710,110", "text:Navigated")
+                    saved("Navigated")
+                elif name == "markdown_lifecycle":
+                    keys("F6", "sleep:0.8")
+                    navigation(True)
+                    keys("F9", "sleep:0.8")
+                    navigation(False)
+                    keys("F6", "sleep:0.8")
+                    navigation(True)
+                    keys("ctrl+w", "sleep:0.5")
+                    navigation(False)
+                    keys("ctrl+o", "sleep:0.2", "ctrl+a", "text:" + str(path), "Return", "sleep:0.6", "F6", "sleep:0.8")
+                    navigation(True)
+                    settings["disabled_plugins"] = ["markdown"]
+                    (cfg / "settings.json").write_text(json.dumps(settings))
+                    keys("F3", "sleep:0.8")
+                    navigation(False)
+                else:
+                    keys("ctrl+End", "ctrl+space")
+                    if name == "completion_escape":
+                        keys("Escape")
+                    else:
+                        keys("Left", "sleep:0.1", "Right")
+                    keys("sleep:1", "Return")
+                    saved("abc\n")
+                    assert "completion delivered" in log_path.read_text(), log_path.read_text()
+                keys("ctrl+q")
+                assert editor.wait(timeout=10) == 0
+                contents = log_path.read_text()
+                assert "Sanitizer" not in contents and "runtime error:" not in contents, contents
+                print("ok   " + name, flush=True)
+            except BaseException:
+                print(log_path.read_text(), flush=True)
+                raise
+            finally:
+                if editor.poll() is None:
+                    editor.terminate()
+                    try:
+                        editor.wait(timeout=8)
+                    except subprocess.TimeoutExpired:
+                        editor.kill()
+                        editor.wait(timeout=8)

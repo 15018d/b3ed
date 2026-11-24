@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The b3ed Authors
-// Адаптер между проверенными сообщениями, нижними панелями и сроком жизни действий форм.
+// Проверенные панели и представления: владение, исходные снимки и отложенные действия.
 #include "app/editor_app.hpp"
 namespace b3ed::app {
 void EditorApp::hide_plugin_panel() {
@@ -32,8 +32,18 @@ void EditorApp::refresh_plugin_panel() {
             if (!pending_form_action_) pending_form_action_ = PendingFormAction{key, revision, index};
         };
         displayed_form_revision_ = data->revision;
+    } else if (data->document_view && active_plugin_panel_) {
+        const bool reset = displayed_plugin_panel_ != active_plugin_panel_;
+        if (reset || displayed_form_revision_ != data->revision) {
+            panel.set_document_view(data->title, *data->document_view, reset);
+            displayed_form_revision_ = data->revision;
+        }
+        panel.document_view()->on_navigate = [this, key = *active_plugin_panel_, revision = data->revision](plugins::SourceRange range) {
+            pending_view_navigation_ = PendingViewNavigation{key, revision, range};
+        };
     } else { panel.set_content(data->owner + ": " + data->title, data->text, displayed_plugin_panel_ != active_plugin_panel_); }
     displayed_plugin_panel_ = active_plugin_panel_;
+    layout_->layout();
     if (focused && !host_->focus()) host_->set_focus(panel.focus_target());
     if (blur) focus_before_blur_ = panel.focus_target();
     if (menu) focus_before_menu_ = panel.focus_target();
@@ -66,10 +76,21 @@ void EditorApp::apply_plugin_panels(const plugins::Update& source, std::span<con
                 plugin_log(source.plugin + ": unknown local form command", true); return;
             }
     }
+    for (const auto& op : operations) if (op.document_view) {
+        const auto* id = source.context.find("buffer"); const auto* version = source.context.find("version"); const auto* path = source.context.find("path");
+        auto* buffer = id ? workspace_.find(static_cast<std::uint64_t>(id->as_integer().value_or(0))) : nullptr;
+        if (!buffer || views_of(*buffer).empty() || !version || !std::cmp_equal(buffer->document().version(), version->as_integer().value_or(-1)) ||
+            !path || *path != json::Value(buffer->path() ? fs::to_utf8(*buffer->path()) : "")) return;
+    }
     const auto status = plugin_panels_.apply(source.plugin, operations);
     if (!status) { plugin_log(source.plugin + ": " + status.error().message, true); return; }
     for (const auto& op : operations) {
         const plugins::PanelStore::Key key{source.plugin, op.id};
+        plugin_views_.erase(key);
+        if (op.document_view && !op.close) {
+            plugin_views_[key] = {static_cast<std::uint64_t>(source.context.find("buffer")->as_integer().value_or(0)),
+                static_cast<std::uint64_t>(source.context.find("version")->as_integer().value_or(0)), *source.context.find("path")->as_string(),};
+        }
         if (const auto found = plugin_forms_.find(key); found != plugin_forms_.end()) {
             plugins_->invalidate_resource(found->second.action); plugin_forms_.erase(found);
         }
@@ -90,6 +111,8 @@ void EditorApp::apply_plugin_panels(const plugins::Update& source, std::span<con
     else if (active_plugin_panel_ && (!plugin_panels_.find(*active_plugin_panel_) || layout_->output_panel().visible())) refresh_plugin_panel();
 }
 void EditorApp::clear_plugin_panels(std::string_view owner) {
+    if (completion_ && completion_->from_plugin && (owner.empty() || completion_->plugin.empty() || completion_->plugin == owner)) completion_close();
+    std::erase_if(plugin_views_, [&](const auto& entry) { return owner.empty() || entry.first.first == owner; });
     std::erase_if(plugin_forms_, [&](const auto& entry) {
         if (!owner.empty() && entry.first.first != owner) return false;
         plugins_->invalidate_resource(entry.second.action); return true;
@@ -104,6 +127,7 @@ void EditorApp::close_plugin_panel() {
     if (const auto state = plugin_forms_.find(*active_plugin_panel_); state != plugin_forms_.end()) {
         plugins_->invalidate_resource(state->second.action); plugin_forms_.erase(state);
     }
+    plugin_views_.erase(*active_plugin_panel_);
     plugins::PanelOperation op; op.id = active_plugin_panel_->second; op.close = true;
     const auto status = plugin_panels_.apply(active_plugin_panel_->first, std::span(&op, 1));
     if (!status) { report_problem(status.error().message); return; }
@@ -118,6 +142,23 @@ void EditorApp::capture_plugin_form() {
     if (plugins::form_arguments(*panel->form, values)) found->second.values = std::move(values);
 }
 void EditorApp::run_plugin_form_action() {
+    if (const auto pending = std::exchange(pending_view_navigation_, std::nullopt); pending && !overlay_open() &&
+        active_plugin_panel_ == pending->key && layout_->output_panel().visible()) {
+        const auto* panel = plugin_panels_.find(pending->key);
+        const auto binding = plugin_views_.find(pending->key);
+        if (panel && panel->revision == pending->revision && binding != plugin_views_.end()) {
+            auto* buffer = workspace_.find(binding->second.buffer);
+            if (buffer && buffer->document().version() == binding->second.version &&
+                (buffer->path() ? fs::to_utf8(*buffer->path()) : "") == binding->second.path && !views_of(*buffer).empty()) {
+                activate_existing_view(*buffer);
+                if (auto* view = group_->active()) {
+                    close_popups();
+                    view->controller().set_selections(SelectionSet(Selection{pending->range.start, pending->range.finish}));
+                    view->controller().reveal_primary(); host_->set_focus(view);
+                }
+            } else { set_status("Preview is out of date; refresh it before navigating", false); }
+        }
+    }
     const auto action = std::exchange(pending_form_action_, std::nullopt);
     if (!action) return;
     const auto* current = plugin_panels_.find(action->key);
@@ -177,6 +218,10 @@ void EditorApp::finish_plugin_form(const plugins::Update& source, std::span<cons
 }
 void EditorApp::poll_plugin_forms() {
     std::vector<plugins::PanelStore::Key> closed;
+    for (const auto& [key, view] : plugin_views_) {
+        const auto* buffer = workspace_.find(view.buffer);
+        if (!buffer || views_of(*buffer).empty()) closed.push_back(key);
+    }
     for (auto& [key, form] : plugin_forms_) {
         auto* buffer = workspace_.find(form.buffer);
         if (!buffer || views_of(*buffer).empty()) { plugins_->invalidate_resource(form.action); closed.push_back(key); continue; }
@@ -188,7 +233,7 @@ void EditorApp::poll_plugin_forms() {
     }
     for (const auto& key : closed) {
         plugins::PanelOperation op; op.id = key.second; op.close = true;
-        (void)plugin_panels_.apply(key.first, std::span(&op, 1)); plugin_forms_.erase(key);
+        (void)plugin_panels_.apply(key.first, std::span(&op, 1)); plugin_forms_.erase(key); plugin_views_.erase(key);
     }
     if (!closed.empty()) refresh_plugin_panel();
 }

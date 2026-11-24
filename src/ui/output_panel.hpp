@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The b3ed Authors
 #pragma once
-// Нижняя панель: общий заголовок и текстовый вывод либо интерактивная форма.
+// Панель вывода: общий заголовок для текста, форм и представлений документов.
 #include "ui/editor_widget.hpp"
 #include "ui/form_panel.hpp"
+#include "ui/document_view.hpp"
 namespace b3ed::ui {
 class OutputPanel final : public Widget {
 public:
     OutputPanel(FontMeasurer& measurer, render::GlyphCache& glyphs, Clipboard& clipboard);
     void set_content(std::string title, std::string text, bool reset_selection);
     void set_form(std::string title, const plugins::FormSpec& spec, bool reset);
+    void set_document_view(std::string title, const plugins::DocumentViewSpec& spec, bool reset);
+    DocumentView* document_view() const noexcept { return document_view_; }
     FormPanel* form() const noexcept { return form_; }
     Widget* focus_target() const;
     float preferred_height() const;
@@ -28,6 +31,7 @@ private:
     Clipboard* clipboard_;
     EditorWidget* editor_ = nullptr;
     FormPanel* form_ = nullptr;
+    DocumentView* document_view_ = nullptr;
     std::string title_;
     std::string text_;
     std::uint64_t revision_ = 0;

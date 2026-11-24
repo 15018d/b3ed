@@ -21,7 +21,8 @@ MainLayout::MainLayout(ui::FontMeasurer& measurer, render::GlyphCache& glyphs, u
       output_(add_child(std::make_unique<ui::OutputPanel>(measurer, glyphs, clipboard))) {
     splitter_->on_drag = [this](float x, float /*y*/) { set_sidebar_width(x - bounds().x); };
     terminal_->set_visible(false); terminal_splitter_->set_visible(false);
-    terminal_splitter_->on_drag = [this](float, float y) {
+    terminal_splitter_->on_drag = [this](float x, float y) {
+        if (output_->visible() && output_->document_view()) { preview_width_ = output_->bounds().right() - x; layout(); return; }
         if (output_->visible()) { output_height_ = output_->bounds().bottom() - y; layout(); }
         else { set_terminal_height(terminal_->bounds().bottom() - y); }
     };
@@ -86,8 +87,15 @@ void MainLayout::layout() {
         left += sidebar_width_ + split;
     }
     float editor_height = middle_h;
-    const float width = std::max(0.0F, b.right() - left);
-    if (terminal_->visible() || output_->visible()) {
+    float width = std::max(0.0F, b.right() - left);
+    if (output_->visible() && output_->document_view()) {
+        const float separator = std::max(3.0F, std::round(cell * 0.35F));
+        const float maximum = std::max(0.0F, width - (cell * 12) - separator);
+        const float preview = std::clamp(preview_width_, std::min(maximum, cell * 24), maximum);
+        width = std::max(0.0F, width - preview - separator);
+        terminal_splitter_->set_bounds({left + width, top, separator, middle_h});
+        output_->set_bounds({left + width + separator, top, preview, middle_h});
+    } else if (terminal_->visible() || output_->visible()) {
         ui::Widget* dock = output_->visible() ? static_cast<ui::Widget*>(output_) : terminal_;
         const float separator = std::max(3.0F, std::round(measurer_->line_height() * 0.25F));
         const float maximum = std::max(0.0F, middle_h - (measurer_->line_height() * 3) - separator);

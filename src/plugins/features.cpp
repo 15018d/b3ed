@@ -7,8 +7,10 @@
 namespace b3ed::plugins {
 namespace {
 constexpr auto kFeatures = std::to_array<Feature>({
+    {"activation.extensions", "Deferred activation by filename extension"},
     {"activation.languages", "Deferred activation by document language"},
     {"editor.commands", "Editor command requests with source context checks"},
+    {"editor.completions", "Snapshot-bound native completion lists and snippet insertion"},
     {"editor.decorations", "Owned document range decorations"},
     {"editor.edits", "Atomic edits against the source document snapshot"},
     {"events.documents", "Document open, save, change and close events"},
@@ -23,6 +25,7 @@ constexpr auto kFeatures = std::to_array<Feature>({
     {"settings.scoped", "Declared application, window and resource settings"},
     {"tasks", "Owned cooperative tasks with source snapshots and cancellation"},
     {"tasks.sleep", "Nonblocking timer waits within task work"},
+    {"ui.document_views", "Owned structured document previews with source navigation"},
     {"ui.forms", "Owned native forms with fields and declared command actions"},
     {"ui.panels", "Owned readonly text output panels"},
     {"ui.quick_pick", "Asynchronous filtered selection with a callback"},

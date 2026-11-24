@@ -50,24 +50,26 @@ std::size_t panel_bytes(const Panel& panel) {
         for (const auto& field : panel.form->fields) bytes += field.id.size() + field.label.size() + field.text.size();
         for (const auto& action : panel.form->actions) bytes += action.id.size() + action.label.size() + action.command.size();
     }
+    if (panel.document_view) bytes += document_view_bytes(*panel.document_view);
     return bytes;
 }
 }
-Result<PanelOperation> parse_panel(const json::Value& value, bool close, bool interactive) {
+Result<PanelOperation> parse_panel(const json::Value& value, bool close, bool interactive, bool document_view) {
     if (!value.as_object()) return Error{0, "Panel options must be an object"};
     PanelOperation result; result.close = close;
     for (const auto& [key, field] : *value.as_object()) {
-        if (key == "id" || (!close && (key == "title" || (!interactive && key == "text")))) {
+        if (key == "id" || (!close && (key == "title" || (!interactive && !document_view && key == "text")))) {
             if (!field.as_string()) return Error{0, "Panel text fields must be strings"};
             if (key == "id") result.id = *field.as_string();
             else if (key == "title") result.title = *field.as_string();
             else result.text = *field.as_string();
-        } else if (!close && ((!interactive && key == "append") || key == "show" || key == "focus")) {
+        } else if (!close && ((!interactive && !document_view && key == "append") || key == "show" || key == "focus")) {
             if (!field.as_bool()) return Error{0, "Panel flags must be boolean"};
             if (key == "append") result.append = *field.as_bool();
             else if (key == "show") result.show = *field.as_bool();
             else result.focus = *field.as_bool();
-        } else if (interactive && (key == "fields" || key == "actions" || key == "message")) { continue; }
+        } else if ((interactive && (key == "fields" || key == "actions" || key == "message")) ||
+                   (document_view && (key == "blocks" || key == "navigation"))) { continue; }
         else { return Error{0, "Unknown panel option: " + key}; }
     }
     if (!valid_id(result.id)) return Error{0, "Invalid panel id"};
@@ -78,6 +80,7 @@ Result<PanelOperation> parse_panel(const json::Value& value, bool close, bool in
         std::ranges::any_of(result.text, [](unsigned char c) { return (c < 32 && c != '\n' && c != '\t') || c == 127; })) return Error{0, "Invalid panel text (maximum 64 KiB, LF and tabs allowed)"};
     if (result.focus && !result.show) return Error{0, "Panel focus requires show=true"};
     if (interactive) { auto form = parse_form(value); if (!form) return form.error(); result.form = std::move(*form); }
+    if (document_view) { auto view = parse_document_view(value); if (!view) return view.error(); result.document_view = std::move(*view); }
     return result;
 }
 Result<json::Object> form_arguments(const FormSpec& form, const std::vector<std::string>& values) {
@@ -96,7 +99,7 @@ Status PanelStore::apply(std::string_view owner, std::span<const PanelOperation>
         const Key key{std::string(owner), op.id};
         if (op.close) { next.erase(key); continue; }
         auto& panel = next[key]; panel.owner = owner; panel.id = op.id; panel.title = op.title;
-        panel.form = op.form; ++panel.revision;
+        panel.form = op.form; panel.document_view = op.document_view; ++panel.revision;
         if (op.append) panel.text += op.text;
         else panel.text = op.text;
         if (panel_bytes(panel) > std::size_t{256} * 1024) return Error{0, "Panel text exceeds 256 KiB"};

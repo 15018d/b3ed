@@ -29,6 +29,7 @@
 #include "plugins/service.hpp"
 #include "plugins/quick_pick.hpp"
 #include "plugins/panels.hpp"
+#include "plugins/completions.hpp"
 #include "plugins/decorations.hpp"
 #include "plugins/language_service.hpp"
 #include "app/main_layout.hpp"
@@ -626,6 +627,8 @@ private:
     void completion_changed(std::uint64_t buffer, const DocumentChange& change);
     void completion_after_events();  // набор, движение каретки — фильтр, новый запрос, закрытие
     void completion_request(bool explicit_invoke, std::string_view trigger);
+    void request_plugin_completions(bool explicit_invoke, std::string_view trigger);
+    void apply_plugin_completions(const plugins::Update& source, plugins::CompletionSpec spec);
     void completion_show();  // ранжировать по префиксу и показать (пусто — закрыть)
     void completion_accept(std::size_t row);
     void completion_close();
@@ -721,6 +724,10 @@ private:
         bool error = false;
     };
     std::map<plugins::PanelStore::Key, PluginForm> plugin_forms_;
+    struct PluginView { std::uint64_t buffer = 0; std::uint64_t version = 0; std::string path; };
+    std::map<plugins::PanelStore::Key, PluginView> plugin_views_;
+    struct PendingViewNavigation { plugins::PanelStore::Key key; std::uint64_t revision; plugins::SourceRange range; };
+    std::optional<PendingViewNavigation> pending_view_navigation_;
     struct PendingFormAction { plugins::PanelStore::Key key; std::uint64_t revision; std::size_t index; };
     std::optional<PendingFormAction> pending_form_action_;
     std::uint64_t displayed_form_revision_ = 0;
@@ -888,6 +895,9 @@ private:
     struct Completion {
         std::uint64_t buffer = 0;
         ui::EditorWidget* view = nullptr;
+        std::string plugin;
+        bool from_plugin = false;
+        std::uint64_t version = 0;
         std::size_t word_start = 0;  // начало дополняемого слова
         lsp::CompletionList list;
         std::vector<lsp::RankedItem> ranked;

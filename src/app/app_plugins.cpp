@@ -44,6 +44,7 @@ plugins::Context EditorApp::plugin_context(Buffer* buffer) {
         view = candidates.empty() ? nullptr : candidates.front();
     }
     const auto& document = buffer->document();
+    result.set("completion_generation", static_cast<std::int64_t>(completion_generation_));
     result.set("buffer", static_cast<std::int64_t>(buffer->id()));
     result.set("version", static_cast<std::int64_t>(document.version()));
     result.set("view", view ? static_cast<std::int64_t>(navigation_views_[view]) : 0);
@@ -73,7 +74,7 @@ void EditorApp::reload_plugins() {
     if (value.as_array()) for (const auto& id : *value.as_array()) if (id.as_string()) disabled.push_back(*id.as_string());
     const auto root = settings_->get_bool("plugins") && options_.settings_file
         ? options_.settings_file->parent_path() / "plugins" : std::filesystem::path{};
-    plugin_generation_ = plugins_->reload(root, std::move(disabled));
+    plugin_generation_ = plugins_->reload(root, std::move(disabled), settings_->get_bool("plugins"));
     force_redraw_ = true;
 }
 void EditorApp::plugin_log(std::string message, bool error) {
@@ -109,7 +110,7 @@ void EditorApp::plugin_event(std::string name, Buffer* buffer) {
     }
     if (!plugins_ || !plugin_catalog_ || plugin_startup_pending_ || plugin_catalog_->plugins.empty()) return;
     if (std::ranges::none_of(plugin_catalog_->plugins, [&](const auto& plugin) {
-        return std::ranges::find(plugin.events, name) != plugin.events.end() || (name == "document_opened" && plugin.activation_languages);
+        return std::ranges::find(plugin.events, name) != plugin.events.end() || (name == "document_opened" && plugin.deferred_activation());
     })) return;
     auto context = plugin_context(buffer);
     if (name == "document_closed" && context.metadata.as_object()) {
@@ -197,6 +198,12 @@ void EditorApp::poll_plugins() {
         // Запуски и отмена tasks уже обработаны сервисом; UI применяет остальные эффекты.
         if (!plan->decorations.empty()) {
             apply_plugin_decorations(update, plan->decorations);
+            for (const auto& message : plan->logs) plugin_log(update.plugin + ": " + message);
+            if (!plan->status.empty()) set_status(update.plugin + ": " + plan->status, false);
+            continue;
+        }
+        if (plan->completions) {
+            apply_plugin_completions(update, std::move(*plan->completions));
             for (const auto& message : plan->logs) plugin_log(update.plugin + ": " + message);
             if (!plan->status.empty()) set_status(update.plugin + ": " + plan->status, false);
             continue;

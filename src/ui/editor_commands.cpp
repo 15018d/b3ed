@@ -7,6 +7,7 @@
 #include <string>
 
 #include "ui/editor_controller.hpp"
+#include "core/utf8.hpp"
 
 #include <array>
 
@@ -54,6 +55,18 @@ Status register_editor_commands(commands::CommandRegistry& registry, const std::
         if (!editor) return Error{0, "editor.insert_snippet: no active editor"};
         if (!value || !value->as_string()) return Error{0, "editor.insert_snippet requires text"};
         return editor->insert_snippet(*value->as_string());
+    }); !status) return status;
+    if (const auto status = registry.add({"editor.select_range", "Select Source Range", true}, [active](const json::Object& args) -> Status {
+        auto* editor = active();
+        const auto* begin = args.find("start"); const auto* finish = args.find("finish");
+        if (!editor || !begin || !finish || !begin->is_integer() || !finish->is_integer()) return Error{0, "Select range requires an editor, start and finish"};
+        const auto start = begin->as_integer().value_or(-1); const auto end = finish->as_integer().value_or(-1);
+        const auto& text = editor->document().text();
+        if (start < 0 || end < start || static_cast<std::uint64_t>(end) > text.size()) return Error{0, "Invalid selection range"};
+        const auto boundary = [&](std::size_t at) { return at == text.size() || !utf8::is_continuation(static_cast<unsigned char>(text.at(at))); };
+        if (!boundary(static_cast<std::size_t>(start)) || !boundary(static_cast<std::size_t>(end))) return Error{0, "Selection splits UTF-8"};
+        editor->set_selections(SelectionSet(Selection::range(static_cast<std::size_t>(start), static_cast<std::size_t>(end))));
+        editor->reveal_primary(); return {};
     }); !status) return status;
     return registry.add({"editor.insert", "Insert Text", true}, [active](const json::Object& args) -> Status {
         EditorController* ed = active();

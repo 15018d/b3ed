@@ -24,6 +24,7 @@ Python-сценарии — `python3 tools/e2e/<имя>.py [бинарник]`.
 | Терминал и оформление | `terminal.sh`, `themes.sh`, `file_icons.sh`, `icon_fonts.sh` |
 | Плагины и ресурсы | `plugins.sh`, `plugin_resources.sh`, `plugin_languages.sh`, `plugin_settings.sh` |
 | UI плагинов | `plugin_ui.sh`, `plugin_panels.sh`, `plugin_forms.py`, `plugin_decorations.sh` |
+| Markdown и дополнения плагинов | `markdown.py` |
 | Жизненный цикл | `plugin_lifecycle.sh`, `plugin_waits.sh` |
 | I/O плагинов | `plugin_files.sh`, `plugin_notes.sh`, `plugin_processes.sh`, `plugin_http.sh` |
 

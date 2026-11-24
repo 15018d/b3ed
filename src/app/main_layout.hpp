@@ -64,6 +64,7 @@ private:
     float terminal_height_ = 260;
     ui::OutputPanel* output_;
     float output_height_ = 260;
+    float preview_width_ = 520;
 };
 
 }  // namespace b3ed::app

@@ -283,6 +283,7 @@ ui::EditorController* EditorApp::active_editor() {
     if (host_->focus() == &layout_->terminal()) return nullptr;
     if (auto* w = dynamic_cast<ui::EditorWidget*>(host_->focus())) return &w->controller();
     if (layout_->output_panel().form() && host_->focus() && host_->focus()->is_within(*layout_->output_panel().form())) return nullptr;
+    if (layout_->output_panel().document_view() && host_->focus() && host_->focus()->is_within(*layout_->output_panel().document_view())) return nullptr;
     ui::EditorWidget* active = group_->active();
     return active ? &active->controller() : nullptr;
 }

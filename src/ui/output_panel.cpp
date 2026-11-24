@@ -9,6 +9,7 @@ OutputPanel::OutputPanel(FontMeasurer& measurer, render::GlyphCache& glyphs, Cli
     : measurer_(&measurer), glyphs_(&glyphs), clipboard_(&clipboard) { set_visible(false); }
 float OutputPanel::header_height() const { return std::round(measurer_->line_height() * 1.5F); }
 void OutputPanel::set_content(std::string title, std::string text, bool reset_selection) {
+    if (document_view_) { remove_child(*document_view_); document_view_ = nullptr; }
     if (form_) { remove_child(*form_); form_ = nullptr; }
     title_ = std::move(title); ++revision_;
     if (editor_ && text == text_ && !reset_selection) return;
@@ -33,6 +34,7 @@ void OutputPanel::set_content(std::string title, std::string text, bool reset_se
 }
 void OutputPanel::set_form(std::string title, const plugins::FormSpec& spec, bool reset) {
     title_ = std::move(title); ++revision_;
+    if (document_view_) { remove_child(*document_view_); document_view_ = nullptr; }
     if (editor_) { remove_child(*editor_); editor_ = nullptr; }
     if (form_ && !reset) return;
     const bool focused = form_ && host() && host()->focus() && host()->focus()->is_within(*form_);
@@ -41,14 +43,27 @@ void OutputPanel::set_form(std::string title, const plugins::FormSpec& spec, boo
     layout();
     if (focused && host()) host()->set_focus(form_->first_focus());
 }
-Widget* OutputPanel::focus_target() const { return form_ ? form_->first_focus() : editor_; }
+void OutputPanel::set_document_view(std::string title, const plugins::DocumentViewSpec& spec, bool reset) {
+    title_ = std::move(title); text_.clear(); ++revision_;
+    if (form_) { remove_child(*form_); form_ = nullptr; }
+    if (editor_) { remove_child(*editor_); editor_ = nullptr; }
+    if (!document_view_) document_view_ = add_child(std::make_unique<DocumentView>(spec, *measurer_));
+    else document_view_->set_document(spec, reset);
+    layout();
+}
+Widget* OutputPanel::focus_target() const {
+    if (document_view_) return document_view_;
+    return form_ ? form_->first_focus() : editor_;
+}
 float OutputPanel::preferred_height() const { return form_ ? header_height() + form_->preferred_height() : header_height() * 5; }
 void OutputPanel::clear() {
+    if (document_view_) { remove_child(*document_view_); document_view_ = nullptr; }
     if (form_) { remove_child(*form_); form_ = nullptr; }
     if (editor_) { remove_child(*editor_); editor_ = nullptr; }
     title_.clear(); text_.clear(); ++revision_;
 }
 void OutputPanel::layout() {
+    if (document_view_) { const auto& b = bounds(); const float h = std::min(b.h, header_height()); document_view_->set_bounds({b.x, b.y + h, b.w, std::max(0.0F, b.h - h)}); }
     if (editor_) { const auto& b = bounds(); const float h = std::min(b.h, header_height()); editor_->set_bounds({b.x, b.y + h, b.w, std::max(0.0F, b.h - h)}); }
     if (form_) { const auto& b = bounds(); const float h = std::min(b.h, header_height()); form_->set_bounds({b.x, b.y + h, b.w, std::max(0.0F, b.h - h)}); }
 }

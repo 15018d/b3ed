@@ -2,6 +2,8 @@
 // Copyright (C) 2026 The b3ed Authors
 
 #include "plugins/runtime.hpp"
+#include "plugins/builtin.hpp"
+#include "plugins/completions.hpp"
 #include "plugins/validation.hpp"
 
 #include <lua.h>
@@ -315,9 +317,10 @@ struct Runtime::Impl {
         const auto type = *value.find("type")->as_string();
         const auto ui_kind = [](std::string_view name) {
             if (name == "quick_pick") return 1;
-            if (name == "panel" || name == "close_panel" || name == "form") return 2;
+            if (name == "panel" || name == "close_panel" || name == "form" || name == "document_view") return 2;
             if (name == "decorations" || name == "clear_decorations") return 3;
             if (name == "start_task") return 4;
+            if (name == "completions") return 5;
             return 0;
         };
         for (const auto& existing : effects) {
@@ -379,9 +382,10 @@ struct Runtime::Impl {
         else {
             options = runtime.json_argument(lua, 1);
         }
-        const auto validated = parse_panel(options, close, mode == 2);
+        const auto validated = parse_panel(options, close, mode == 2, mode == 3);
         if (!validated) return luaL_error(lua, "%s", validated.error().message.c_str());
         const char* type = close ? "close_panel" : "panel";
+        if (validated->document_view) { runtime.task_buffer(lua, false); type = "document_view"; }
         if (validated->form) {
             runtime.task_buffer(lua, false);
             for (const auto& action : validated->form->actions)
@@ -390,6 +394,17 @@ struct Runtime::Impl {
             type = "form";
         }
         json::Object effect; effect.set("type", type); effect.set("options", std::move(options));
+        runtime.effect(lua, std::move(effect)); return 0;
+    }
+    static int completions(lua_State* lua) {
+        auto& runtime = self(lua);
+        runtime.task_buffer(lua, false);
+        auto options = runtime.json_argument(lua, 1);
+        const auto* text = runtime.invocation_context ? runtime.invocation_context->find("text") : nullptr;
+        if (!text || !text->as_string()) return luaL_error(lua, "Completions require a source snapshot");
+        const auto parsed = parse_completions(options, *text->as_string());
+        if (!parsed) return luaL_error(lua, "%s", parsed.error().message.c_str());
+        json::Object effect; effect.set("type", "completions"); effect.set("options", std::move(options));
         runtime.effect(lua, std::move(effect)); return 0;
     }
     static int decorations(lua_State* lua) {
@@ -661,8 +676,8 @@ struct Runtime::Impl {
         if (runtime.loading.contains(name)) return luaL_error(lua, "Cyclic require");
         std::string path = name;
         std::ranges::replace(path, '.', '/');
-        auto source = read_resource(runtime.manifest.root, path + ".lua");
-        if (!source) source = read_resource(runtime.manifest.root, path + "/init.lua");
+        auto source = plugin_source(runtime.manifest, path + ".lua");
+        if (!source) source = plugin_source(runtime.manifest, path + "/init.lua");
         if (!source) return luaL_error(lua, "%s", source.error().message.c_str());
         runtime.module_bytes += source->size();
         if (runtime.modules.size() + runtime.loading.size() >= 64 || runtime.module_bytes > 4 * kText) return luaL_error(lua, "Module resource budget exceeded");
@@ -721,7 +736,8 @@ struct Runtime::Impl {
             lua_pushboolean(state, replace); lua_pushcclosure(state, write_file, 1);
             lua_setfield(state, -2, replace ? "replace_text_file" : "create_text_file");
         }
-        const char* panel_names[] = {"show_panel", "close_panel", "show_form"};
+        lua_pushcfunction(state, completions); lua_setfield(state, -2, "show_completions");
+        const char* panel_names[] = {"show_panel", "close_panel", "show_form", "show_document_view"};
         for (std::size_t mode = 0; mode < std::size(panel_names); ++mode) {
             lua_pushinteger(state, static_cast<lua_Integer>(mode)); lua_pushcclosure(state, panel, 1);
             lua_setfield(state, -2, panel_names[mode]);
@@ -772,7 +788,7 @@ struct Runtime::Impl {
             if (loaded) return failure("Plugin is already active");
             if (const auto supported = check_required_features(manifest.requires_features); !supported)
                 return failure(supported.error().message, true);
-            const auto source = read_resource(manifest.root, manifest.entry);
+            const auto source = plugin_source(manifest, manifest.entry);
             if (!source) return failure(source.error().message, true);
             activating = true;
             status = luaL_loadbufferx(state, source->data(), source->size(), manifest.entry.c_str(), "t");
@@ -852,6 +868,11 @@ int run_host() {
             auto manifest = parse_manifest(*source->as_string());
             if (!manifest) { response = failure(manifest.error().message, true); }
             else {
+                if (const auto* builtin = request->find("builtin"); builtin && builtin->as_bool() == true) {
+                    const auto bundled = builtin_manifest(manifest->id);
+                    if (!bundled || bundled->source != manifest->source) return 2;
+                    manifest->builtin = true;
+                }
                 manifest->root = fs::from_utf8(*root->as_string());
                 runtime = std::make_unique<Runtime>(std::move(*manifest));
             }

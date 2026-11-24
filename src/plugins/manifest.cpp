@@ -2,6 +2,7 @@
 // Copyright (C) 2026 The b3ed Authors
 
 #include "plugins/manifest.hpp"
+#include "plugins/builtin.hpp"
 #include "plugins/validation.hpp"
 
 #include <algorithm>
@@ -73,7 +74,7 @@ Result<Manifest> parse_manifest(std::string_view text) {
     if (!root) return root.error();
     if (!root->as_object()) return Error{0, "Plugin manifest must be an object"};
     for (const auto& [key, unused] : *root->as_object())
-        if (key != "api_version" && key != "id" && key != "name" && key != "entry" && key != "commands" && key != "events" && key != "dependencies" && key != "requires_features" && key != "contributes" && key != "activation_languages")
+        if (key != "api_version" && key != "id" && key != "name" && key != "entry" && key != "commands" && key != "events" && key != "dependencies" && key != "requires_features" && key != "contributes" && key != "activation_languages" && key != "activation_extensions")
             return Error{0, "Unknown plugin manifest key: " + key};
     const auto* version = root->find("api_version");
     if (!version || !version->is_integer() || version->as_integer() != kApiVersion)
@@ -98,6 +99,13 @@ Result<Manifest> parse_manifest(std::string_view text) {
         if (result.entry.empty()) return Error{0, "Language activation requires a Lua entry"};
         result.activation_languages = std::move(*languages);
     }
+    if (root->find("activation_extensions")) {
+        auto extensions = names(*root, "activation_extensions");
+        if (!extensions) return extensions.error();
+        for (const auto& extension : *extensions) if (extension.find('.') != std::string::npos) return Error{0, "Activation extensions omit the dot"};
+        if (result.entry.empty()) return Error{0, "Extension activation requires a Lua entry"};
+        result.activation_extensions = std::move(*extensions);
+    }
     auto events = names(*root, "events");
     auto dependencies = names(*root, "dependencies");
     auto required = names(*root, "requires_features");
@@ -106,7 +114,7 @@ Result<Manifest> parse_manifest(std::string_view text) {
     if (!required) return required.error();
     for (const auto& event : *events)
         if (event != "startup" && event != "document_opened" && event != "document_saved" &&
-            event != "document_changed" && event != "document_closed") return Error{0, "Unsupported plugin event: " + event};
+            event != "document_changed" && event != "document_closed" && event != "completion_requested") return Error{0, "Unsupported plugin event: " + event};
     if (std::ranges::find(*dependencies, result.id) != dependencies->end()) return Error{0, "Plugin cannot depend on itself"};
     result.events = std::move(*events);
     result.dependencies = std::move(*dependencies);
@@ -172,25 +180,42 @@ Result<std::string> read_resource(const std::filesystem::path& root, std::string
     if (!utf8::is_valid(bytes) || bytes.find('\0') != std::string::npos) return Error{0, "Plugin resource must be UTF-8 text"};
     return bytes;
 }
+bool matches_activation(const Manifest& manifest, std::string_view language, std::string_view path) {
+    if (!manifest.deferred_activation()) return true;
+    if (manifest.activation_languages && std::ranges::find(*manifest.activation_languages, language) != manifest.activation_languages->end()) return true;
+    if (!manifest.activation_extensions) return false;
+    const auto slash = path.find_last_of("/\\");
+    const auto dot = path.find_last_of('.');
+    if (dot == std::string_view::npos || (slash != std::string_view::npos && dot < slash)) return false;
+    std::string extension(path.substr(dot + 1));
+    for (auto& c : extension) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return std::ranges::find(*manifest.activation_extensions, extension) != manifest.activation_extensions->end();
+}
 std::string command_id(const Manifest& manifest, std::string_view local) { return "plugin." + manifest.id + "." + std::string(local); }
 const Resource* Catalog::resource(std::string_view id, ResourceKind kind) const {
     const auto found = std::ranges::find_if(resources, [&](const auto& item) { return item.id == id && item.kind == kind; });
     return found == resources.end() ? nullptr : &*found;
 }
 
-Catalog discover(const std::filesystem::path& root, const std::vector<std::string>& disabled) {
+Catalog discover(const std::filesystem::path& root, const std::vector<std::string>& disabled, bool include_builtin) {
     Catalog result;
-    if (root.empty()) return result;
     std::error_code error;
-    if (!std::filesystem::exists(root, error)) return result;
+    const bool exists = !root.empty() && std::filesystem::exists(root, error);
     std::vector<std::filesystem::path> directories;
-    for (std::filesystem::directory_iterator it(root, error); !error && it != std::filesystem::directory_iterator{}; it.increment(error)) {
+    for (std::filesystem::directory_iterator it(exists ? std::filesystem::directory_iterator(root, error) : std::filesystem::directory_iterator{}); !error && it != std::filesystem::directory_iterator{}; it.increment(error)) {
         if (directories.size() >= 64) { result.diagnostics.emplace_back("Plugin directory exceeds 64 entries"); break; }
         directories.push_back(it->path());
     }
     if (error) result.diagnostics.push_back("Cannot enumerate plugins: " + error.message());
     std::ranges::sort(directories);
     std::map<std::string, Manifest, std::less<>> found;
+    if (include_builtin) {
+        auto bundled = builtin_manifest("markdown");
+        if (bundled && std::ranges::find(disabled, bundled->id) == disabled.end()) {
+            const auto id = bundled->id;
+            found.emplace(id, std::move(*bundled));
+        }
+    }
     std::set<std::string> duplicates;
     for (const auto& directory : directories) {
         if (!std::filesystem::is_directory(directory, error) || std::filesystem::is_symlink(directory, error)) continue;
@@ -202,6 +227,9 @@ Catalog discover(const std::filesystem::path& root, const std::vector<std::strin
         manifest->root = std::filesystem::canonical(directory, error);
         if (error) continue;
         const auto id = manifest->id;
+        if (const auto existing = found.find(id); existing != found.end() && existing->second.builtin) {
+            result.diagnostics.push_back("Reserved builtin plugin id: " + id); continue;
+        }
         if (found.contains(id)) duplicates.insert(id);
         else found.emplace(id, std::move(*manifest));
     }

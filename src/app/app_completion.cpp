@@ -79,8 +79,7 @@ void EditorApp::completion_request(bool explicit_invoke, std::string_view trigge
     }
     const auto t = lsp_target();  // и отправить серверу текущий текст
     if (!t || !t->server->client->has_capability("completionProvider")) {
-        if (explicit_invoke && t)
-            set_status(std::format("{} does not complete", t->server->name), false);
+        request_plugin_completions(explicit_invoke, trigger);
         return;
     }
     if (t->buffer->document().read_only() || t->view->controller().selections().size() != 1 ||
@@ -179,6 +178,9 @@ void EditorApp::completion_accept(std::size_t row) {
     completion_close();
     Buffer* b = workspace_.find(c.buffer);
     if (!b || group_->active() != c.view) return;
+    if (c.from_plugin && (host_->focus() != c.view || b->document().version() != c.version ||
+        c.view->controller().selections().size() != 1 || !c.view->controller().selections().primary().empty() ||
+        c.view->controller().selections().primary().head != c.caret)) return;
     const lsp::CompletionItem& item = c.list.items[c.ranked[row].index];
     ui::EditorController& ctl = c.view->controller();
     const std::size_t caret = ctl.selections().primary().head;
@@ -237,6 +239,7 @@ void EditorApp::completion_accept(std::size_t row) {
 
 void EditorApp::completion_changed(std::uint64_t buffer, const DocumentChange& change) {
     if (!completion_ || completion_->buffer != buffer) return;
+    if (completion_->from_plugin) { completion_close(); return; }
     for (const TextChange& edit : change.changes) {
         // Только локальный набор/удаление в текущем слове: undo, автоформатирование и
         // правки другого вида не должны применять ответ к уже другому контексту.
@@ -269,7 +272,7 @@ void EditorApp::completion_after_events() {
                                 view->controller().selections().primary().empty();
         const std::size_t caret = same_place ? view->controller().selections().primary().head : 0;
         if (!same_place || caret != completion_->caret || caret < completion_->word_start ||
-            word_start(b->document().text(), caret) != completion_->word_start) {
+            (!completion_->from_plugin && word_start(b->document().text(), caret) != completion_->word_start)) {
             completion_close();
         } else if (!completion_->waiting &&
                    b->document().text().substr(completion_->word_start,
@@ -296,9 +299,12 @@ void EditorApp::completion_after_events() {
     const Buffer* b = active_buffer();
     const auto doc = b ? lsp_docs_.find(b->id()) : lsp_docs_.end();
     ui::EditorWidget* view = group_->active();
-    if (doc == lsp_docs_.end() || host_->focus() != view ||
-        doc->second.server->client->state() != lsp::Client::State::kRunning)
-        return;
+    if (!b || !view || host_->focus() != view) return;
+    if (doc == lsp_docs_.end() || doc->second.server->client->state() != lsp::Client::State::kRunning ||
+        !doc->second.server->client->has_capability("completionProvider")) {
+        if (settings_->get_bool("auto_complete")) request_plugin_completions(false, typed);
+        if (doc == lsp_docs_.end() || doc->second.server->client->state() != lsp::Client::State::kRunning) return;
+    }
     const lsp::Client& client = *doc->second.server->client;
     const TextSnapshot& text = b->document().text();
     const std::size_t caret = view->controller().selections().primary().head;
@@ -307,7 +313,7 @@ void EditorApp::completion_after_events() {
             text, caret, triggers(client, "signatureHelpProvider", "triggerCharacters"));
         if (!sig.empty()) signature_request();
     }
-    if (!settings_->get_bool("auto_complete")) return;
+    if (!settings_->get_bool("auto_complete") || !client.has_capability("completionProvider")) return;
     const std::string trigger =
         matched_trigger(text, caret, triggers(client, "completionProvider", "triggerCharacters"));
     if (!trigger.empty()) {

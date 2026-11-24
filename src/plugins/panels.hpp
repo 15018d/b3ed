@@ -3,6 +3,7 @@
 #pragma once
 // Ограниченная модель текстовых панелей: владение по плагину, без виджетов и Lua-ссылок.
 #include "core/json.hpp"
+#include "plugins/document_view.hpp"
 #include <map>
 #include <span>
 
@@ -23,8 +24,9 @@ struct PanelOperation {
     bool focus = false;
     bool close = false;
     std::optional<FormSpec> form;
+    std::optional<DocumentViewSpec> document_view;
 };
-Result<PanelOperation> parse_panel(const json::Value& value, bool close = false, bool interactive = false);
+Result<PanelOperation> parse_panel(const json::Value& value, bool close = false, bool interactive = false, bool document_view = false);
 Result<json::Object> form_arguments(const FormSpec& form, const std::vector<std::string>& values);
 struct Panel {
     std::string owner;
@@ -32,6 +34,7 @@ struct Panel {
     std::string title;
     std::string text;
     std::optional<FormSpec> form;
+    std::optional<DocumentViewSpec> document_view;
     std::uint64_t revision = 0;
 };
 class PanelStore {

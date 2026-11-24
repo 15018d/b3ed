@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The b3ed Authors
+#include <doctest/doctest.h>
+#include <fstream>
+#include "plugins/builtin.hpp"
+#include "plugins/completions.hpp"
+#include "plugins/effects.hpp"
+#include "plugins/runtime.hpp"
+#include "tests/temp_dir.hpp"
+using namespace b3ed;
+using namespace b3ed::plugins;
+namespace {
+struct Markdown {
+    std::unique_ptr<Runtime> runtime;
+    std::string text;
+    json::Object context;
+    explicit Markdown(std::string source, std::string path = "notes.md") : text(std::move(source)) {
+        auto manifest = builtin_manifest("markdown"); REQUIRE(manifest);
+        runtime = std::make_unique<Runtime>(std::move(*manifest));
+        context.set("buffer", 1); context.set("view", 2); context.set("version", 3); context.set("text", text); context.set("path", std::move(path));
+        context.set("read_only", false); context.set("completion_generation", 4);
+        select(text.size(), text.size());
+        const auto result = call("activate", ""); INFO(json::write(result)); REQUIRE(result.find("ok")->as_bool() == true);
+    }
+    void select(std::size_t start, std::size_t finish) {
+        json::Object selection; selection.set("start", static_cast<std::int64_t>(start)); selection.set("finish", static_cast<std::int64_t>(finish));
+        context.set("selections", json::Array{std::move(selection)});
+    }
+    json::Value call(std::string method, std::string name, json::Object args = {}, std::int64_t token = 0) {
+        json::Object request; request.set("method", std::move(method)); request.set("name", std::move(name));
+        request.set("context", context); request.set("args", std::move(args)); request.set("token", token); return runtime->call(request);
+    }
+    Effects plan(const json::Value& result) {
+        INFO(json::write(result)); const auto effects = plan_effects(result, text); REQUIRE(effects); return *effects;
+    }
+    Effects invoke(std::string name, std::string method = "command", json::Object args = {}) {
+        auto effects = plan(call(std::move(method), std::move(name), std::move(args)));
+        if (effects.tasks.empty() || effects.tasks.front().token == 0) return effects;
+        REQUIRE(effects.tasks.size() == 1); const auto token = effects.tasks.front().token;
+        for (int step = 0; step < 2000; ++step) {
+            const auto result = call("task_step", "", {}, token);
+            if (result.find("task_pending")) continue;
+            return plan(result);
+        }
+        FAIL("Markdown task did not finish"); return {};
+    }
+    DocumentViewSpec preview() {
+        const auto effects = invoke("preview"); REQUIRE(effects.panels.size() == 1); REQUIRE(effects.panels.front().document_view);
+        return *effects.panels.front().document_view;
+    }
+};
+json::Value parsed(std::string_view text) { const auto value = json::parse(text); REQUIRE(value); return *value; }
+}
+TEST_CASE("builtin Markdown: discovery without a user directory, disable and reserved ownership") {
+    CHECK(discover({}, {}).plugins.empty());
+    const auto bundled = discover({}, {}, true); REQUIRE(bundled.plugins.size() == 1); CHECK(bundled.plugins.front().builtin); CHECK(bundled.diagnostics.empty());
+    CHECK(discover({}, {"markdown"}, true).plugins.empty());
+    test::TempDir dir; const auto root = dir.path() / "markdown"; std::filesystem::create_directory(root);
+    const auto manifest = builtin_manifest("markdown"); REQUIRE(manifest); std::ofstream(root / "plugin.json") << manifest->source;
+    const auto collision = discover(dir.path(), {}, true); REQUIRE(collision.plugins.size() == 1); CHECK(collision.plugins.front().builtin); CHECK(collision.diagnostics.size() == 1);
+    CHECK_FALSE(plugin_source(*manifest, "../main.lua")); CHECK_FALSE(plugin_source(*manifest, "other.lua"));
+    CHECK(plugin_source(*manifest, "markdown.lua")); CHECK_FALSE(builtin_manifest("unknown"));
+}
+TEST_CASE("document views: strict structured data, UTF-8 source boundaries and atomic ownership") {
+    const auto value = parsed(R"({"id":"preview","title":"Preview","blocks":[{"kind":"heading","level":2,"spans":[{"text":"Привет","style":"strong"}],"source":{"start":0,"finish":2}}],"navigation":[{"label":"Tag","group":"Tags","source":{"start":2,"finish":2}}]})");
+    const auto op = parse_panel(value, false, false, true); REQUIRE(op); REQUIRE(op->document_view);
+    CHECK(validate_document_view(*op->document_view, "é")); CHECK_FALSE(validate_document_view(*op->document_view, ""));
+    auto split = *op->document_view; split.blocks.front().source->finish = 1; CHECK_FALSE(validate_document_view(split, "é"));
+    auto invalid = value; invalid.as_object()->set("append", true); CHECK_FALSE(parse_panel(invalid, false, false, true));
+    invalid = value; invalid.as_object()->find("blocks")->as_array()->front().as_object()->set("kind", "html"); CHECK_FALSE(parse_document_view(invalid));
+    invalid = value; invalid.as_object()->find("blocks")->as_array()->front().as_object()->set("on_click", "work"); CHECK_FALSE(parse_document_view(invalid));
+    invalid = value; invalid.as_object()->find("blocks")->as_array()->front().as_object()->set("spans", json::Array{parsed(R"({"text":"x","style":"script"})")}); CHECK_FALSE(parse_document_view(invalid));
+    PanelStore store; REQUIRE(store.apply("a", std::span(&*op, 1))); REQUIRE(store.apply("b", std::span(&*op, 1)));
+    auto too_big = *op; too_big.document_view->blocks.front().spans.front().text.assign(256U * 1024U, 'x');
+    std::vector<PanelOperation> batch{*op, too_big}; CHECK_FALSE(store.apply("a", batch)); CHECK(store.find({"a", "preview"})->revision == 1);
+    store.remove_owner("a"); CHECK_FALSE(store.find({"a", "preview"})); CHECK(store.find({"b", "preview"}));
+}
+TEST_CASE("completion API: ranges, bounded UTF-8 items and exclusive effects") {
+    const auto value = parsed(R"json({"start":0,"finish":2,"items":[{"label":"Link","detail":"Snippet","text":"[${1:label}](${2:path})","snippet":true}]})json");
+    const auto spec = parse_completions(value, "é"); REQUIRE(spec); CHECK(spec->items.front().snippet);
+    auto bad = value; bad.as_object()->set("start", 1); CHECK_FALSE(parse_completions(bad, "é"));
+    bad = value; bad.as_object()->set("finish", 3); CHECK_FALSE(parse_completions(bad, "é"));
+    bad = value; bad.as_object()->set("items", json::Array(129, parsed(R"({"label":"x","text":"x"})"))); CHECK_FALSE(parse_completions(bad, "é"));
+    bad = value; bad.as_object()->find("items")->as_array()->front().as_object()->set("label", "a\nb"); CHECK_FALSE(parse_completions(bad, "é"));
+    json::Object effect; effect.set("type", "completions"); effect.set("options", value);
+    json::Object result; result.set("ok", true); result.set("effects", json::Array{effect}); CHECK(plan_effects(result, "é"));
+    result.find("effects")->as_array()->push_back(parsed(R"({"type":"command","name":"app.quit","args":{}})")); CHECK_FALSE(plan_effects(result, "é"));
+}
+TEST_CASE("builtin Markdown: native preview, Unicode tags, code isolation and source navigation") {
+    const std::string text = "# Привет\n\nText **bold** and *emphasis* with `code`, [link](local.md) and #заметки.\n\n"
+        "- [x] Done\n- [ ] Next #todo\n\n> Quote\n\n```cpp\n#hidden\nint x;\n```\n\n---\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n";
+    Markdown vm(text); const auto view = vm.preview(); REQUIRE(view.navigation.size() == 3);
+    CHECK(view.navigation.front().label == "Привет"); CHECK(view.navigation[1].label == "#todo"); CHECK(view.navigation[2].label == "#заметки");
+    CHECK(validate_document_view(view, text));
+    bool code = false, strong = false, link = false, task = false, table = false;
+    for (const auto& block : view.blocks) {
+        code = code || block.kind == BlockKind::Code; table = table || block.kind == BlockKind::TableRow;
+        for (const auto& span : block.spans) { strong = strong || span.style == SpanStyle::Strong; link = link || span.style == SpanStyle::Link; task = task || span.text.find("☑") != std::string::npos; }
+    }
+    CHECK(code); CHECK(strong); CHECK(link); CHECK(task); CHECK(table);
+    const auto changed = vm.invoke("document_changed", "event"); REQUIRE(changed.panels.size() == 1); CHECK_FALSE(changed.panels.front().show);
+    const auto closed = vm.invoke("document_closed", "event"); REQUIRE(closed.panels.size() == 1); CHECK(closed.panels.front().close);
+    CHECK(vm.invoke("document_changed", "event").panels.empty());
+}
+TEST_CASE("builtin Markdown: empty documents, setext headings, inline-code tags and shortened previews") {
+    Markdown empty(""); CHECK(empty.preview().blocks.empty());
+    Markdown setext("Title\n=====\n\nSecond\n------\n\n`#hidden` #shown\n"); const auto view = setext.preview();
+    REQUIRE(view.navigation.size() == 3); CHECK(view.navigation[0].label == "Title"); CHECK(view.navigation[1].label == "Second"); CHECK(view.navigation[2].label == "#shown");
+    std::string large; for (int i = 0; i < 1000; ++i) large += "# Heading\n\n**Text** with #tag and `code`.\n\n";
+    Markdown bounded(large); const auto shortened = bounded.preview(); CHECK(shortened.blocks.size() <= 129);
+    REQUIRE_FALSE(shortened.blocks.empty()); CHECK(shortened.blocks.back().spans.front().text.find("shortened") != std::string::npos);
+}
+TEST_CASE("builtin Markdown: large blocks stay within panel budgets and heading tabs are printable") {
+    Markdown tabs("# First\tsection\n\nNext\tsection\n===\n");
+    const auto headings = tabs.preview(); REQUIRE(headings.navigation.size() == 2);
+    CHECK(headings.navigation[0].label == "First section"); CHECK(headings.navigation[1].label == "Next section");
+    std::string large;
+    for (int i = 0; i < 60; ++i) large += std::string(16000, 'x') + "\n\n";
+    Markdown bounded(std::move(large)); const auto view = bounded.preview();
+    CHECK(document_view_bytes(view) < 128U * 1024U);
+    REQUIRE_FALSE(view.blocks.empty()); CHECK(view.blocks.back().spans.front().text.find("shortened") != std::string::npos);
+}
+TEST_CASE("plugin activation: extensions are case insensitive and combine with languages") {
+    const auto manifest = builtin_manifest("markdown"); REQUIRE(manifest);
+    CHECK(matches_activation(*manifest, "plain", "/notes/README.MD"));
+    CHECK(matches_activation(*manifest, "markdown", "/notes/untitled"));
+    CHECK_FALSE(matches_activation(*manifest, "cpp", "/notes.md/source.cpp"));
+    CHECK_FALSE(matches_activation(*manifest, "plain", "/notes/untitled"));
+    CHECK_FALSE(parse_manifest(R"({"api_version":1,"id":"bad","name":"Bad","entry":"main.lua","activation_extensions":[".md"]})"));
+}
+TEST_CASE("builtin Markdown: formatting preserves Unicode selections and templates use snippet insertion") {
+    Markdown vm("Привет"); vm.select(0, vm.text.size()); const auto bold = vm.invoke("bold"); REQUIRE(bold.edits.size() == 1); CHECK(bold.edits.front().text == "**Привет**");
+    vm.select(0, 0); const auto empty = vm.invoke("bold"); REQUIRE(empty.commands.size() == 1); CHECK(empty.commands.front().name == "editor.insert_snippet");
+    CHECK(*empty.commands.front().args.find("text")->as_string() == "**${1:text}**$0");
+    const auto link = vm.invoke("link"); REQUIRE(link.commands.size() == 1); CHECK(link.commands.front().name == "editor.insert_snippet");
+    Markdown other("source", "source.cpp"); CHECK(other.invoke("preview").panels.empty());
+}
+TEST_CASE("builtin Markdown: caret completions offer local tags and slash snippets") {
+    Markdown tags("#todo\n#topic\n\n#to"); json::Object args; args.set("explicit", false);
+    const auto tag_result = tags.invoke("completion_requested", "event", args); REQUIRE(tag_result.completions); CHECK(tag_result.completions->range.start == tags.text.size() - 2);
+    bool todo = false; for (const auto& item : tag_result.completions->items) todo = todo || item.label == "todo"; CHECK(todo);
+    Markdown slash("/he"); const auto result = slash.invoke("completion_requested", "event", args); REQUIRE(result.completions); CHECK(result.completions->range.start == 0);
+    CHECK(result.completions->items.front().label == "/Heading"); CHECK(result.completions->items.front().snippet);
+    Markdown normal("text"); CHECK_FALSE(normal.invoke("completion_requested", "event", args).completions);
+    args.set("explicit", true); CHECK(normal.invoke("completion_requested", "event", args).completions);
+}
+TEST_CASE("builtin Markdown: quick pick navigates with source ranges and cancellation has no effects") {
+    Markdown vm("# First\n\n#tag\n"); const auto outline = vm.invoke("outline"); REQUIRE(outline.quick_pick); CHECK(outline.quick_pick->options.items.size() == 2);
+    json::Object answer; answer.set("cancelled", false); answer.set("id", "entry.2");
+    const auto selected = vm.plan(vm.call("ui_reply", "", answer, outline.quick_pick->token)); REQUIRE(selected.commands.size() == 1);
+    CHECK(selected.commands.front().name == "editor.select_range"); CHECK(selected.commands.front().args.find("start")->as_integer() == 9);
+    const auto again = vm.invoke("outline"); REQUIRE(again.quick_pick); answer.set("cancelled", true);
+    CHECK(vm.plan(vm.call("ui_reply", "", answer, again.quick_pick->token)).commands.empty());
+}

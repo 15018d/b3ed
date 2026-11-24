@@ -59,7 +59,7 @@ public:
     Service& operator=(const Service&) = delete;
     Service(Service&&) = delete;
     Service& operator=(Service&&) = delete;
-    std::uint64_t reload(std::filesystem::path root, std::vector<std::string> disabled);
+    std::uint64_t reload(std::filesystem::path root, std::vector<std::string> disabled, bool include_builtin = false);
     Status command(std::string plugin, std::string name, Context context, json::Value args, int depth = 0);
     Status event(std::string name, Context context, int depth = 0, json::Value args = json::Object{});
     Status activate_language(Context context, int depth = 0);
@@ -84,6 +84,7 @@ private:
         std::int64_t token = 0;
         std::filesystem::path root;
         std::vector<std::string> disabled;
+        bool include_builtin = false;
         std::shared_ptr<CancellationState> document;
         std::shared_ptr<CancellationState> task;
         std::shared_ptr<CancellationState> resource;
