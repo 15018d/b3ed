@@ -20,12 +20,6 @@ int sync_kind(const lsp::Client& c) {
     return change && change->as_integer() ? static_cast<int>(*change->as_integer()) : 0;
 }
 
-json::Value text_document(const std::string& uri) {
-    json::Object o;
-    o.set("uri", uri);
-    return o;
-}
-
 }  // namespace
 
 void EditorApp::lsp_reload_specs() {
@@ -133,9 +127,7 @@ void EditorApp::lsp_detach(std::uint64_t buffer) {
     if (const Buffer* b = active_buffer(); b && b->id() == buffer) signature_close();
     const auto it = lsp_docs_.find(buffer);
     if (it == lsp_docs_.end()) return;
-    json::Object params;
-    params.set("textDocument", text_document(it->second.uri));
-    it->second.server->client->notify("textDocument/didClose", std::move(params));
+    it->second.server->client->notify("textDocument/didClose", lsp::document_params(it->second.uri));
     lsp_docs_.erase(it);
     if (const Buffer* b = workspace_.find(buffer))
         for (ui::EditorWidget* v : views_of(*b)) v->controller().set_underlines({});
@@ -176,9 +168,7 @@ void EditorApp::lsp_saved(const Buffer& b) {
         return;
     }
     lsp_flush_buffer(b.id());
-    json::Object params;
-    params.set("textDocument", text_document(it->second.uri));
-    it->second.server->client->notify("textDocument/didSave", std::move(params));
+    it->second.server->client->notify("textDocument/didSave", lsp::document_params(it->second.uri));
 }
 
 void EditorApp::lsp_poll() {
@@ -349,11 +339,9 @@ void EditorApp::lsp_hover() {
     const auto t = lsp_target();
     if (!t) return;
     lsp::Client& client = *t->server->client;
-    json::Object params;
-    params.set("textDocument", text_document(t->doc->uri));
     const std::size_t caret = t->view->controller().selections().primary().head;
-    params.set("position",
-               lsp::to_position(t->buffer->document().text(), caret, client.encoding()));
+    auto params = lsp::position_params(t->doc->uri, t->buffer->document().text(), caret,
+                                      client.encoding());
     const std::uint64_t id = t->buffer->id();
     client.request(
         "textDocument/hover", std::move(params),

@@ -78,10 +78,7 @@ void EditorApp::lsp_code_actions(std::string_view kind) {
     state->requested_kind = kind;
     code_actions_ = state;
     const Selection selection = selections.primary();
-    json::Object document;
-    document.set("uri", state->uri);
-    json::Object params;
-    params.set("textDocument", std::move(document));
+    auto params = lsp::document_params(state->uri);
     params.set("range", lsp::to_range(target->buffer->document().text(), selection.start(),
                                       selection.end(), client.encoding()));
     json::Array diagnostics;

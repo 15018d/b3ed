@@ -63,10 +63,7 @@ void EditorApp::lsp_format(bool selection_only) {
     formatting_ = state;
     const auto text = target->buffer->document().snapshot();
     const lsp::Encoding encoding = client.encoding();
-    json::Object document;
-    document.set("uri", target->doc->uri);
-    json::Object params;
-    params.set("textDocument", std::move(document));
+    auto params = lsp::document_params(target->doc->uri);
     json::Object options;
     options.set("tabSize", controller.options().indent.width);
     options.set("insertSpaces", !controller.options().indent.use_tabs);

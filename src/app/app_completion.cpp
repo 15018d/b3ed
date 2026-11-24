@@ -89,11 +89,7 @@ void EditorApp::completion_request(bool explicit_invoke, std::string_view trigge
     lsp::Client& client = *t->server->client;
     const TextSnapshot text = t->buffer->document().snapshot();
     const std::size_t caret = t->view->controller().selections().primary().head;
-    json::Object params;
-    json::Object doc;
-    doc.set("uri", t->doc->uri);
-    params.set("textDocument", std::move(doc));
-    params.set("position", lsp::to_position(text, caret, client.encoding()));
+    auto params = lsp::position_params(t->doc->uri, text, caret, client.encoding());
     json::Object context;
     const bool incomplete = completion_ && completion_->list.incomplete;
     int trigger_kind = trigger.empty() ? 1 : 2;  // Invoked / TriggerCharacter
@@ -332,12 +328,8 @@ void EditorApp::signature_request() {
     if (!t) return;
     lsp::Client& client = *t->server->client;
     const std::size_t caret = t->view->controller().selections().primary().head;
-    json::Object params;
-    json::Object doc;
-    doc.set("uri", t->doc->uri);
-    params.set("textDocument", std::move(doc));
-    params.set("position",
-               lsp::to_position(t->buffer->document().text(), caret, client.encoding()));
+    auto params = lsp::position_params(t->doc->uri, t->buffer->document().text(), caret,
+                                      client.encoding());
     const std::uint64_t generation = ++signature_generation_;
     signature_open_ = true;
     signature_version_ = t->buffer->document().version();

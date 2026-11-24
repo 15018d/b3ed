@@ -53,6 +53,11 @@ struct OffsetRange {
 };
 std::optional<OffsetRange> from_range(const TextSnapshot& text, const json::Value& range, Encoding enc);
 
+// Общие параметры запросов к документу; дополнительные поля добавляет вызывающий код.
+json::Object document_params(std::string_view uri);
+json::Object position_params(std::string_view uri, const TextSnapshot& text,
+                             std::size_t offset, Encoding enc);
+
 // Строка или {"kind", "value"} / MarkedString[] (hover) → обычный текст: markdown-разметка
 // блоков кода снимается, остальное — как есть.
 std::string plain_text(const json::Value& content);

@@ -103,11 +103,7 @@ void EditorApp::lsp_rename() {
     quick_->input().controller().set_selections(
         SelectionSet(Selection::range(0, state->original.size())));
     if (!preparing) return;
-    json::Object document;
-    document.set("uri", state->uri);
-    json::Object params;
-    params.set("textDocument", std::move(document));
-    params.set("position", lsp::to_position(text, state->caret, state->encoding));
+    auto params = lsp::position_params(state->uri, text, state->caret, state->encoding);
     client.request("textDocument/prepareRename", std::move(params),
                    [this, weak = std::weak_ptr(state), text](const json::Value* result,
                                                              const std::string& error) {
@@ -148,14 +144,10 @@ void EditorApp::rename_request(const std::shared_ptr<Rename>& state, std::string
     quick_->set_empty_text("Renaming symbol...");
     quick_->set_message(std::format("Renaming to \"{}\"...", state->submitted), false);
     quick_->refresh();
-    json::Object document;
-    document.set("uri", state->uri);
-    json::Object params;
-    params.set("textDocument", std::move(document));
     const Buffer* source = workspace_.find(state->buffer);
     if (!source) return;
-    params.set("position",
-               lsp::to_position(source->document().text(), state->caret, state->encoding));
+    auto params = lsp::position_params(state->uri, source->document().text(), state->caret,
+                                      state->encoding);
     params.set("newName", state->submitted);
     state->server->client->request(
         "textDocument/rename", std::move(params),

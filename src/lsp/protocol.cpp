@@ -162,6 +162,21 @@ std::optional<OffsetRange> from_range(const TextSnapshot& text, const json::Valu
     return OffsetRange{std::min(*a, *b), std::max(*a, *b)};
 }
 
+json::Object document_params(std::string_view uri) {
+    json::Object document;
+    document.set("uri", uri);
+    json::Object params;
+    params.set("textDocument", std::move(document));
+    return params;
+}
+
+json::Object position_params(std::string_view uri, const TextSnapshot& text,
+                             std::size_t offset, Encoding enc) {
+    auto params = document_params(uri);
+    params.set("position", to_position(text, offset, enc));
+    return params;
+}
+
 std::string plain_text(const json::Value& content) {
     if (const std::string* s = content.as_string()) return *s;
     if (const json::Array* a = content.as_array()) {

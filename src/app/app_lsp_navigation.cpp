@@ -51,13 +51,9 @@ void EditorApp::lsp_find_locations(bool references) {
     cancel_navigation();
     close_popups();
     const lsp::Encoding encoding = client.encoding();
-    json::Object document;
-    document.set("uri", target->doc->uri);
-    json::Object params;
-    params.set("textDocument", std::move(document));
-    params.set("position",
-               lsp::to_position(target->buffer->document().text(),
-                                target->view->controller().selections().primary().head, encoding));
+    auto params = lsp::position_params(target->doc->uri, target->buffer->document().text(),
+                                      target->view->controller().selections().primary().head,
+                                      encoding);
     if (references) {
         json::Object context;
         context.set("includeDeclaration", true);
