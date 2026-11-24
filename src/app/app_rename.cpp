@@ -14,23 +14,13 @@ namespace b3ed::app {
 struct EditorApp::Rename {
     enum class Phase { Preparing, Input, Request, Loading, Failed };
     Phase phase = Phase::Preparing;
-    std::uint64_t buffer = 0;
-    std::uint64_t version = 0;
+    LspSource source;
     std::size_t caret = 0;
-    std::string uri;
-    LspServer* server = nullptr;
     lsp::Encoding encoding = lsp::Encoding::kUtf16;
     std::string original;
     std::string submitted;
     EditContext edit_context;
 };
-
-bool EditorApp::rename_current(const Rename& state) const {
-    const Buffer* source = workspace_.find(state.buffer);
-    const auto doc = lsp_docs_.find(state.buffer);
-    return source && source->document().version() == state.version && doc != lsp_docs_.end() &&
-           doc->second.uri == state.uri && doc->second.server == state.server;
-}
 
 void EditorApp::rename_error(Rename& state, std::string message) {
     state.phase =
@@ -56,11 +46,8 @@ void EditorApp::lsp_rename() {
     }
     close_popups();
     const auto state = std::make_shared<Rename>();
-    state->buffer = target->buffer->id();
-    state->version = target->buffer->document().version();
+    state->source = target->source();
     state->caret = target->view->controller().selections().primary().head;
-    state->uri = target->doc->uri;
-    state->server = target->server;
     state->encoding = client.encoding();
     const auto text = target->buffer->document().snapshot();
     const auto word = word_at(text, state->caret);
@@ -91,7 +78,7 @@ void EditorApp::lsp_rename() {
             quick_->set_message("Enter a new name", true);
             return ui::QuickAccept::kKeepOpen;
         }
-        if (!rename_current(*state)) {
+        if (!lsp_source_current(state->source)) {
             rename_error(*state, "Source file changed; run Rename Symbol again");
             return ui::QuickAccept::kKeepOpen;
         }
@@ -103,13 +90,13 @@ void EditorApp::lsp_rename() {
     quick_->input().controller().set_selections(
         SelectionSet(Selection::range(0, state->original.size())));
     if (!preparing) return;
-    auto params = lsp::position_params(state->uri, text, state->caret, state->encoding);
+    auto params = lsp::position_params(state->source.uri, text, state->caret, state->encoding);
     client.request("textDocument/prepareRename", std::move(params),
                    [this, weak = std::weak_ptr(state), text](const json::Value* result,
                                                              const std::string& error) {
                        const auto current = weak.lock();
                        if (!current) return;
-                       if (!rename_current(*current)) {
+                       if (!lsp_source_current(current->source)) {
                            rename_error(*current, "Source file changed; run Rename Symbol again");
                            return;
                        }
@@ -138,23 +125,23 @@ void EditorApp::lsp_rename() {
 
 void EditorApp::rename_request(const std::shared_ptr<Rename>& state, std::string name) {
     lsp_flush();
-    state->edit_context = capture_edit_context(*state->server, state->buffer);
+    state->edit_context = capture_edit_context(*state->source.server, state->source.buffer);
     state->submitted = std::move(name);
     state->phase = Rename::Phase::Request;
     quick_->set_empty_text("Renaming symbol...");
     quick_->set_message(std::format("Renaming to \"{}\"...", state->submitted), false);
     quick_->refresh();
-    const Buffer* source = workspace_.find(state->buffer);
+    const Buffer* source = workspace_.find(state->source.buffer);
     if (!source) return;
-    auto params = lsp::position_params(state->uri, source->document().text(), state->caret,
+    auto params = lsp::position_params(state->source.uri, source->document().text(), state->caret,
                                       state->encoding);
     params.set("newName", state->submitted);
-    state->server->client->request(
+    state->source.server->client->request(
         "textDocument/rename", std::move(params),
         [this, weak = std::weak_ptr(state)](const json::Value* result, const std::string& error) {
             const auto current = weak.lock();
             if (!current) return;
-            if (!rename_current(*current) || quick_->query() != current->submitted) {
+            if (!lsp_source_current(current->source) || quick_->query() != current->submitted) {
                 rename_error(*current, "Source file or name changed; run Rename Symbol again");
                 return;
             }
@@ -179,7 +166,7 @@ void EditorApp::rename_request(const std::shared_ptr<Rename>& state, std::string
                 std::move(*edits), current->edit_context,
                 [this, weak] {
                     const auto owner = weak.lock();
-                    return owner && rename_current(*owner) && quick_->query() == owner->submitted;
+                    return owner && lsp_source_current(owner->source) && quick_->query() == owner->submitted;
                 },
                 [this, weak](const Status& status, std::size_t count) {
                     const auto owner = weak.lock();

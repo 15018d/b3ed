@@ -19,13 +19,12 @@ void EditorApp::cancel_formatting(bool report) {
 
 void EditorApp::formatting_poll() {
     if (!formatting_) return;
-    const Buffer* buffer = active_buffer();
-    const auto doc = lsp_docs_.find(formatting_->buffer);
-    if (!buffer || buffer->id() != formatting_->buffer ||
-        buffer->document().version() != formatting_->version || doc == lsp_docs_.end() ||
-        doc->second.uri != formatting_->uri || doc->second.server != formatting_->server ||
+    const auto* view = group_->active();
+    const Buffer* buffer = buffer_of(view);
+    if (!view || !buffer || buffer->id() != formatting_->source.buffer ||
+        !lsp_source_current(formatting_->source) ||
         (formatting_->selection_only &&
-         group_->active()->controller().selections() != formatting_->selections))
+         view->controller().selections() != formatting_->selections))
         cancel_formatting(true);
 }
 
@@ -54,10 +53,7 @@ void EditorApp::lsp_format(bool selection_only) {
     }
     close_popups();
     const auto state = std::make_shared<FormatRequest>();
-    state->buffer = target->buffer->id();
-    state->version = target->buffer->document().version();
-    state->uri = target->doc->uri;
-    state->server = target->server;
+    state->source = target->source();
     state->selection_only = selection_only;
     state->selections = selections;
     formatting_ = state;
@@ -94,12 +90,12 @@ void EditorApp::lsp_format(bool selection_only) {
                            set_status("No formatting changes", false);
                            return;
                        }
-                       Buffer* buffer = workspace_.find(current->buffer);
-                       if (!buffer) return;
+                       Buffer* buffer = workspace_.find(current->source.buffer);
                        ui::EditorWidget* view = group_->active();
+                       if (!buffer || !view) return;
                        BufferEdit edit{
                            buffer,
-                           current->version,
+                           current->source.version,
                            std::move(*plan),
                            view->controller().selections(),
                        };

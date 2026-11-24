@@ -122,7 +122,7 @@ void EditorApp::lsp_attach(Buffer& b) {
 }
 
 void EditorApp::lsp_detach(std::uint64_t buffer) {
-    if (formatting_ && formatting_->buffer == buffer) cancel_formatting(false);
+    if (formatting_ && formatting_->source.buffer == buffer) cancel_formatting(false);
     if (completion_ && completion_->buffer == buffer) completion_close();
     if (const Buffer* b = active_buffer(); b && b->id() == buffer) signature_close();
     const auto it = lsp_docs_.find(buffer);
@@ -333,6 +333,13 @@ std::optional<EditorApp::LspTarget> EditorApp::lsp_target() {
     }
     lsp_flush_buffer(b->id());  // сервер должен видеть текущий текст
     return LspTarget{it->second.server, &it->second, b, view};
+}
+
+bool EditorApp::lsp_source_current(const LspSource& source) const {
+    const auto* buffer = workspace_.find(source.buffer);
+    const auto doc = lsp_docs_.find(source.buffer);
+    return buffer && buffer->document().version() == source.version && doc != lsp_docs_.end() &&
+           doc->second.uri == source.uri && doc->second.server == source.server;
 }
 
 void EditorApp::lsp_hover() {

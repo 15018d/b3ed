@@ -13,10 +13,7 @@ namespace b3ed::app {
 struct EditorApp::CodeActions {
     enum class Phase { Request, Ready, Resolve, Applying, Executing, Done, Failed };
     Phase phase = Phase::Request;
-    std::uint64_t buffer = 0;
-    std::uint64_t version = 0;
-    std::string uri;
-    LspServer* server = nullptr;
+    LspSource source;
     std::weak_ptr<bool> lifetime;
     json::Value capabilities;
     EditContext context;
@@ -31,11 +28,8 @@ struct EditorApp::CodeActions {
 
 bool EditorApp::code_actions_current(const CodeActions& state) const {
     if (state.lifetime.expired()) return false;
-    const Buffer* source = workspace_.find(state.buffer);
-    const auto doc = lsp_docs_.find(state.buffer);
-    return source && source->document().version() == state.version && doc != lsp_docs_.end() &&
-           doc->second.uri == state.uri && doc->second.server == state.server &&
-           state.server->client->state() == lsp::Client::State::kRunning;
+    return lsp_source_current(state.source) &&
+           state.source.server->client->state() == lsp::Client::State::kRunning;
 }
 
 void EditorApp::code_actions_fail(CodeActions& state, std::string message) {
@@ -68,21 +62,18 @@ void EditorApp::lsp_code_actions(std::string_view kind) {
     close_popups();
     lsp_flush();  // в контексте — версии всех открытых документов, видимые серверу
     const auto state = std::make_shared<CodeActions>();
-    state->buffer = target->buffer->id();
-    state->version = target->buffer->document().version();
-    state->uri = target->doc->uri;
-    state->server = target->server;
+    state->source = target->source();
     state->lifetime = target->server->lifetime;
     state->capabilities = client.capabilities();
-    state->context = capture_edit_context(*target->server, state->buffer);
+    state->context = capture_edit_context(*target->server, state->source.buffer);
     state->requested_kind = kind;
     code_actions_ = state;
     const Selection selection = selections.primary();
-    auto params = lsp::document_params(state->uri);
+    auto params = lsp::document_params(state->source.uri);
     params.set("range", lsp::to_range(target->buffer->document().text(), selection.start(),
                                       selection.end(), client.encoding()));
     json::Array diagnostics;
-    if (target->doc->diagnostics_text_version == state->version)
+    if (target->doc->diagnostics_text_version == state->source.version)
         for (const auto& diagnostic : target->doc->diagnostics)
             if (diagnostic.start <= selection.end() && diagnostic.end >= selection.start())
                 diagnostics.push_back(diagnostic.raw);
@@ -176,7 +167,7 @@ void EditorApp::code_action_select(const std::shared_ptr<CodeActions>& state, st
         state->phase = CodeActions::Phase::Resolve;
         quick_->set_empty_text("Preparing code action...");
         quick_->refresh();
-        state->server->client->request(
+        state->source.server->client->request(
             "codeAction/resolve", action.raw,
             [this, weak = std::weak_ptr(state)](const json::Value* result,
                                                 const std::string& message) {
@@ -252,10 +243,10 @@ void EditorApp::code_action_apply(const std::shared_ptr<CodeActions>& state) {
 }
 
 void EditorApp::code_action_refresh_context(CodeActions& state) {
-    if (const Buffer* source = workspace_.find(state.buffer))
-        state.version = source->document().version();
+    if (const Buffer* source = workspace_.find(state.source.buffer))
+        state.source.version = source->document().version();
     lsp_flush();
-    state.context = capture_edit_context(*state.server, state.buffer);
+    state.context = capture_edit_context(*state.source.server, state.source.buffer);
 }
 
 void EditorApp::code_action_command(const std::shared_ptr<CodeActions>& state) {
@@ -276,7 +267,7 @@ void EditorApp::code_action_command(const std::shared_ptr<CodeActions>& state) {
     executing_code_action_ = state;
     quick_->set_empty_text("Running code action...");
     quick_->refresh();
-    state->server->client->request(
+    state->source.server->client->request(
         "workspace/executeCommand", std::move(params),
         [weak = std::weak_ptr(state)](const json::Value* result, const std::string& error) {
             const auto current = weak.lock();
@@ -295,7 +286,7 @@ void EditorApp::lsp_apply_edit(LspServer& server, const json::Value& params,
         reply(std::move(response));
     };
     const auto state = executing_code_action_.lock();
-    if (!state || state->phase != CodeActions::Phase::Executing || state->server != &server ||
+    if (!state || state->phase != CodeActions::Phase::Executing || state->source.server != &server ||
         !code_actions_current(*state)) {
         reject("No selected code action is awaiting workspace edits");
         return;

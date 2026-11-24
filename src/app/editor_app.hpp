@@ -549,7 +549,9 @@ private:
     std::string lsp_status_counts() const;
     // Сервер и документ для активной вкладки (сначала отправить правки); nullptr — нет.
     struct LspTarget;
+    struct LspSource;
     std::optional<LspTarget> lsp_target();
+    bool lsp_source_current(const LspSource& source) const;
     void lsp_find_locations(bool references);
     void lsp_open_location(const lsp::Location& location, lsp::Encoding encoding, bool select,
                            NavigationPoint origin);
@@ -608,7 +610,6 @@ private:
     void lsp_apply_edit(LspServer& server, const json::Value& params, lsp::Client::EditReply reply);
     struct Rename;
     void lsp_rename();
-    bool rename_current(const Rename& state) const;
     void rename_error(Rename& state, std::string message);
     void rename_request(const std::shared_ptr<Rename>& state, std::string name);
     void lsp_format(bool selection_only);
@@ -850,11 +851,21 @@ private:
         std::uint64_t diagnostics_text_version = 0;
         Connection changed;
     };
+    // Контекст исходного документа для отложенного ответа языкового сервера.
+    struct LspSource {
+        std::uint64_t buffer = 0;
+        std::uint64_t version = 0;
+        std::string uri;
+        LspServer* server = nullptr;
+    };
     struct LspTarget {
         LspServer* server;
         LspDoc* doc;
         Buffer* buffer;
         ui::EditorWidget* view;
+        LspSource source() const {
+            return {buffer->id(), buffer->document().version(), doc->uri, server};
+        }
     };
     std::vector<lsp::ServerSpec> lsp_specs_;
     std::set<std::string> lsp_missing_;  // программы серверов, которых нет в PATH
@@ -864,10 +875,7 @@ private:
     std::unique_ptr<ui::InfoPopup> hover_;
     bool hover_open_ = false;
     struct FormatRequest {
-        std::uint64_t buffer = 0;
-        std::uint64_t version = 0;
-        std::string uri;
-        LspServer* server = nullptr;
+        LspSource source;
         bool selection_only = false;
         SelectionSet selections;
     };
