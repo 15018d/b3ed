@@ -460,14 +460,7 @@ void EditorApp::remove_view(ui::EditorWidget& view) {
     if (focus_before_menu_ == &view) focus_before_menu_ = nullptr;
     if (focus_after_quick_ == &view) focus_after_quick_ = nullptr;
     if (last_primary_owner_ == &view.controller()) last_primary_owner_ = nullptr;
-    // Поиск помнит редактор с подсветкой совпадений: иначе update_find пишет в удалённый вид.
-    if (highlighted_editor_ == &view.controller()) highlighted_editor_ = nullptr;
-    if (find_cache_.editor == &view.controller()) find_cache_ = {};
-    if (pending_find_ && pending_find_->key.editor == &view.controller()) {
-        document_search_->cancel();
-        pending_find_.reset();
-        queued_find_actions_.clear();
-    }
+    find_.forget(view.controller());
     if (pending_tab_drop_ && pending_tab_drop_->view == &view) pending_tab_drop_.reset();
     ui::EditorGroup* g = group_of(&view);
     if (!g) return;

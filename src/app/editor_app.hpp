@@ -69,7 +69,7 @@
 #include "ui/widget.hpp"
 #include "app/theme_service.hpp"
 #include "workspace/navigation_history.hpp"
-#include "workspace/document_search.hpp"
+#include "app/find_session.hpp"
 #include "workspace/file_index.hpp"
 #include "workspace/file_loader.hpp"
 #include "workspace/file_ops.hpp"
@@ -391,38 +391,14 @@ private:
     void show_find(ui::FindMode mode);
     void close_find();
     void update_find(bool move_selection);
-    struct PendingFind;
     void poll_find();
     void start_document_search(DocumentSearch::Mode mode, bool move_selection = false);
     void request_find_action(DocumentSearch::Mode mode);
     bool continue_find_actions();
-    void apply_find_replacements(const PendingFind& pending, const DocumentSearch::Reply& reply);
+    void apply_find_replacements(const FindSession::Pending& pending, const DocumentSearch::Reply& reply);
 
-    void update_find_status(std::string_view suffix = {}) {
-        ui::FindPanel& panel = layout_->find_panel();
-        const ui::EditorController* target = find_target();
-        if (pending_find_) { panel.set_status("Searching...", false); return; }
-        if (find_error_) { panel.set_status(*find_error_, true); return; }
-        if (find_matches_.empty()) {
-            panel.set_status(panel.query().pattern.empty() ? "" : "No results",
-                             !panel.query().pattern.empty());
-            return;
-        }
-        const std::string total =
-            std::format("{}{}", find_matches_.size(), find_truncated_ ? "+" : "");
-        std::string text = std::format("{} matches", total);
-        if (target) {
-            const Selection& s = target->selections().primary();
-            const auto it = std::ranges::find(find_matches_, TextRange{s.start(), s.end()});
-            if (it != find_matches_.end())
-                text = std::format("{} of {}", (it - find_matches_.begin()) + 1, total);
-        }
-        panel.set_status(text + std::string(suffix), false);
-    }
-    void find_step(bool forward);
+    void update_find_status(std::string_view suffix = {});
     void find_all();
-    void replace_next();
-    void replace_all();
     void register_find_commands();
     void step_find_field(int direction);
 
@@ -713,7 +689,7 @@ private:
     std::unique_ptr<ProjectTree> project_;                             // открытая папка
     std::unique_ptr<FileIndex> index_;       // файлы папки для Ctrl+P (фоновый обход)
     std::unique_ptr<ProjectSearch> search_;  // Find in Files (фоновый поиск)
-    std::unique_ptr<DocumentSearch> document_search_;
+    FindSession find_;
     // Подсветка синтаксиса: один поток разбора, подсветка на буфер (общая для его видов).
     std::unique_ptr<syntax::SyntaxService> syntax_;
     std::unique_ptr<plugins::Service> plugins_;
@@ -765,34 +741,6 @@ private:
         syntax_override_;  // Set Syntax: id языка или "plain"
     std::unordered_map<std::uint64_t, std::string>
         languages_;  // id буфера → язык при последнем attach_syntax
-    // ---- поиск в файле
-    std::size_t find_anchor_ = 0;  // откуда искать по мере набора
-    struct FindCache {
-        const ui::EditorController* editor = nullptr;
-        std::uint64_t buffer = 0;
-        std::uint64_t version = 0;
-        std::optional<FindQuery> query;
-        friend bool operator==(const FindCache&, const FindCache&) = default;
-    };
-    FindCache find_cache_;
-    struct PendingFind {
-        FindCache key;
-        SelectionSet source;
-        DocumentSearch::Mode mode;
-        std::uint64_t generation;
-        bool move_selection;
-        std::optional<std::string> replacement = std::nullopt;
-    };
-    std::optional<PendingFind> pending_find_;
-    struct QueuedFindAction {
-        DocumentSearch::Mode mode = DocumentSearch::Mode::kNext;
-        std::optional<std::string> replacement;
-    };
-    std::vector<QueuedFindAction> queued_find_actions_;
-    std::optional<std::string> find_error_;
-    std::vector<TextRange> find_matches_;
-    bool find_truncated_ = false;
-    ui::EditorController* highlighted_editor_ = nullptr;
     // ---- результаты Find in Files
     std::uint64_t results_buffer_id_ = 0;
     std::map<std::size_t, ResultTarget> result_lines_;  // строка вкладки результатов → куда вести

@@ -19,10 +19,8 @@ ui::EditorController* EditorApp::find_target() const {
 }
 
 void EditorApp::show_find(ui::FindMode mode) {
-    document_search_->cancel();
-    pending_find_.reset();
-    queued_find_actions_.clear();
-    find_error_.reset();
+    find_.cancel();
+    find_.error.reset();
     ui::FindPanel& panel = layout_->find_panel();
     if (const ui::EditorController* c = find_target()) {
         // Выделение (одна строка) — в поле поиска, как в Sublime/VS Code.
@@ -32,7 +30,7 @@ void EditorApp::show_find(ui::FindMode mode) {
             if (sel.find('\n') == std::string::npos)
                 panel.set_text(ui::FindPanel::Field::kFind, sel);
         }
-        find_anchor_ = s.start();
+        find_.anchor = s.start();
     }
     if (mode == ui::FindMode::kFindInFiles && panel.text(ui::FindPanel::Field::kWhere).empty() &&
         !project_)
@@ -43,18 +41,15 @@ void EditorApp::show_find(ui::FindMode mode) {
     field.controller().set_selections(
         SelectionSet(Selection{0, field.controller().document().text().size()}));
     host_->set_focus(&field);
-    find_cache_ = {};
+    find_.key = {};
     update_find(false);
 }
 
 void EditorApp::close_find() {
-    document_search_->cancel();
-    pending_find_.reset();
-    queued_find_actions_.clear();
-    find_error_.reset();
-    if (highlighted_editor_) highlighted_editor_->set_highlights({});
-    highlighted_editor_ = nullptr;
-    find_cache_ = {};
+    find_.cancel();
+    find_.error.reset();
+    if (find_.highlighted) find_.highlighted->set_highlights({});
+    find_.highlighted = nullptr;
     const bool had_focus = find_field().has_value();
     layout_->set_find_panel_visible(false);
     if (had_focus || !host_->focus()) host_->set_focus(group_->active());
@@ -65,14 +60,11 @@ void EditorApp::close_find() {
 void EditorApp::update_find(bool move_selection) {
     ui::FindPanel& panel = layout_->find_panel();
     ui::EditorController* target = find_target();
-    if (highlighted_editor_ && highlighted_editor_ != target)
-        highlighted_editor_->set_highlights({});
-    highlighted_editor_ = target;
+    if (find_.highlighted && find_.highlighted != target)
+        find_.highlighted->set_highlights({});
+    find_.highlighted = target;
     if (!panel.visible() || panel.mode() == ui::FindMode::kFindInFiles || !target) {
-        document_search_->cancel();
-        pending_find_.reset();
-        queued_find_actions_.clear();
-        find_cache_ = {};
+        find_.cancel();
         if (target) target->set_highlights({});
         if (panel.mode() == ui::FindMode::kFindInFiles) {
             panel.set_status(
@@ -82,29 +74,23 @@ void EditorApp::update_find(bool move_selection) {
     }
     const auto query = panel.query();
     const auto* buffer = active_buffer();
-    const FindCache key{target, buffer ? buffer->id() : 0, target->document().version(), query};
-    if (pending_find_ && pending_find_->replacement &&
-        (pending_find_->source != target->selections() ||
-         *pending_find_->replacement != panel.text(ui::FindPanel::Field::kReplace))) {
-        document_search_->cancel();
-        pending_find_.reset();
-        queued_find_actions_.clear();
-        find_cache_ = {};
+    const FindSession::Key key{target, buffer ? buffer->id() : 0, target->document().version(), query};
+    if (find_.pending && find_.pending->replacement &&
+        (find_.pending->source != target->selections() ||
+         *find_.pending->replacement != panel.text(ui::FindPanel::Field::kReplace))) {
+        find_.cancel();
     }
-    if (pending_find_ && pending_find_->key == key && !move_selection) return;
+    if (find_.pending && find_.pending->key == key && !move_selection) return;
     if (query.pattern.empty()) {
-        document_search_->cancel();
-        pending_find_.reset();
-        queued_find_actions_.clear();
-        find_cache_ = {};
-        find_error_.reset();
-        find_matches_.clear();
+        find_.cancel();
+        find_.error.reset();
+        find_.matches.clear();
         target->set_highlights({});
         panel.set_status("", false);
         return;
     }
-    if (key != find_cache_ || move_selection) {
-        queued_find_actions_.clear();
+    if (key != find_.key || move_selection) {
+        find_.actions.clear();
         start_document_search(DocumentSearch::Mode::kHighlights, move_selection);
     }
     update_find_status();
@@ -116,7 +102,7 @@ void EditorApp::start_document_search(DocumentSearch::Mode mode, bool move_selec
     if (!target || !buffer) return;
     const auto query = layout_->find_panel().query();
     const auto source = target->selections();
-    const FindCache key{target, buffer->id(), target->document().version(), query};
+    const FindSession::Key key{target, buffer->id(), target->document().version(), query};
     const auto from =
         mode == DocumentSearch::Mode::kNext ? source.primary().end() : source.primary().start();
     DocumentSearch::Request request{
@@ -132,46 +118,46 @@ void EditorApp::start_document_search(DocumentSearch::Mode mode, bool move_selec
         request.replacement = *replacement;
         request.selection = {source.primary().start(), source.primary().end()};
     }
-    const auto generation = document_search_->start(std::move(request));
-    pending_find_ =
-        PendingFind{key, source, mode, generation, move_selection, std::move(replacement)};
-    find_cache_ = key;
-    find_error_.reset();
+    const auto generation = find_.worker.start(std::move(request));
+    find_.pending =
+        FindSession::Pending{key, source, mode, generation, move_selection, std::move(replacement)};
+    find_.key = key;
+    find_.error.reset();
     if (mode == DocumentSearch::Mode::kHighlights || mode == DocumentSearch::Mode::kSelections) {
-        find_matches_.clear();
+        find_.matches.clear();
         target->set_highlights({});
     }
     if (layout_->find_panel().visible()) update_find_status();
 }
 
 void EditorApp::poll_find() {
-    auto reply = document_search_->take();
-    if (!reply || !pending_find_ || reply->generation != pending_find_->generation) return;
-    const auto pending = *pending_find_;
-    pending_find_.reset();
+    auto reply = find_.worker.take();
+    if (!reply || !find_.pending || reply->generation != find_.pending->generation) return;
+    const auto pending = *find_.pending;
+    find_.pending.reset();
     auto* target = find_target();
     const auto* buffer = active_buffer();
     if (!target || !buffer || pending.key.editor != target || pending.key.buffer != buffer->id() ||
         pending.key.version != target->document().version() ||
         pending.key.query != layout_->find_panel().query()) {
-        find_cache_ = {};
-        queued_find_actions_.clear();
+        find_.key = {};
+        find_.actions.clear();
         return;
     }
     if (pending.replacement &&
         (target->selections() != pending.source ||
          *pending.replacement != layout_->find_panel().text(ui::FindPanel::Field::kReplace))) {
-        queued_find_actions_.clear();
-        find_cache_ = {};
+        find_.actions.clear();
+        find_.key = {};
         return;
     }
     if (reply->error) {
-        find_error_ = reply->error->message;
-        queued_find_actions_.clear();
+        find_.error = reply->error->message;
+        find_.actions.clear();
         if (layout_->find_panel().visible())
             update_find_status();
         else
-            set_status(*find_error_, true);
+            set_status(*find_.error, true);
         return;
     }
     if (pending.replacement) {
@@ -181,17 +167,17 @@ void EditorApp::poll_find() {
     const bool same_selection = target->selections() == pending.source;
     if (pending.mode == DocumentSearch::Mode::kHighlights ||
         pending.mode == DocumentSearch::Mode::kSelections) {
-        find_matches_ = std::move(reply->matches);
-        find_truncated_ = reply->truncated;
-        target->set_highlights(find_matches_);
+        find_.matches = std::move(reply->matches);
+        find_.truncated = reply->truncated;
+        target->set_highlights(find_.matches);
         if (pending.mode == DocumentSearch::Mode::kSelections) {
-            if (same_selection && !find_matches_.empty()) {
+            if (same_selection && !find_.matches.empty()) {
                 std::vector<Selection> selections;
-                selections.reserve(find_matches_.size());
-                for (const auto& match : find_matches_)
+                selections.reserve(find_.matches.size());
+                for (const auto& match : find_.matches)
                     selections.push_back({match.start, match.end});
                 target->set_selections(SelectionSet(std::move(selections)));
-                const auto count = find_matches_.size();
+                const auto count = find_.matches.size();
                 close_find();
                 set_status(std::format("{} selections", count), false);
             } else {
@@ -199,10 +185,10 @@ void EditorApp::poll_find() {
             }
             return;
         }
-        if (pending.move_selection && same_selection && !find_matches_.empty()) {
+        if (pending.move_selection && same_selection && !find_.matches.empty()) {
             const auto it =
-                std::ranges::lower_bound(find_matches_, find_anchor_, {}, &TextRange::start);
-            const auto match = it != find_matches_.end() ? *it : find_matches_.front();
+                std::ranges::lower_bound(find_.matches, find_.anchor, {}, &TextRange::start);
+            const auto match = it != find_.matches.end() ? *it : find_.matches.front();
             target->set_selections(SelectionSet(Selection{match.start, match.end}));
             target->reveal_primary();
         }
@@ -210,7 +196,7 @@ void EditorApp::poll_find() {
         if (same_selection)
             (void)continue_find_actions();
         else
-            queued_find_actions_.clear();
+            find_.actions.clear();
         return;
     }
     if (same_selection && reply->selected) {
@@ -220,31 +206,48 @@ void EditorApp::poll_find() {
                                  : match.start > pending.source.primary().start();
         target->set_selections(SelectionSet(Selection{match.start, match.end}));
         target->reveal_primary();
-        find_anchor_ = match.start;
+        find_.anchor = match.start;
         update_find_status(wrapped ? "  (wrapped)" : "");
     } else if (!same_selection) {
-        queued_find_actions_.clear();
+        find_.actions.clear();
     } else {
         set_status(std::format("\"{}\" not found", layout_->find_panel().query().pattern), true);
     }
     if (!continue_find_actions()) {
-        find_cache_ = {};
+        find_.key = {};
         if (layout_->find_panel().visible()) update_find(false);
     }
 }
 
-// F3 / Enter: поиск вне UI; повторные команды выполняются по очереди от новой каретки.
-void EditorApp::find_step(bool forward) {
-    request_find_action(forward ? DocumentSearch::Mode::kNext : DocumentSearch::Mode::kPrevious);
+void EditorApp::update_find_status(std::string_view suffix) {
+    ui::FindPanel& panel = layout_->find_panel();
+    const ui::EditorController* target = find_target();
+    if (find_.pending) { panel.set_status("Searching...", false); return; }
+    if (find_.error) { panel.set_status(*find_.error, true); return; }
+    if (find_.matches.empty()) {
+        panel.set_status(panel.query().pattern.empty() ? "" : "No results",
+                         !panel.query().pattern.empty());
+        return;
+    }
+    const std::string total =
+        std::format("{}{}", find_.matches.size(), find_.truncated ? "+" : "");
+    std::string text = std::format("{} matches", total);
+    if (target) {
+        const Selection& s = target->selections().primary();
+        const auto it = std::ranges::find(find_.matches, TextRange{s.start(), s.end()});
+        if (it != find_.matches.end())
+            text = std::format("{} of {}", (it - find_.matches.begin()) + 1, total);
+    }
+    panel.set_status(text + std::string(suffix), false);
 }
 
 bool EditorApp::continue_find_actions() {
-    if (queued_find_actions_.empty()) return false;
-    auto action = std::move(queued_find_actions_.front());
-    queued_find_actions_.erase(queued_find_actions_.begin());
+    if (find_.actions.empty()) return false;
+    auto action = std::move(find_.actions.front());
+    find_.actions.pop_front();
     if (action.replacement &&
         *action.replacement != layout_->find_panel().text(ui::FindPanel::Field::kReplace)) {
-        queued_find_actions_.clear();
+        find_.actions.clear();
         return false;
     }
     start_document_search(action.mode);
@@ -265,7 +268,7 @@ void EditorApp::request_find_action(DocumentSearch::Mode mode) {
         return;
     }
     const auto* buffer = active_buffer();
-    const FindCache key{
+    const FindSession::Key key{
         .editor = target,
         .buffer = buffer ? buffer->id() : 0,
         .version = target->document().version(),
@@ -273,41 +276,33 @@ void EditorApp::request_find_action(DocumentSearch::Mode mode) {
     };
     std::optional<std::string> replacement;
     if (replace) replacement = layout_->find_panel().text(ui::FindPanel::Field::kReplace);
-    if (replacement && std::ranges::any_of(queued_find_actions_, [&](const auto& action) {
+    if (replacement && std::ranges::any_of(find_.actions, [&](const auto& action) {
             return action.replacement && action.replacement != replacement;
         }))
-        queued_find_actions_.clear();
-    if (pending_find_ && pending_find_->key == key &&
-        (!pending_find_->replacement || *pending_find_->replacement == layout_->find_panel().text(ui::FindPanel::Field::kReplace)) &&
-        (pending_find_->mode == DocumentSearch::Mode::kNext ||
-         pending_find_->mode == DocumentSearch::Mode::kPrevious ||
-         pending_find_->mode == DocumentSearch::Mode::kReplaceNext ||
-         (pending_find_->mode == DocumentSearch::Mode::kHighlights &&
-          pending_find_->move_selection)) &&
-        pending_find_->source == target->selections() &&
+        find_.actions.clear();
+    if (find_.pending && find_.pending->key == key &&
+        (!find_.pending->replacement || *find_.pending->replacement == layout_->find_panel().text(ui::FindPanel::Field::kReplace)) &&
+        (find_.pending->mode == DocumentSearch::Mode::kNext ||
+         find_.pending->mode == DocumentSearch::Mode::kPrevious ||
+         find_.pending->mode == DocumentSearch::Mode::kReplaceNext ||
+         (find_.pending->mode == DocumentSearch::Mode::kHighlights &&
+          find_.pending->move_selection)) &&
+        find_.pending->source == target->selections() &&
         mode != DocumentSearch::Mode::kReplaceAll) {
-        queued_find_actions_.push_back({mode, std::move(replacement)});
+        find_.actions.push_back({mode, std::move(replacement)});
         return;
     }
-    queued_find_actions_.clear();
+    find_.actions.clear();
     start_document_search(mode);
 }
 
 // Alt+Enter: совпадения превращаются в мультикурсоры после проверки исходной версии.
 void EditorApp::find_all() {
-    queued_find_actions_.clear();
+    find_.actions.clear();
     start_document_search(DocumentSearch::Mode::kSelections);
 }
 
-// Построение плана — в работнике; применение после проверки версии — одна транзакция UI.
-void EditorApp::replace_next() {
-    request_find_action(DocumentSearch::Mode::kReplaceNext);
-}
-void EditorApp::replace_all() {
-    request_find_action(DocumentSearch::Mode::kReplaceAll);
-}
-
-void EditorApp::apply_find_replacements(const PendingFind& pending,
+void EditorApp::apply_find_replacements(const FindSession::Pending& pending,
                                         const DocumentSearch::Reply& reply) {
     auto* target = find_target();
     if (!target) return;
@@ -319,8 +314,8 @@ void EditorApp::apply_find_replacements(const PendingFind& pending,
                                                 reply.edits.front())
                    : apply_replacements(*target->document_ptr(), selections, reply.edits);
         if (!status) {
-            find_error_ = status.error().message;
-            queued_find_actions_.clear();
+            find_.error = status.error().message;
+            find_.actions.clear();
             update_find_status();
             return;
         }
@@ -331,8 +326,8 @@ void EditorApp::apply_find_replacements(const PendingFind& pending,
     } else {
         set_status(std::format("Replaced {} occurrences (one undo step)", reply.edits.size()),
                    false);
-        queued_find_actions_.clear();
-        find_cache_ = {};
+        find_.actions.clear();
+        find_.key = {};
         update_find(false);
     }
 }
@@ -341,11 +336,11 @@ void EditorApp::register_find_commands() {
     add_command("find.show", [this] { show_find(ui::FindMode::kFind); });
     add_command("find.show_replace", [this] { show_find(ui::FindMode::kReplace); });
     add_command("find.show_in_files", [this] { show_find(ui::FindMode::kFindInFiles); });
-    add_command("find.next", [this] { find_step(true); });
-    add_command("find.previous", [this] { find_step(false); });
+    add_command("find.next", [this] { request_find_action(DocumentSearch::Mode::kNext); });
+    add_command("find.previous", [this] { request_find_action(DocumentSearch::Mode::kPrevious); });
     add_command("find.all", [this] { find_all(); });
-    add_command("find.replace_next", [this] { replace_next(); });
-    add_command("find.replace_all", [this] { replace_all(); });
+    add_command("find.replace_next", [this] { request_find_action(DocumentSearch::Mode::kReplaceNext); });
+    add_command("find.replace_all", [this] { request_find_action(DocumentSearch::Mode::kReplaceAll); });
     add_command("find.run_in_files", [this] { run_find_in_files(); });
     add_command("find.toggle_regex", [this] { layout_->find_panel().toggle_regex(); });
     add_command("find.toggle_case", [this] { layout_->find_panel().toggle_case(); });

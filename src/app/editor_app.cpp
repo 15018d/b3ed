@@ -18,6 +18,7 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
       clipboard_(platform),
       options_(std::move(options)),
       themes_(&themes),
+      find_([p = &platform] { p->wake(); }),
       trace_(trace) {
     theme_ = ui::builtin_color_theme(settings_->get_string("color_theme")).colors;
     icon_theme_ = ui::builtin_icon_theme();
@@ -28,7 +29,6 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
     watcher_ = std::make_unique<platform::FileWatcher>([p = platform_] { p->wake(); });
     index_ = std::make_unique<FileIndex>([p = platform_] { p->wake(); });
     search_ = std::make_unique<ProjectSearch>([p = platform_] { p->wake(); });
-    document_search_ = std::make_unique<DocumentSearch>([p = platform_] { p->wake(); });
     syntax_ = std::make_unique<syntax::SyntaxService>([p = platform_] { p->wake(); });
     git_ = std::make_unique<git::GitService>([p = platform_] { p->wake(); });
     plugins_ = std::make_unique<plugins::Service>([p = platform_] { p->wake(); });
