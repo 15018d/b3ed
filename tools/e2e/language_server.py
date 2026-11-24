@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 The b3ed Authors
-"""Управляемый LSP: журнал языков документов и одно дополнение для TS/TSX."""
+"""Управляемый LSP: журнал языков документов и управляемое дополнение."""
 import json
 import sys
 

@@ -16,8 +16,7 @@ GUI — [cmake/DependenciesGui.cmake](../cmake/DependenciesGui.cmake) (толь�
 | [FreeType](https://freetype.org) | 2.15.0 | FTL (BSD-подобная) / GPLv2 | `b3ed_render`: растеризация глифов | архив + SHA-256; подпись GPG проверена |
 | [HarfBuzz](https://github.com/harfbuzz/harfbuzz) | 14.6.0 | MIT | `b3ed_render`: шейпинг текста | архив + SHA-256 (релизы не подписываются) |
 | [tree-sitter](https://github.com/tree-sitter/tree-sitter) (рантайм) | 0.25.10 + локальный ref_count-патч | MIT | `b3ed_syntax`: разбор для подсветки | архив тега + SHA-256, исправленная копия при конфигурации |
-| [tree-sitter TypeScript/TSX](https://github.com/tree-sitter/tree-sitter-typescript/releases/tag/v0.23.2) | 0.23.2 | MIT | `b3ed_syntax`: парсеры TS и TSX, запросы типов поверх JS/JSX | один архив тега + SHA-256; GPG-подпись коммита проверена |
-| Грамматики tree-sitter: [C](https://github.com/tree-sitter/tree-sitter-c) 0.24.1, [C++](https://github.com/tree-sitter/tree-sitter-cpp) 0.23.4, [Python](https://github.com/tree-sitter/tree-sitter-python) 0.23.6, [JavaScript](https://github.com/tree-sitter/tree-sitter-javascript) 0.23.1, [JSON](https://github.com/tree-sitter/tree-sitter-json) 0.24.8, [Rust](https://github.com/tree-sitter/tree-sitter-rust) 0.24.0, [Bash](https://github.com/tree-sitter/tree-sitter-bash) 0.23.3, [Go](https://github.com/tree-sitter/tree-sitter-go) 0.23.4 | см. слева | MIT | `b3ed_syntax`: парсеры и запросы `queries/highlights.scm` | архивы тегов + SHA-256 |
+| Грамматики tree-sitter: [C](https://github.com/tree-sitter/tree-sitter-c) 0.24.1, [C++](https://github.com/tree-sitter/tree-sitter-cpp) 0.23.4, [Python](https://github.com/tree-sitter/tree-sitter-python) 0.23.6, [JSON](https://github.com/tree-sitter/tree-sitter-json) 0.24.8, [Bash](https://github.com/tree-sitter/tree-sitter-bash) 0.23.3, [Go](https://github.com/tree-sitter/tree-sitter-go) 0.23.4 | см. слева | MIT | `b3ed_syntax`: парсеры и запросы `queries/highlights.scm` | архивы тегов + SHA-256 |
 | [libvterm](https://www.leonerd.org.uk/code/libvterm/) | 0.3.3 + локальный bounds-патч | MIT | `b3ed_terminal`: VT-парсер и экран | официальный архив + SHA-256, исправленная копия parser.c при конфигурации |
 | [Lua](https://www.lua.org/ftp/) | 5.4.9 | MIT | `b3ed_plugins`: отдельная VM на процесс плагина, ограниченные стандартные библиотеки | официальный архив + опубликованный SHA-256 `2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6` |
 | [Font Awesome Free Solid](https://github.com/FortAwesome/Font-Awesome/tree/6.7.2) | 6.7.2 | SIL OFL 1.1 (TTF) | `b3ed_ui`: встроенные значки дерева, общий атлас глифов | оригинальный TTF в `resources/fonts`, SHA-256 при конфигурации |
@@ -48,10 +47,6 @@ tree-sitter, Lua (`docs/LUA-LICENSE.txt`), libvterm (`docs/LIBVTERM-LICENSE.txt`
 | curl-8.23.0 | Daniel Stenberg, `27ED EAF2 2F3A BCEB 50DB 9A12 5CC9 08FD B71E 12C2` | ключ указан в [официальной инструкции проверки](https://curl.se/docs/verify.html); подпись архива проверена |
 | lua-5.4.9 | — | официальный HTTPS-архив lua.org и опубликованный на странице загрузки SHA-256; отдельная подпись архива не опубликована |
 | tree-sitter и грамматики | — | релизы не подписываются; архивы тегов GitHub (стабильны) + фиксированный SHA-256 |
-| tree-sitter-typescript 0.23.2 | Amaan Qureshi, `FCC1 3F47 A690 0D64 239F F13B E678 90AD C422 7273` | подпись коммита `f975a621f4e7f532fe322e13c4f79495e0a7b2e7`, на который указывает тег, проверена GPG; ключ опубликован в [профиле сопровождающего](https://github.com/amaanq.gpg) |
-
-У архива TypeScript/TSX нет отдельной подписи: SHA-256 закрепляет скачанный архив,
-GPG-проверка относится к коммиту тега, а не к байтам архива.
 
 ## Как обновить зависимость
 

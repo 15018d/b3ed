@@ -162,11 +162,17 @@ TEST_CASE("packages: registry package limit rejects the whole addition") {
 }
 TEST_CASE("packages: built-in syntax and LSP metadata share one registry") {
     const auto& registry = builtin_registry();
-    CHECK(registry.packages().size() == 7);
-    REQUIRE(registry.package("b3ed.typescript"));
-    CHECK(registry.package("b3ed.typescript")->languages.size() == 3);
-    REQUIRE(registry.language("tsx"));
-    CHECK(registry.language("tsx")->scope == "source.tsx");
+    CHECK(registry.packages().size() == 5);
+    REQUIRE(registry.package("b3ed.c-cpp"));
+    CHECK(registry.package("b3ed.c-cpp")->languages.size() == 2);
+    REQUIRE(registry.language("cpp"));
+    CHECK(registry.language("cpp")->scope == "source.c++");
+    CHECK_FALSE(registry.package("b3ed.rust"));
+    CHECK_FALSE(registry.package("b3ed.typescript"));
+    for (const auto language : {"rust", "javascript", "typescript", "tsx"}) {
+        CHECK_FALSE(registry.language(language));
+        CHECK_FALSE(lsp::server_for(lsp::builtin_servers(), language));
+    }
     for (const auto& server : lsp::builtin_servers()) {
         const auto* description = registry.server(server.name);
         REQUIRE(description);
@@ -175,12 +181,12 @@ TEST_CASE("packages: built-in syntax and LSP metadata share one registry") {
         CHECK(server.language_ids == description->language_ids);
     }
     // Пользовательские пересечения languages сохраняют прежний порядок выбора сервера.
-    const auto config = json::parse(R"({"rust-analyzer":{"languages":["rust","typescript"]}})");
+    const auto config = json::parse(R"({"pyright":{"languages":["python","go"]}})");
     REQUIRE(config);
     std::vector<std::string> diagnostics;
     const auto servers = lsp::configured_servers(*config, diagnostics);
-    REQUIRE(lsp::server_for(servers, "typescript"));
-    CHECK(lsp::server_for(servers, "typescript")->name == "rust-analyzer");
+    REQUIRE(lsp::server_for(servers, "go"));
+    CHECK(lsp::server_for(servers, "go")->name == "pyright");
 }
 
 TEST_CASE("packages: aggregate language, server and source limits are transactional") {

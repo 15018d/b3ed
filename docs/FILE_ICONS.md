@@ -26,12 +26,12 @@ Preferences > File Icon Theme выбирает **b3ed File Icons**, **None** и�
     "name": "My file icons",
     "base": "builtin",
     "icons": {
-        "typescript": { "builtin": "source", "color": "#3178C6" },
+        "python": { "builtin": "source", "color": "#3776AB" },
         "cmake": { "builtin": "config", "color": "icon_config" },
         "document": { "color": "icon_document" }
     },
     "file_names": { "CMakeLists.txt": "cmake" },
-    "extensions": { "ts": "typescript", "test.ts": "source", "cpp": null },
+    "extensions": { "py": "python", "test.py": "source", "cpp": null },
     "folder_names": { "src": "source" },
     "file": "file",
     "folder": "folder",

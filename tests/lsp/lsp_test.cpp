@@ -119,27 +119,25 @@ TEST_CASE("lsp: server configuration") {
     CHECK(find_root(*server_for(servers, "zig"), file, std::nullopt) == file.parent_path());
 }
 
-TEST_CASE("lsp: TypeScript and TSX share a server with distinct protocol language ids") {
+TEST_CASE("lsp: C and C++ share a server and honor command overrides") {
     std::vector<std::string> diagnostics;
-    const auto config = json::parse(R"({"typescript-language-server":{"command":["custom-ts-server","--stdio"]}})");
+    const auto config = json::parse(R"({"clangd":{"command":["custom-c-server","--stdio"]}})");
     REQUIRE(config);
     const auto servers = configured_servers(*config, diagnostics);
     CHECK(diagnostics.empty());
-    const auto* ts = server_for(servers, "typescript");
-    const auto* tsx = server_for(servers, "tsx");
-    REQUIRE(ts);
-    REQUIRE(tsx);
-    CHECK(ts == tsx);
-    CHECK(ts == server_for(servers, "javascript"));
-    CHECK(ts->command == std::vector<std::string>{"custom-ts-server", "--stdio"});
-    CHECK(lsp_language_id(*ts, "typescript") == "typescript");
-    CHECK(lsp_language_id(*tsx, "tsx") == "typescriptreact");
-    CHECK(lsp_language_id(*ts, "javascript") == "javascript");
-    const auto disabled = json::parse(R"({"typescript-language-server":false})");
+    const auto* c = server_for(servers, "c");
+    const auto* cpp = server_for(servers, "cpp");
+    REQUIRE(c);
+    REQUIRE(cpp);
+    CHECK(c == cpp);
+    CHECK(c->command == std::vector<std::string>{"custom-c-server", "--stdio"});
+    CHECK(lsp_language_id(*c, "c") == "c");
+    CHECK(lsp_language_id(*cpp, "cpp") == "cpp");
+    const auto disabled = json::parse(R"({"clangd":false})");
     REQUIRE(disabled);
     const auto remaining = configured_servers(*disabled, diagnostics);
-    CHECK_FALSE(server_for(remaining, "typescript"));
-    CHECK_FALSE(server_for(remaining, "tsx"));
+    CHECK_FALSE(server_for(remaining, "c"));
+    CHECK_FALSE(server_for(remaining, "cpp"));
 }
 
 namespace {

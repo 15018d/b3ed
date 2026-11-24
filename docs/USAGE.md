@@ -108,12 +108,9 @@ Preferences > Menu открывает `menu.json`. Пункты с тем же `
 
 ### Подсветка синтаксиса
 
-Tree-sitter разбирает в фоне C, C++, Python, JavaScript, TypeScript, TSX, JSON,
-Rust, Bash и Go. Язык определяется по расширению, имени или shebang;
+Tree-sitter разбирает в фоне C, C++, Python, JSON, Bash и Go. Язык определяется по расширению, имени или shebang;
 View > Set Syntax выбирает его вручную. Своё правило: `"file_associations": {"*.h": "cpp"}`.
 
-TypeScript: `.ts`, `.mts`, `.cts`, включая `types.d.ts`; TSX: `.tsx` с JSX.
-Id настроек — `typescript`/`tsx`, селекторы — `source.ts`/`source.tsx`.
 Пользовательские языки подключаются через плагины на встроенных грамматиках;
 формат — [LANGUAGE_PACKAGES.md](LANGUAGE_PACKAGES.md).
 
@@ -166,8 +163,8 @@ LSP и плагины. После повторного открытия файл
 
 ### Комментарии строк и сниппеты
 
-Ctrl+/ добавляет/снимает комментарий после отступа: `//` для C/C++, JS/TS/TSX,
-Rust, Go; `#` для Python/Shell. Выделения и мультикурсоры обрабатываются одним Undo,
+Ctrl+/ добавляет/снимает комментарий после отступа: `//` для C/C++ и Go,
+`#` для Python/Shell. Выделения и мультикурсоры обрабатываются одним Undo,
 конечная пустая строка диапазона не включается. JSON/plain не имеют маркера;
 блочных комментариев пока нет.
 
@@ -219,10 +216,8 @@ Inotify обновляет дерево и открытые файлы. Чист
 
 ## Языковые серверы (LSP)
 
-Установите нужный сервер в `PATH`: clangd, pyright, rust-analyzer, gopls,
-bash-language-server, typescript-language-server или vscode-json-language-server.
-Редактор запускает его с первым файлом языка. Для JS/TS/TSX также нужен TypeScript;
-TSX использует `languageId: "typescriptreact"` в общем сервере проекта.
+Установите нужный сервер в `PATH`: clangd, pyright, gopls, bash-language-server
+или vscode-json-language-server. Редактор запускает его с первым файлом языка.
 
 | Действие | Клавиши |
 |---|---|

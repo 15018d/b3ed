@@ -155,7 +155,7 @@ const SettingsSchema& builtin_schema() {
         s.add({.key = "lsp",
                .default_value = true,
                .description = "Start language servers for diagnostics, go to definition and hover — built-in ones\n"
-                              "(clangd, pyright, rust-analyzer, gopls, ...) when they are installed (found in PATH)."});
+                              "(clangd, pyright, gopls, ...) when they are installed (found in PATH)."});
         s.add({.key = "auto_complete",
                .default_value = true,
                .description = "Show completions from the language server while typing (Ctrl+Space always shows them)."});

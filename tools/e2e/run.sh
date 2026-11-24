@@ -465,7 +465,6 @@ bash "$HERE/terminal.sh" "$B3ED" || failed=1
 bash "$HERE/themes.sh" "$B3ED" || failed=1
 bash "$HERE/file_icons.sh" "$B3ED" || failed=1
 bash "$HERE/icon_fonts.sh" "$B3ED" || failed=1
-bash "$HERE/typescript.sh" "$B3ED" || failed=1
 bash "$HERE/plugins.sh" "$B3ED" || failed=1
 bash "$HERE/plugin_resources.sh" "$B3ED" || failed=1
 bash "$HERE/plugin_languages.sh" "$B3ED" || failed=1

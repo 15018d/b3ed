@@ -29,7 +29,7 @@ cat > "$PACK/plugin.json" <<'JSON'
 {"api_version":1,"id":"language_demo","name":"Language Demo",
  "contributes":{"language_packages":[{"id":"dsl","name":"Demo DSL","path":"language/package.json"}]}}
 JSON
-python3 - "$CFG" "$WORK" "$HERE/typescript_server.py" <<'PY'
+python3 - "$CFG" "$WORK" "$HERE/language_server.py" <<'PY'
 import json,pathlib,sys
 cfg,work=map(pathlib.Path,sys.argv[1:3])
 source={'schema_version':1,'id':'demo.language','name':'Demo Language','languages':[
@@ -86,7 +86,7 @@ PY
     keys F5 sleep:1
 }
 no_server() {
-    python3 - "$LIVE_PID" "$HERE/typescript_server.py" <<'PY'
+    python3 - "$LIVE_PID" "$HERE/language_server.py" <<'PY'
 import pathlib,sys
 for task in pathlib.Path(f'/proc/{sys.argv[1]}/task').iterdir():
     for pid in (task/'children').read_text().split():
