@@ -102,10 +102,11 @@ Result<LanguageDefinition> language(const json::Value& value) {
     auto indentation = IndentSyntax::None;
     if (const auto* rule = object->find("indentation")) {
         const auto* rule_name = rule->as_string();
-        if (!rule_name || (*rule_name != "none" && *rule_name != "c_cpp" && *rule_name != "python"))
-            return Error{0, "indentation must be none, c_cpp or python"};
+        if (!rule_name || (*rule_name != "none" && *rule_name != "c_cpp" && *rule_name != "python" && *rule_name != "markdown"))
+            return Error{0, "indentation must be none, c_cpp, python or markdown"};
         if (*rule_name == "c_cpp") indentation = IndentSyntax::Cpp;
         if (*rule_name == "python") indentation = IndentSyntax::Python;
+        if (*rule_name == "markdown") indentation = IndentSyntax::Markdown;
     }
     return LanguageDefinition{std::move(*id), std::move(*name), std::move(*scope), std::move(*extensions),
         std::move(*filenames), std::move(*interpreters), std::move(*grammar), std::move(*highlights), std::move(line_comment), indentation,};

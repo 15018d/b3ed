@@ -37,6 +37,7 @@ struct Candidate {
     std::uint32_t end;
     std::uint32_t pattern;
     Style style;
+    std::size_t layer = 0;
 };
 
 }  // namespace
@@ -53,6 +54,7 @@ struct SyntaxService::Job {
     bool queued = false;
     // Готовый результат (под mutex):
     TSTree* ready = nullptr;
+    std::vector<EmbeddedTree> ready_embedded;
     std::uint64_t ready_version = 0;
     std::condition_variable ready_cv;  // для wait_ready
     // Отмена текущего разбора: пришла новая правка или документ закрыт.
@@ -140,8 +142,17 @@ void SyntaxService::run(const std::stop_token& stop) {
         }
         if (job->tree) ts_tree_delete(job->tree);
         job->tree = parsed;
+        std::vector<EmbeddedTree> embedded;
+        if (job->language->spec().package == "b3ed.markdown" && job->language->spec().id == "markdown") {
+            auto parsed_embedded = parse_markdown_embeddings(parsed, *text, [&] {
+                return job->newer.load(std::memory_order_relaxed) || job->closed.load(std::memory_order_relaxed) || stop.stop_requested();
+            });
+            if (!parsed_embedded) continue;
+            embedded = std::move(*parsed_embedded);
+        }
         {
             const std::scoped_lock lock(job->mutex);
+            job->ready_embedded = std::move(embedded);
             if (job->ready) ts_tree_delete(job->ready);
             job->ready = ts_tree_copy(parsed);
             job->ready_version = version;
@@ -186,16 +197,19 @@ void Highlighter::enqueue(const TextSnapshot& text) {
 void Highlighter::on_change(const DocumentChange& c) {
     ++version_;
     if (!c.changes.empty()) {
-        // Пакет изменений идёт по возрастанию, каждое — в координатах после предыдущих:
-        // объединяем в одну правку [начало первого, конец последнего).
-        const TextChange& first = c.changes.front();
-        const TextChange& last = c.changes.back();
-        long long delta = 0;
-        for (const TextChange& ch : c.changes)
-            delta += static_cast<long long>(ch.new_length) - static_cast<long long>(ch.old_length);
-        const std::size_t start = first.offset;
-        const std::size_t new_end = last.offset + last.new_length;
-        const auto old_end = static_cast<std::size_t>(static_cast<long long>(new_end) - delta);
+        // Изменения последовательны, но не обязаны идти слева направо: Document::apply
+        // уведомляет справа налево, Undo разворачивает порядок, история склеивает пакеты.
+        // Переносим конец уже охваченного диапазона через каждую следующую правку.
+        const auto& first = c.changes.front();
+        auto start = first.offset;
+        auto old_end = first.offset + first.old_length;
+        auto new_end = first.offset + first.new_length;
+        for (const auto& change : c.changes.subspan(1)) {
+            const auto removed_end = change.offset + change.old_length;
+            if (removed_end > new_end) old_end += removed_end - new_end;
+            new_end = std::max(new_end, removed_end) - change.old_length + change.new_length;
+            start = std::min(start, change.offset);
+        }
         TSInputEdit e{};
         e.start_byte = static_cast<std::uint32_t>(start);
         e.old_end_byte = static_cast<std::uint32_t>(old_end);
@@ -203,6 +217,7 @@ void Highlighter::on_change(const DocumentChange& c) {
         e.start_point = point_at(c.before, start);
         e.old_end_point = point_at(c.before, old_end);
         e.new_end_point = point_at(c.after, new_end);
+        for (const auto& child : embedded_) ts_tree_edit(child.tree, &e);
         if (tree_) ts_tree_edit(tree_, &e);  // подсветка сдвигается сразу, до нового разбора
         const std::scoped_lock lock(job_->mutex);
         job_->edits.push_back(e);
@@ -226,9 +241,11 @@ bool Highlighter::poll() {
         if (job_->ready_version != version_) {
             // После этого разбора были правки — ждём следующего (он уже в очереди).
             ts_tree_delete(std::exchange(job_->ready, nullptr));
+            job_->ready_embedded.clear();
             return false;
         }
         fresh = std::exchange(job_->ready, nullptr);
+        embedded_ = std::move(job_->ready_embedded);
     }
     if (tree_) ts_tree_delete(tree_);
     tree_ = fresh;
@@ -242,35 +259,44 @@ void Highlighter::styles(const TextSnapshot& text, std::size_t start, std::size_
     if (!tree_ || !query || end <= start) return;
     end = std::min({end, text.size(), start + kMaxPaintRange});
 
-    ts_query_cursor_set_byte_range(cursor_, static_cast<std::uint32_t>(start), static_cast<std::uint32_t>(end));
-    const auto root = ts_tree_root_node(tree_);
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(4);
-    const TSQueryCursorOptions options{
-        .payload = &deadline,
-        .progress_callback = [](TSQueryCursorState* state) {
-            return std::chrono::steady_clock::now() >= *static_cast<const std::chrono::steady_clock::time_point*>(state->payload);
-        },
-    };
-    if (bounded_query_) ts_query_cursor_exec_with_options(cursor_, query, root, &options);
-    else ts_query_cursor_exec(cursor_, query, root);
     std::vector<Candidate> found;
-    TSQueryMatch match;
-    while (ts_query_cursor_next_match(cursor_, &match)) {
-        if (bounded_query_ && (found.size() >= 8192 || std::chrono::steady_clock::now() >= deadline)) break;
-        if (!language_->predicates_hold(match, text)) continue;
-        for (std::uint16_t i = 0; i < match.capture_count; ++i) {
-            if (bounded_query_ && found.size() >= 8192) break;
-            const auto style = language_->capture_style(match.captures[i].index);
-            if (!style) continue;
-            const TSNode n = match.captures[i].node;
-            found.push_back({ts_node_start_byte(n), ts_node_end_byte(n), match.pattern_index, *style});
+    const auto collect = [&](const Language& language, const TSTree* tree, std::size_t layer) {
+        if (!language.query()) return;
+        ts_query_cursor_set_byte_range(cursor_, static_cast<std::uint32_t>(start), static_cast<std::uint32_t>(end));
+        const auto root = ts_tree_root_node(tree);
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(4);
+        const TSQueryCursorOptions options{
+            .payload = &deadline,
+            .progress_callback = [](TSQueryCursorState* state) {
+                return std::chrono::steady_clock::now() >= *static_cast<const std::chrono::steady_clock::time_point*>(state->payload);
+            },
+        };
+        if (bounded_query_) ts_query_cursor_exec_with_options(cursor_, language.query(), root, &options);
+        else ts_query_cursor_exec(cursor_, language.query(), root);
+        TSQueryMatch match;
+        while (ts_query_cursor_next_match(cursor_, &match)) {
+            if (bounded_query_ && (found.size() >= 8192 || std::chrono::steady_clock::now() >= deadline)) break;
+            if (!language.predicates_hold(match, text)) continue;
+            for (std::uint16_t i = 0; i < match.capture_count; ++i) {
+                if (bounded_query_ && found.size() >= 8192) break;
+                const auto style = language.capture_style(match.captures[i].index);
+                if (!style) continue;
+                const auto node = match.captures[i].node;
+                found.push_back({ts_node_start_byte(node), ts_node_end_byte(node), match.pattern_index, *style, layer});
+            }
         }
+        if (bounded_query_) ts_query_cursor_exec(cursor_, language.query(), root);
+    };
+    collect(*language_, tree_, 0);
+    for (const auto& child : embedded_) {
+        const auto root = ts_tree_root_node(child.tree);
+        if (ts_node_end_byte(root) > start && ts_node_start_byte(root) < end) collect(*child.language, child.tree, 1);
     }
-    if (bounded_query_) ts_query_cursor_exec(cursor_, query, root);  // снять указатель на локальные options
     // Для одного узла главнее шаблон, что ПОЗЖЕ в запросе: запросы грамматик начинаются
     // с общих правил ((identifier) @variable) и уточняют их ниже (@constant, @function);
     // так же склеиваются файлы (C, затем C++). Вложенный узел перекрывает объемлющий.
     std::ranges::sort(found, [](const Candidate& a, const Candidate& b) {
+        if (a.layer != b.layer) return a.layer < b.layer;
         if (a.start != b.start) return a.start < b.start;
         if (a.end != b.end) return a.end > b.end;
         return a.pattern > b.pattern;
@@ -278,7 +304,7 @@ void Highlighter::styles(const TextSnapshot& text, std::size_t start, std::size_
     paint_.assign(end - start, static_cast<std::uint8_t>(Style::kDefault));
     for (std::size_t i = 0; i < found.size(); ++i) {
         const Candidate& c = found[i];
-        if (i > 0 && found[i - 1].start == c.start && found[i - 1].end == c.end) continue;  // тот же узел
+        if (i > 0 && found[i - 1].layer == c.layer && found[i - 1].start == c.start && found[i - 1].end == c.end) continue;  // тот же узел
         const std::size_t a = std::max<std::size_t>(c.start, start);
         const std::size_t b = std::min<std::size_t>(c.end, end);
         if (a >= b) continue;

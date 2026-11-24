@@ -19,11 +19,12 @@ constexpr std::size_t kMaxCachedLines = 16384;
 }  // namespace
 
 void FontMeasurer::set_fonts(render::FontSet& fonts) {
+    ++revision_;
     fonts_ = &fonts;
     cache_.clear();
 }
 
-void FontMeasurer::set_tab_width(int tab_width) { tab_width_ = tab_width; }  // кеш различает ширину таба
+void FontMeasurer::set_tab_width(int tab_width) { if (tab_width_ != tab_width) ++revision_; tab_width_ = tab_width; }  // кеш различает ширину таба
 
 const LineLayout& FontMeasurer::layout(std::string_view line, int tab_width) {
     // Ширина таба — в ключе, только если в строке есть таб: ключ такой строки начинается

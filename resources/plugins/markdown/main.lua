@@ -15,7 +15,7 @@ end
 local function preview(ctx, show)
     if not ctx.text then return end
     api.start_task({id = "preview"}, function(original)
-        return markdown.parse(original.text)
+        return markdown.cached(original)
     end, function(original, result)
         if not result.ok then api.status("Preview failed: " .. result.error:sub(1, 512)); return end
         local view = result.value
@@ -39,6 +39,7 @@ api.on("document_changed", function(ctx)
     if opened[ctx.buffer] and is_markdown(ctx) then preview(ctx, false) end
 end)
 api.on("document_closed", function(ctx)
+    markdown.forget(ctx.buffer)
     if not opened[ctx.buffer] then return end
     opened[ctx.buffer] = nil
     api.cancel_task("preview")
@@ -46,7 +47,7 @@ api.on("document_closed", function(ctx)
 end)
 api.register_command("outline", function(ctx)
     if not readable(ctx) then return end
-    api.start_task({id = "outline"}, function(original) return markdown.parse(original.text).navigation end,
+    api.start_task({id = "outline"}, function(original) return markdown.cached(original).navigation end,
         function(_, result)
             if not result.ok then api.status("Outline failed"); return end
             local items, ranges = api.json.array(), {}
@@ -75,6 +76,9 @@ local function wrap(ctx, left, right)
     if #edits > 128 then api.status("Select at most 128 ranges"); return end
     api.edit(edits)
 end
+api.register_command("toggle_task", function(ctx)
+    if readable(ctx) and not ctx.read_only then api.run_command("editor.toggle_markdown_task") end
+end)
 api.register_command("bold", function(ctx) wrap(ctx, "**", "**") end)
 api.register_command("italic", function(ctx) wrap(ctx, "*", "*") end)
 api.register_command("code", function(ctx) wrap(ctx, "`", "`") end)
@@ -109,7 +113,7 @@ api.on("completion_requested", function(ctx, args)
     api.start_task({id = "completion"}, function(original)
         local items = api.json.array()
         if tag then
-            for _, item in ipairs(markdown.parse(original.text).navigation) do
+            for _, item in ipairs(markdown.cached(original).navigation) do
                 if item.group == "Tags" and item.label:sub(2) ~= prefix then
                     items[#items + 1] = {label = item.label:sub(2), detail = "Document tag", text = item.label:sub(2)}
                 end

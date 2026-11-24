@@ -17,6 +17,16 @@
     X(PluginsFormPrevious, "plugins.form_previous", "Plugin Form: Previous Control")                \
     X(PluginsFormAccept, "plugins.form_accept", "Plugin Form: Activate")                            \
     X(PluginsFormEditor, "plugins.form_editor", "Plugin Form: Back to Editor")                      \
+    X(PluginsViewPrevious, "plugins.view_previous", "Document View: Previous Item") \
+    X(PluginsViewNext, "plugins.view_next", "Document View: Next Item") \
+    X(PluginsViewActivate, "plugins.view_activate", "Document View: Go to Source") \
+    X(PluginsViewFocusNext, "plugins.view_focus_next", "Document View: Switch Focus") \
+    X(PluginsViewPageUp, "plugins.view_page_up", "Document View: Page Up") \
+    X(PluginsViewPageDown, "plugins.view_page_down", "Document View: Page Down") \
+    X(PluginsViewStart, "plugins.view_start", "Document View: Go to Start") \
+    X(PluginsViewEnd, "plugins.view_end", "Document View: Go to End") \
+    X(PluginsViewCopy, "plugins.view_copy", "Document View: Copy") \
+    X(PluginsViewSelectAll, "plugins.view_select_all", "Document View: Select All") \
     /* файлы */                                                                                    \
     X(NewFile, "app.new_file", "New File")                                                         \
     X(OpenFile, "app.open_file", "Open File...")                                                   \
@@ -172,13 +182,13 @@ namespace b3ed::ui {
 // Ключи состояния окна для "context" в кеймапе и "checkbox" в меню (StateContext
 // приложения). Единый список: приложение при старте проверяет, что все заданы, а тесты
 // проверяют встроенные кеймап и меню против него.
-inline constexpr std::array<std::string_view, 24> kAppStateKeys{
+inline constexpr std::array<std::string_view, 25> kAppStateKeys{
     "overlay_visible",      "overlay_name",       "sidebar_visible",      "sidebar_has_focus", "editor_has_focus",
     "folder_open",          "find_panel_visible", "find_panel_has_focus", "find_panel_field",
     "find_panel_mode",      "find_regex",         "find_case_sensitive",  "find_whole_word",
     "view_is_find_results", "completion_visible", "completion_active",    "signature_help_visible",
     "terminal_has_focus",   "terminal_visible",   "navigation_pending",   "formatting_pending",
-    "plugin_panel_visible", "plugin_panel_has_focus", "plugin_form_has_focus",
+    "plugin_panel_visible", "plugin_panel_has_focus", "plugin_form_has_focus", "plugin_document_view_has_focus",
 };
 
 }  // namespace b3ed::ui

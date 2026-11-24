@@ -14,6 +14,7 @@ struct DocumentBlock {
     int level = 1;
     std::vector<DocumentSpan> spans;
     std::optional<SourceRange> source;
+    std::vector<std::vector<DocumentSpan>> cells;
 };
 struct NavigationItem { std::string label; std::string group; SourceRange source; };
 struct DocumentViewSpec { std::vector<DocumentBlock> blocks; std::vector<NavigationItem> navigation; };

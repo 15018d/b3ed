@@ -125,8 +125,13 @@ TEST_CASE("owned process: cancellation sends kill even while its supervising wor
                 return stop.stop_requested();
             }, control);
     });
-    REQUIRE(wait_until([&] { return std::filesystem::exists(marker); }));
-    int child = 0; std::ifstream(marker) >> child; REQUIRE(child > 0);
+    // Создание файла предшествует записи PID. Также нужен реально заблокированный работник.
+    int child = 0;
+    REQUIRE(wait_until([&] {
+        if (checks.load() != 3) return false;
+        std::ifstream stream(marker);
+        return static_cast<bool>(stream >> child) && child > 0;
+    }));
     control->cancel();
     // Работник всё ещё заблокирован в проверке; завершение не зависит от его poll.
     CHECK(checks.load() == 3); CHECK(wait_until([&] { return !running(child); }));

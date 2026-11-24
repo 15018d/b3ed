@@ -256,7 +256,7 @@ std::size_t SyntaxIndent::scan_token(State& state, const TextSnapshot& text,
 
 std::optional<SyntaxIndent::State> SyntaxIndent::context(const TextSnapshot& text,
                                                          std::size_t pos) {
-    if (syntax_ == IndentSyntax::None || pos > text.size()) return std::nullopt;
+    if ((syntax_ == IndentSyntax::None || syntax_ == IndentSyntax::Markdown) || pos > text.size()) return std::nullopt;
     if (checkpoints_.empty()) checkpoint(0, State{});
     const auto beyond = std::ranges::upper_bound(checkpoints_, pos, {}, &Checkpoint::offset);
     const auto& saved = *std::prev(beyond);

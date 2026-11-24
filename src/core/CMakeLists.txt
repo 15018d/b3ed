@@ -13,6 +13,7 @@ add_library(b3ed_core STATIC
   fuzzy.cpp
   grapheme.cpp
   history.cpp
+  markdown_edit.cpp
   indent.cpp
   syntax_indent.cpp
   json.cpp

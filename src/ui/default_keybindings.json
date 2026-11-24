@@ -241,4 +241,20 @@
     { "keys": ["shift+tab"], "command": "plugins.form_previous", "context": [{ "key": "plugin_form_has_focus" }, { "key": "overlay_visible", "operand": false }] },
     { "keys": ["enter"], "command": "plugins.form_accept", "context": [{ "key": "plugin_form_has_focus" }, { "key": "overlay_visible", "operand": false }] },
     { "keys": ["escape"], "command": "plugins.form_editor", "context": [{ "key": "plugin_form_has_focus" }, { "key": "overlay_visible", "operand": false }] },
+
+    // Представления документов: клавиши действуют только при их фокусе.
+    { "keys": ["up"], "command": "plugins.view_previous", "context": [{ "key": "plugin_document_view_has_focus" }, { "key": "overlay_visible", "operand": false }] },
+    { "keys": ["down"], "command": "plugins.view_next", "context": [{ "key": "plugin_document_view_has_focus" }, { "key": "overlay_visible", "operand": false }] },
+    { "keys": ["enter"], "command": "plugins.view_activate", "context": [{ "key": "plugin_document_view_has_focus" }, { "key": "overlay_visible", "operand": false }] },
+    { "keys": ["tab"], "command": "plugins.view_focus_next", "context": [{ "key": "plugin_document_view_has_focus" }, { "key": "overlay_visible", "operand": false }] },
+    { "keys": ["shift+tab"], "command": "plugins.view_focus_next", "context": [{ "key": "plugin_document_view_has_focus" }, { "key": "overlay_visible", "operand": false }] },
+    { "keys": ["pageup"], "command": "plugins.view_page_up", "context": [{ "key": "plugin_document_view_has_focus" }, { "key": "overlay_visible", "operand": false }] },
+    { "keys": ["pagedown"], "command": "plugins.view_page_down", "context": [{ "key": "plugin_document_view_has_focus" }, { "key": "overlay_visible", "operand": false }] },
+    { "keys": ["home"], "command": "plugins.view_start", "context": [{ "key": "plugin_document_view_has_focus" }, { "key": "overlay_visible", "operand": false }] },
+    { "keys": ["end"], "command": "plugins.view_end", "context": [{ "key": "plugin_document_view_has_focus" }, { "key": "overlay_visible", "operand": false }] },
+    { "keys": ["ctrl+home"], "command": "plugins.view_start", "context": [{ "key": "plugin_document_view_has_focus" }, { "key": "overlay_visible", "operand": false }] },
+    { "keys": ["ctrl+end"], "command": "plugins.view_end", "context": [{ "key": "plugin_document_view_has_focus" }, { "key": "overlay_visible", "operand": false }] },
+    { "keys": ["ctrl+c"], "command": "plugins.view_copy", "context": [{ "key": "plugin_document_view_has_focus" }, { "key": "overlay_visible", "operand": false }] },
+    { "keys": ["ctrl+a"], "command": "plugins.view_select_all", "context": [{ "key": "plugin_document_view_has_focus" }, { "key": "overlay_visible", "operand": false }] },
+    { "keys": ["ctrl+enter"], "command": "editor.toggle_markdown_task", "context": [{ "key": "selector", "operand": "text.markdown" }, { "key": "editor_has_focus" }] },
 ]

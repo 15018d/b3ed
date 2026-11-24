@@ -3,19 +3,65 @@
     "id": "markdown",
     "name": "Markdown",
     "entry": "main.lua",
-    "activation_languages": ["markdown"],
-    "activation_extensions": ["md", "markdown", "mdown"],
-    "requires_features": ["ui.document_views", "editor.completions", "tasks", "ui.quick_pick"],
-    "events": ["document_changed", "document_closed", "completion_requested"],
+    "activation_languages": [
+        "markdown"
+    ],
+    "activation_extensions": [
+        "md",
+        "markdown",
+        "mdown"
+    ],
+    "requires_features": [
+        "ui.document_views",
+        "editor.completions",
+        "tasks",
+        "ui.quick_pick"
+    ],
+    "events": [
+        "document_changed",
+        "document_closed",
+        "completion_requested"
+    ],
     "commands": [
-        {"name": "preview", "title": "Open Preview"},
-        {"name": "outline", "title": "Go to Heading or Tag"},
-        {"name": "bold", "title": "Bold"},
-        {"name": "italic", "title": "Emphasis"},
-        {"name": "code", "title": "Inline Code"},
-        {"name": "link", "title": "Insert Link"},
-        {"name": "code_block", "title": "Insert Code Block"},
-        {"name": "task", "title": "Insert Task"},
-        {"name": "table", "title": "Insert Table"}
+        {
+            "name": "preview",
+            "title": "Open Preview"
+        },
+        {
+            "name": "outline",
+            "title": "Go to Heading or Tag"
+        },
+        {
+            "name": "bold",
+            "title": "Bold"
+        },
+        {
+            "name": "italic",
+            "title": "Emphasis"
+        },
+        {
+            "name": "code",
+            "title": "Inline Code"
+        },
+        {
+            "name": "link",
+            "title": "Insert Link"
+        },
+        {
+            "name": "code_block",
+            "title": "Insert Code Block"
+        },
+        {
+            "name": "task",
+            "title": "Insert Task"
+        },
+        {
+            "name": "table",
+            "title": "Insert Table"
+        },
+        {
+            "name": "toggle_task",
+            "title": "Toggle Task"
+        }
     ]
 }

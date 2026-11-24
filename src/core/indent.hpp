@@ -13,7 +13,7 @@
 
 namespace b3ed {
 
-enum class IndentSyntax { None, Cpp, Python };
+enum class IndentSyntax { None, Cpp, Python, Markdown };
 
 struct IndentStyle {
     bool use_tabs = false;

@@ -456,6 +456,7 @@ python3 "$HERE/search_diagnostics.py" "$B3ED" || failed=1
 
 # Управляемый LSP-сервер: дополнение, сниппеты, диапазоны, отмена, подсказки параметров.
 bash "$HERE/completion.sh" "$B3ED" || failed=1
+python3 "$HERE/completion_colors.py" "$B3ED" || failed=1
 bash "$HERE/navigation.sh" "$B3ED" || failed=1
 bash "$HERE/history.sh" "$B3ED" || failed=1
 bash "$HERE/rename.sh" "$B3ED" || failed=1
@@ -472,6 +473,7 @@ bash "$HERE/plugin_ui.sh" "$B3ED" || failed=1
 bash "$HERE/plugin_panels.sh" "$B3ED" || failed=1
 python3 "$HERE/plugin_forms.py" "$B3ED" || failed=1
 python3 "$HERE/markdown.py" "$B3ED" || failed=1
+python3 "$HERE/syntax_languages.py" "$B3ED" || failed=1
 bash "$HERE/plugin_decorations.sh" "$B3ED" || failed=1
 bash "$HERE/plugin_lifecycle.sh" "$B3ED" || failed=1
 bash "$HERE/plugin_waits.sh" "$B3ED" || failed=1

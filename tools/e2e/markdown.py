@@ -30,7 +30,7 @@ def navigation(visible):
                     "700", "80", "120", "180", "2B2D30", "5000"], check=True)
 
 
-scenarios = ["markdown_snippet", "markdown_auto_completion", "markdown_tags", "markdown_preview", "markdown_lifecycle", "completion_escape", "completion_move"]
+scenarios = ["markdown_snippet", "markdown_auto_completion", "markdown_tags", "markdown_edit_lists", "markdown_preview_keyboard", "markdown_preview_copy", "markdown_preview", "markdown_lifecycle", "completion_escape", "completion_move"]
 with tempfile.TemporaryDirectory(prefix="b3ed-markdown-") as temporary:
     root = Path(temporary)
     binary = root / "b3ed"
@@ -54,6 +54,8 @@ with tempfile.TemporaryDirectory(prefix="b3ed-markdown-") as temporary:
             source = "/he"
         elif name == "markdown_auto_completion":
             source = ""
+        elif name == "markdown_edit_lists":
+            source = "- [x] done"
         elif name == "markdown_tags":
             source = "#todo\n#topic\n\n#to"
         elif name.startswith("completion_"):
@@ -100,6 +102,19 @@ end)
                     saved("#todo\n#topic\n\n#todo")
                     keys("ctrl+z")
                     saved(source)
+                elif name == "markdown_edit_lists":
+                    keys("ctrl+End", "Return", "text:Next", "Return", "Return")
+                    saved("- [x] done\n- [ ] Next\n")
+                    keys("ctrl+Home", "ctrl+Return")
+                    saved("- [ ] done\n- [ ] Next\n")
+                    keys("ctrl+z")
+                    saved("- [x] done\n- [ ] Next\n")
+                elif name == "markdown_preview_keyboard":
+                    keys("F6", "sleep:0.8", "drag:1000,650,1000,650", "Tab", "Down", "Return", "text:Keyboard")
+                    saved(source.replace("## Second", "Keyboard"))
+                elif name == "markdown_preview_copy":
+                    keys("F6", "sleep:0.8", "drag:1000,650,1000,650", "ctrl+a", "ctrl+c", "ctrl+1", "ctrl+End", "ctrl+v")
+                    saved(source + "First\n\nText bold with code.\n\nSecond\n\n#todo\n\n")
                 elif name == "markdown_preview":
                     keys("F6", "sleep:0.8")
                     navigation(True)

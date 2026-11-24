@@ -13,6 +13,9 @@ const TSLanguage* tree_sitter_python();
 const TSLanguage* tree_sitter_json();
 const TSLanguage* tree_sitter_bash();
 const TSLanguage* tree_sitter_go();
+const TSLanguage* tree_sitter_make();
+const TSLanguage* tree_sitter_markdown();
+const TSLanguage* tree_sitter_markdown_inline();
 }
 namespace b3ed::embedded {
 extern const std::string_view query_c_highlights;
@@ -21,6 +24,9 @@ extern const std::string_view query_python_highlights;
 extern const std::string_view query_json_highlights;
 extern const std::string_view query_bash_highlights;
 extern const std::string_view query_go_highlights;
+extern const std::string_view query_make_highlights;
+extern const std::string_view query_markdown_highlights;
+extern const std::string_view query_markdown_inline_highlights;
 }
 namespace b3ed::syntax {
 namespace {
@@ -29,11 +35,14 @@ struct Grammar {
     std::string_view resource;
     GrammarFactory factory;
 };
-constexpr std::array<Grammar, 6> kGrammars{{
+constexpr std::array<Grammar, 9> kGrammars{{
     {"b3ed.c-cpp", "c", tree_sitter_c}, {"b3ed.c-cpp", "cpp", tree_sitter_cpp},
     {"b3ed.python", "python", tree_sitter_python},
     {"b3ed.json", "json", tree_sitter_json},
     {"b3ed.bash", "bash", tree_sitter_bash}, {"b3ed.go", "go", tree_sitter_go},
+    {"b3ed.make", "make", tree_sitter_make},
+    {"b3ed.markdown", "markdown", tree_sitter_markdown},
+    {"b3ed.markdown", "markdown_inline", tree_sitter_markdown_inline},
 },};
 struct Query {
     std::string_view package;
@@ -41,13 +50,16 @@ struct Query {
     const std::string_view* text;
 };
 using namespace b3ed::embedded;
-constexpr std::array<Query, 6> kQueries{{
+constexpr std::array<Query, 9> kQueries{{
     {"b3ed.c-cpp", "queries/c.scm", &query_c_highlights},
     {"b3ed.c-cpp", "queries/cpp.scm", &query_cpp_highlights},
     {"b3ed.python", "queries/python.scm", &query_python_highlights},
     {"b3ed.json", "queries/json.scm", &query_json_highlights},
     {"b3ed.bash", "queries/bash.scm", &query_bash_highlights},
     {"b3ed.go", "queries/go.scm", &query_go_highlights},
+    {"b3ed.make", "queries/make.scm", &query_make_highlights},
+    {"b3ed.markdown", "queries/markdown.scm", &query_markdown_highlights},
+    {"b3ed.markdown", "queries/inline.scm", &query_markdown_inline_highlights},
 },};
 }  // namespace
 LanguageResources builtin_language_resources() {

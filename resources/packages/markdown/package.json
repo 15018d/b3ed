@@ -1,0 +1,23 @@
+{
+    "schema_version": 1,
+    "id": "b3ed.markdown",
+    "name": "Markdown",
+    "languages": [
+        {
+            "id": "markdown",
+            "name": "Markdown",
+            "scope": "text.markdown",
+            "extensions": [
+                "md",
+                "markdown",
+                "mdown"
+            ],
+            "filenames": [],
+            "grammar": "markdown",
+            "highlights": [
+                "queries/markdown.scm"
+            ],
+            "indentation": "markdown"
+        }
+    ]
+}

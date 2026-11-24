@@ -236,6 +236,7 @@ private:
     void drag_to(float x, float y, std::optional<float> reveal_margin);
 
     void newline();
+    void toggle_markdown_task();
     bool type_bracket(char c);
     void insert_literal(std::string_view text, UndoGroup group);
     bool single_selection_on_line(std::size_t index) const;

@@ -109,7 +109,9 @@ Preferences > Menu открывает `menu.json`. Пункты с тем же `
 
 ### Подсветка синтаксиса
 
-Tree-sitter разбирает в фоне C, C++, Python, JSON, Bash и Go. Язык определяется по расширению, имени или shebang;
+Tree-sitter разбирает в фоне C, C++, Python, JSON, Bash, Go, Makefile и Markdown.
+В Markdown подсвечивается и код встроенных языков внутри fenced-блоков.
+Язык определяется по расширению, имени или shebang;
 View > Set Syntax выбирает его вручную. Своё правило: `"file_associations": {"*.h": "cpp"}`.
 
 Пользовательские языки подключаются через плагины на встроенных грамматиках;

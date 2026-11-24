@@ -2,6 +2,7 @@
 // Copyright (C) 2026 The b3ed Authors
 
 #include "ui/editor_controller.hpp"
+#include "core/markdown_edit.hpp"
 #include "core/comments.hpp"
 #include "core/grapheme.hpp"
 
@@ -501,6 +502,7 @@ void EditorController::newline() {
     texts.reserve(sels_.size());
     std::vector<Selection> after;
     after.reserve(sels_.size());
+    std::vector<std::size_t> starts;
     std::vector<std::size_t> ends;
     ends.reserve(sels_.size());
     std::size_t removed = 0;
@@ -513,12 +515,18 @@ void EditorController::newline() {
             // Отступ — не дальше позиции курсора (Enter внутри отступа не удваивает его).
             text += t.substr(ws.start, std::min(ws.end, s.start()) - ws.start);
         }
+        auto begin = s.start();
         auto end = s.end();
-        const bool smart = options_.auto_indent && options_.smart_indent && options_.indent_syntax != IndentSyntax::None;
+        if (options_.auto_indent && options_.smart_indent && options_.indent_syntax == IndentSyntax::Markdown && s.empty() && single_selection_on_line(i)) {
+            if (const auto markdown = markdown_break(t, s.start())) {
+                begin = markdown->start; end = markdown->finish; text = markdown->text;
+            }
+        }
+        const bool smart = options_.auto_indent && options_.smart_indent && options_.indent_syntax != IndentSyntax::None && options_.indent_syntax != IndentSyntax::Markdown;
         const auto plan = smart && s.empty() && single_selection_on_line(i)
             ? syntax_indent_.newline(t, s.start(), options_.indent, options_.indent_brackets) : std::nullopt;
         if (plan) text = "\n" + plan->indent;
-        const auto caret = s.start() - removed + inserted + text.size();
+        const auto caret = begin - removed + inserted + text.size();
         const bool expand_pair = !smart && options_.auto_indent && options_.indent_brackets && s.empty() && s.head > 0 &&
             s.head < t.size() && closing_bracket(t.at(s.head - 1)) != '\0' &&
             closing_bracket(t.at(s.head - 1)) == t.at(s.head) && grapheme::is_boundary(t, s.head + 1);
@@ -534,15 +542,16 @@ void EditorController::newline() {
         } else {
             after.push_back(Selection::caret(caret));
         }
-        removed += end - s.start();
+        removed += end - begin;
         inserted += text.size();
+        starts.push_back(begin);
         ends.push_back(end);
         texts.push_back(std::move(text));
     }
     std::vector<TextEdit> edits;
     edits.reserve(sels_.size());
     for (std::size_t i = 0; i < sels_.size(); ++i)
-        edits.push_back({sels_[i].start(), ends[i] - sels_[i].start(), texts[i]});
+        edits.push_back({starts[i], ends[i] - starts[i], texts[i]});
     SelectionSet selections(std::move(after), sels_.primary_index());
     doc_->seal_undo_group();  // перевод строки — новый шаг undo
     const ScopedFlag own(own_edit_);
@@ -560,7 +569,12 @@ void EditorController::indent() {
     });
     const std::string unit = options_.indent.unit();
     const ScopedFlag own(own_edit_);
-    if (multiline) {
+    const auto lines = touched_lines();
+    const bool markdown_list = options_.indent_syntax == IndentSyntax::Markdown && std::ranges::all_of(lines, [&](std::size_t line) {
+        const auto start = t.line_start(line); const auto size = t.line_end(line) - start;
+        return size <= 16384 && markdown_prefix(t.substr(start, size)) && markdown_prose_at(t, line);
+    });
+    if (multiline || markdown_list) {
         std::vector<TextReplacement> plan;
         for (const std::size_t line : touched_lines()) {
             if (t.line_start(line) == t.line_end(line)) continue;  // пустые строки не трогаем
@@ -597,6 +611,28 @@ void EditorController::outdent() {
     if (plan.empty()) return;
     const ScopedFlag own(own_edit_);
     commit(apply_replacements(*doc_, sels_, plan));
+}
+
+void EditorController::toggle_markdown_task() {
+    const auto& text = doc_->text();
+    std::vector<TextReplacement> edits;
+    for (const auto line : touched_lines()) {
+        const auto start = text.line_start(line); const auto size = text.line_end(line) - start;
+        if (size > 16384 || !markdown_prose_at(text, line)) continue;
+        const auto value = text.substr(start, size);
+        const auto prefix = markdown_prefix(value);
+        if (!prefix) continue;
+        if (prefix->checkbox) {
+            const auto at = start + *prefix->checkbox;
+            edits.push_back({{at, at + 1}, value[*prefix->checkbox] == ' ' ? "x" : " "});
+        } else {
+            const auto at = start + prefix->finish;
+            edits.push_back({{at, at}, "[ ] "});
+        }
+    }
+    if (edits.empty()) return;
+    const ScopedFlag own(own_edit_);
+    commit(apply_replacements(*doc_, sels_, edits));
 }
 
 void EditorController::delete_lines() {
@@ -800,6 +836,7 @@ bool EditorController::execute(EditorCommand cmd) {
             return commit(apply_replacements(*doc_, sels_, plan));
         }
         case C::DuplicateLine: duplicate_lines(); return true;
+        case C::ToggleMarkdownTask: toggle_markdown_task(); return true;
         case C::Newline: newline(); return true;
         case C::Indent: indent(); return true;
         case C::Outdent: outdent(); return true;

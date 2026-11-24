@@ -180,7 +180,9 @@ TEST_CASE("syntax: package query budgets apply to individual languages and compl
         definition.set("name", "Language");
         definition.set("scope", "source.demo");
         definition.set("grammar", "c");
-        definition.set("highlights", json::Array{"q"});
+        json::Array highlights;
+        highlights.emplace_back("q");
+        definition.set("highlights", std::move(highlights));
         definitions.emplace_back(std::move(definition));
     }
     json::Object manifest;
@@ -302,10 +304,88 @@ TEST_CASE("syntax: closing a document mid-parse and rapid edits are safe") {
 }
 
 TEST_CASE("languages: comment markers reach runtime metadata without inventing JSON comments") {
-    const auto& specs = Languages::builtin().specs(); REQUIRE(specs.size() == 6);
+    const auto& specs = Languages::builtin().specs(); REQUIRE(specs.size() == 8);
     for (const auto& spec : specs) {
-        if (spec.id == "json") CHECK(spec.line_comment.empty());
-        else if (spec.id == "python" || spec.id == "bash") CHECK(spec.line_comment == "#");
+        if (spec.id == "json" || spec.id == "markdown") CHECK(spec.line_comment.empty());
+        else if (spec.id == "python" || spec.id == "bash" || spec.id == "make") CHECK(spec.line_comment == "#");
         else CHECK(spec.line_comment == "//");
     }
+}
+
+TEST_CASE("syntax: Makefiles and Markdown are detected without configuration") {
+    auto& languages = Languages::builtin();
+    for (const auto* path : {"Makefile", "makefile", "GNUmakefile", "MAKEFILE", "build.mk", "rules.MAK"}) CHECK(languages.detect(path, "") == "make");
+    for (const auto* path : {"README.md", "notes.MARKDOWN", "doc.mdown"}) CHECK(languages.detect(path, "") == "markdown");
+    CHECK(languages.detect("Makefile", "", {{"Makefile", "plain"}}) == std::nullopt);
+    CHECK(languages.detect("notes.md", "", {{"*.md", "python"}}) == "python");
+}
+TEST_CASE("syntax: Makefile targets, variables, directives and recipe references") {
+    Waiter waiter; SyntaxService service([&] { waiter.notify(); });
+    auto doc = std::make_shared<Document>("# Build\nCC := gcc\nifeq ($(MODE),debug)\ninclude extra.mk\nendif\nall: main.o\n\t$(CC) $< -o $@\n", LineEnding::LF);
+    Highlighter highlighter(service, Languages::builtin().get("make"), doc);
+    REQUIRE(waiter.until_ready(highlighter));
+    CHECK(style_at(highlighter, *doc, 0) == Style::kComment);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "CC")) == Style::kConstantBuiltin);
+    CHECK(style_at(highlighter, *doc, pos(*doc, ":=")) == Style::kOperator);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "ifeq")) == Style::kKeyword);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "include")) == Style::kKeyword);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "all:")) == Style::kLabel);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "$<") + 1) == Style::kVariableBuiltin);
+}
+TEST_CASE("syntax: Markdown block, inline and fenced languages share snapshot coordinates") {
+    Waiter waiter; SyntaxService service([&] { waiter.notify(); });
+    const std::string source = "# Заголовок\n\nText **strong** and *emphasis* with `code`.\n\n```cpp\nint main() { return 42; }\n```\n\n```python\ndef example():\n    return True\n```\n\n```make\nall: dep\n\t$(CC) $<\n```\n";
+    auto doc = std::make_shared<Document>(source, LineEnding::LF);
+    Highlighter highlighter(service, Languages::builtin().get("markdown"), doc);
+    REQUIRE(waiter.until_ready(highlighter));
+    CHECK(style_at(highlighter, *doc, pos(*doc, "Заголовок")) == Style::kKeyword);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "strong")) == Style::kConstant);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "emphasis")) == Style::kString);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "code")) == Style::kEmbedded);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "return 42")) == Style::kKeyword);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "42")) == Style::kNumber);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "def example")) == Style::kKeyword);
+    CHECK(style_at(highlighter, *doc, pos(*doc, "all: dep")) == Style::kLabel);
+    REQUIRE(doc->insert(0, "Новая строка\n\n"));
+    REQUIRE(waiter.until_ready(highlighter));
+    CHECK(style_at(highlighter, *doc, pos(*doc, "return 42")) == Style::kKeyword);
+    const auto fence = pos(*doc, "```cpp");
+    REQUIRE(doc->replace(fence + 3, 3, "unknown"));
+    REQUIRE(waiter.until_ready(highlighter));
+    CHECK(style_at(highlighter, *doc, pos(*doc, "return 42")) == Style::kEmbedded);
+    REQUIRE(doc->undo()); REQUIRE(waiter.until_ready(highlighter));
+    CHECK(style_at(highlighter, *doc, pos(*doc, "return 42")) == Style::kKeyword);
+}
+
+TEST_CASE("syntax: completion batches inserting headers keep incremental colors equal to a fresh parse") {
+    Waiter waiter; SyntaxService service([&] { waiter.notify(); });
+    auto doc = std::make_shared<Document>("// Пример\nint main(void) {\n    pri;\n    return 42;\n}\n", LineEnding::LF);
+    const auto language = Languages::builtin().get("c"); REQUIRE(language);
+    Highlighter highlighter(service, language, doc); REQUIRE(waiter.until_ready(highlighter));
+    const auto call = pos(*doc, "pri");
+    const std::vector<TextEdit> completion{{0, 0, "#include <stdio.h>\n"}, {call, 3, "printf(\"value\")"}};
+    REQUIRE(doc->apply(completion));
+    CHECK(style_at(highlighter, *doc, pos(*doc, "return")) == Style::kKeyword);
+    REQUIRE(waiter.until_ready(highlighter));
+    const auto check = [&] {
+        Highlighter fresh(service, language, doc); REQUIRE(waiter.until_ready(fresh));
+        std::vector<StyleSpan> actual, expected;
+        highlighter.styles(doc->text(), 0, doc->text().size(), actual);
+        fresh.styles(doc->text(), 0, doc->text().size(), expected);
+        CHECK(actual == expected);
+        CHECK(style_at(highlighter, *doc, pos(*doc, "return")) == Style::kKeyword);
+        CHECK(style_at(highlighter, *doc, pos(*doc, "42")) == Style::kNumber);
+    };
+    check();
+    CHECK(style_at(highlighter, *doc, pos(*doc, "stdio.h")) == Style::kString);
+    REQUIRE(doc->undo()); REQUIRE(waiter.until_ready(highlighter)); check();
+    REQUIRE(doc->redo()); REQUIRE(waiter.until_ready(highlighter)); check();
+    // История объединяет последовательные правки с разными направлениями смещений.
+    doc->seal_undo_group();
+    REQUIRE(doc->insert(0, "// first\n", {.group = 91}));
+    REQUIRE(doc->replace(pos(*doc, "printf"), 6, "puts", {.group = 91}));
+    REQUIRE(doc->insert(doc->text().size(), "// suffix\n", {.group = 91}));
+    REQUIRE(waiter.until_ready(highlighter)); check();
+    REQUIRE(doc->undo()); REQUIRE(waiter.until_ready(highlighter)); check();
+    REQUIRE(doc->redo()); REQUIRE(waiter.until_ready(highlighter)); check();
 }

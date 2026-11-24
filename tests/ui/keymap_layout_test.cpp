@@ -203,6 +203,8 @@ TEST_CASE("keymap: default bindings use only known context keys; overlay and sid
     ContextChain chain;
     chain.add(state.context);
     chain.add(editor);
+    const LanguageContext language([] { return std::optional<LanguageContext::Info>{}; });
+    chain.add(language);
     std::vector<std::string> diags;
     Keymap k = default_keymap(&reg, &diags, &chain);
     for (const auto& d : diags) FAIL_CHECK(d);

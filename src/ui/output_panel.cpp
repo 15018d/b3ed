@@ -47,7 +47,7 @@ void OutputPanel::set_document_view(std::string title, const plugins::DocumentVi
     title_ = std::move(title); text_.clear(); ++revision_;
     if (form_) { remove_child(*form_); form_ = nullptr; }
     if (editor_) { remove_child(*editor_); editor_ = nullptr; }
-    if (!document_view_) document_view_ = add_child(std::make_unique<DocumentView>(spec, *measurer_));
+    if (!document_view_) document_view_ = add_child(std::make_unique<DocumentView>(spec, *measurer_, clipboard_));
     else document_view_->set_document(spec, reset);
     layout();
 }

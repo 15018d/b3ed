@@ -85,6 +85,7 @@ if(B3ED_BUILD_GUI)
     ui/color_theme_test.cpp
     ui/file_icons_test.cpp
     ui/completion_popup_test.cpp
+    ui/document_view_test.cpp
     ui/contexts_test.cpp
     ui/editor_controller_test.cpp
     ui/font_measurer_test.cpp

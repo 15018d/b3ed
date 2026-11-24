@@ -47,7 +47,9 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
     layout_->set_sidebar_width(static_cast<float>(settings_->get_int("sidebar_width")) *
                                window_->display_scale());
 
-    const auto st = ui::register_editor_commands(registry_, [this] { return active_editor(); });
+    const auto st = ui::register_editor_commands(registry_, [this] { return active_editor(); }, [this] {
+        auto* view = group_->active(); return view ? &view->controller() : nullptr;
+    });
     B3ED_VERIFY_MSG(st.has_value(), "editor commands registered twice");
     register_app_commands();
     register_contexts();

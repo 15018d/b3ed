@@ -38,7 +38,8 @@ std::optional<EditorCommand> editor_command_from_name(std::string_view name) noe
     return std::nullopt;
 }
 
-Status register_editor_commands(commands::CommandRegistry& registry, const std::function<EditorController*()>& active) {
+Status register_editor_commands(commands::CommandRegistry& registry, const std::function<EditorController*()>& active,
+                                const std::function<EditorController*()>& source) {
     for (const Entry& e : kCommands) {
         auto st = registry.add({std::string(e.name), std::string(e.title), false},
                                [active, id = e.id, name = e.name](const json::Object& /*args*/) -> Status {
@@ -56,8 +57,8 @@ Status register_editor_commands(commands::CommandRegistry& registry, const std::
         if (!value || !value->as_string()) return Error{0, "editor.insert_snippet requires text"};
         return editor->insert_snippet(*value->as_string());
     }); !status) return status;
-    if (const auto status = registry.add({"editor.select_range", "Select Source Range", true}, [active](const json::Object& args) -> Status {
-        auto* editor = active();
+    if (const auto status = registry.add({"editor.select_range", "Select Source Range", true}, [active, source](const json::Object& args) -> Status {
+        auto* editor = source ? source() : active();
         const auto* begin = args.find("start"); const auto* finish = args.find("finish");
         if (!editor || !begin || !finish || !begin->is_integer() || !finish->is_integer()) return Error{0, "Select range requires an editor, start and finish"};
         const auto start = begin->as_integer().value_or(-1); const auto end = finish->as_integer().value_or(-1);

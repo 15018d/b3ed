@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Подсветка синтаксиса: языки (грамматики tree-sitter + запросы) и фоновый разбор.
 # Без UI: раскраска отдаётся через core/text_style (TextStyler).
-add_library(b3ed_syntax STATIC highlighter.cpp language.cpp builtin_resources.cpp)
+add_library(b3ed_syntax STATIC highlighter.cpp embedded.cpp language.cpp builtin_resources.cpp)
 target_link_libraries(b3ed_syntax PUBLIC b3ed_core b3ed_platform b3ed_workspace b3ed_packages
   PRIVATE tree_sitter tree_sitter_c tree_sitter_cpp tree_sitter_python
-          tree_sitter_json tree_sitter_bash tree_sitter_go)
+          tree_sitter_json tree_sitter_bash tree_sitter_go tree_sitter_make tree_sitter_markdown tree_sitter_markdown_inline)
 # Запросы подсветки — прямо из репозиториев грамматик.
 b3ed_embed_text(b3ed_syntax ${B3ED_GRAMMAR_c_DIR}/queries/highlights.scm query_c_highlights)
 b3ed_embed_text(b3ed_syntax ${B3ED_GRAMMAR_cpp_DIR}/queries/highlights.scm query_cpp_highlights)
@@ -13,3 +13,7 @@ b3ed_embed_text(b3ed_syntax ${B3ED_GRAMMAR_json_DIR}/queries/highlights.scm quer
 b3ed_embed_text(b3ed_syntax ${B3ED_GRAMMAR_bash_DIR}/queries/highlights.scm query_bash_highlights)
 b3ed_embed_text(b3ed_syntax ${B3ED_GRAMMAR_go_DIR}/queries/highlights.scm query_go_highlights)
 b3ed_set_warnings(b3ed_syntax)
+
+b3ed_embed_text(b3ed_syntax "${PROJECT_SOURCE_DIR}/resources/packages/make/highlights.scm" query_make_highlights)
+b3ed_embed_text(b3ed_syntax "${PROJECT_SOURCE_DIR}/resources/packages/markdown/highlights.scm" query_markdown_highlights)
+b3ed_embed_text(b3ed_syntax "${PROJECT_SOURCE_DIR}/resources/packages/markdown/inline.scm" query_markdown_inline_highlights)

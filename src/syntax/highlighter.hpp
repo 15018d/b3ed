@@ -31,6 +31,7 @@
 #include "core/signal.hpp"
 #include "core/text_style.hpp"
 #include "syntax/language.hpp"
+#include "syntax/embedded.hpp"
 
 struct TSTree;
 struct TSQueryCursor;
@@ -92,6 +93,7 @@ private:
     std::shared_ptr<Document> doc_;
     std::shared_ptr<SyntaxService::Job> job_;
     TSTree* tree_ = nullptr;  // дерево UI: последний разбор + правки после него
+    std::vector<EmbeddedTree> embedded_;
     TSQueryCursor* cursor_ = nullptr;
     std::uint64_t version_ = 0;  // счётчик правок (сверяется с версией разбора)
     std::uint64_t revision_ = 1;

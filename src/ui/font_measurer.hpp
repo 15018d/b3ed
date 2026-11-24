@@ -35,6 +35,7 @@ public:
     const LineLayout& layout(std::string_view line) override { return layout(line, tab_width_); }
     // Раскладка с заданной шириной таба (строки без табов кешируются одинаково для всех).
     const LineLayout& layout(std::string_view line, int tab_width);
+    std::uint64_t revision() const noexcept { return revision_; }
     float line_height() const override { return font().metrics().line_height; }
     float cell_width() const override { return font().metrics().cell_width; }
     int tab_width() const override { return tab_width_; }
@@ -47,6 +48,7 @@ private:
 
     render::FontSet* fonts_;
     int tab_width_;
+    std::uint64_t revision_ = 1;
     // Кеш по содержимому строки: правка в одном месте не инвалидирует остальные
     // строки, а одинаковые строки ("}", "") раскладываются один раз.
     std::unordered_map<std::string, LineLayout> cache_;

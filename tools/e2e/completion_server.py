@@ -67,6 +67,14 @@ while True:
             item["textEdit"] = edit(start, end, "square(${1:name}, $1, ${2|one,two|})${1/(.*)/${1:/upcase}/}$0")
         if mode in ("edits", "snippet_edits", "snippet_utf16"):
             item["additionalTextEdits"] = [edit(0, 0, "// include\n"), edit(len(text), len(text), "\n// imported")]
+        if mode == "include_header":
+            begin = text.rfind("<", 0, offset) + 1
+            item = {"label": "stdio.h", "filterText": "stdio.h", "kind": 17,
+                    "textEdit": edit(begin, offset, "stdio.h")}
+        elif mode == "include_symbol":
+            item = {"label": "printf", "filterText": "printf", "kind": 3,
+                    "textEdit": edit(start, end, 'printf("value")'),
+                    "additionalTextEdits": [edit(0, 0, "#include <stdio.h>\n")]}
         incomplete = mode in ("incomplete", "incomplete_delay") and requests == 1
         # Повтор неполного списка обязан иметь причину TriggerForIncompleteCompletions.
         valid = mode not in ("incomplete", "incomplete_delay") or requests == 1 or params.get("context", {}).get("triggerKind") == 3

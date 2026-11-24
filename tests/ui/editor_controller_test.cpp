@@ -1123,3 +1123,36 @@ TEST_CASE("snippets: a no-op backspace preserves empty nested fields") {
     f.ed->type("child");
     CHECK(f.text() == "child!");
 }
+
+TEST_CASE("controller: Markdown lists continue, terminate and undo atomically") {
+    const EditorOptions options{.indent = {.width = 2}, .indent_syntax = IndentSyntax::Markdown};
+    for (const auto& [before, expected] : std::vector<std::pair<std::string, std::string>>{
+        {"- пункт", "- пункт\n- "}, {"  + nested", "  + nested\n  + "},
+        {"9. ordered", "9. ordered\n10. "}, {"3) ordered", "3) ordered\n4) "},
+        {"- [x] done", "- [x] done\n- [ ] "}, {"- [ ] next", "- [ ] next\n- [ ] "},
+        {"- ", ""}, {"  - [ ] ", ""}, {"9. ", ""},
+    }) {
+        CAPTURE(before);
+        Fixture f(before, options); f.caret(before.size()); f.ed->execute(C::Newline);
+        CHECK(f.text() == expected);
+        f.ed->execute(C::Undo); CHECK(f.text() == before); CHECK(f.head() == before.size());
+        f.ed->execute(C::Redo); CHECK(f.text() == expected);
+    }
+    Fixture inside("```md\n- code\n```", options); inside.caret(12); inside.ed->execute(C::Newline);
+    CHECK(inside.text() == "```md\n- code\n\n```");
+    Fixture code("    - code", options); code.caret(code.text().size()); code.ed->execute(C::Newline);
+    CHECK(code.text() == "    - code\n    ");
+    Fixture nested("- parent\n    - nested", options); nested.caret(nested.text().size()); nested.ed->execute(C::Newline);
+    CHECK(nested.text() == "- parent\n    - nested\n    - ");
+    Fixture disabled("- item", options); auto literal = options; literal.smart_indent = false; disabled.ed->set_options(literal);
+    disabled.caret(6); disabled.ed->execute(C::Newline); CHECK(disabled.text() == "- item\n");
+}
+TEST_CASE("controller: Markdown indentation and checkboxes preserve selections and read-only") {
+    const EditorOptions options{.indent = {.width = 2}, .indent_syntax = IndentSyntax::Markdown};
+    Fixture f("- first\n- [ ] second", options); f.carets({7, 20});
+    f.ed->execute(C::ToggleMarkdownTask); CHECK(f.text() == "- [ ] first\n- [x] second");
+    f.ed->execute(C::Undo); CHECK(f.text() == "- first\n- [ ] second");
+    f.ed->execute(C::Indent); CHECK(f.text() == "  - first\n  - [ ] second");
+    f.ed->execute(C::Outdent); CHECK(f.text() == "- first\n- [ ] second");
+    f.doc->set_read_only(true); f.ed->execute(C::ToggleMarkdownTask); CHECK(f.text() == "- first\n- [ ] second");
+}

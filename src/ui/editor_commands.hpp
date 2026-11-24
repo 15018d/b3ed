@@ -54,6 +54,7 @@ namespace b3ed::ui {
     X(DeleteLine, "editor.delete_line", "Delete Line")                 \
     X(ToggleLineComment, "editor.toggle_line_comment", "Toggle Line Comment") \
     X(DuplicateLine, "editor.duplicate_line", "Duplicate Line")           \
+    X(ToggleMarkdownTask, "editor.toggle_markdown_task", "Toggle Markdown Task") \
     X(Newline, "editor.newline", "Insert Line Break")                        \
     X(Indent, "editor.indent", "Indent")                          \
     X(Outdent, "editor.outdent", "Outdent")                        \
@@ -88,6 +89,7 @@ class EditorController;
 // Так привязки клавиш не зависят от того, сколько редакторов открыто и какой в фокусе.
 // Кроме команд из списка — команды с аргументами:
 //   editor.insert {"text": "..."} — вставить текст в позиции курсоров.
-Status register_editor_commands(commands::CommandRegistry& registry, const std::function<EditorController*()>& active);
+Status register_editor_commands(commands::CommandRegistry& registry, const std::function<EditorController*()>& active,
+                                const std::function<EditorController*()>& source = {});
 
 }  // namespace b3ed::ui

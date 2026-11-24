@@ -152,3 +152,59 @@ TEST_CASE("builtin Markdown: quick pick navigates with source ranges and cancell
     const auto again = vm.invoke("outline"); REQUIRE(again.quick_pick); answer.set("cancelled", true);
     CHECK(vm.plan(vm.call("ui_reply", "", answer, again.quick_pick->token)).commands.empty());
 }
+
+TEST_CASE("builtin Markdown: delimiters, escaped pipes, nested emphasis and indented code") {
+    Markdown vm("foo_bar_baz and **outer *inner*** and \\*literal\\* with `` a ` b ``.\n\n"
+                "plain | pipe\n\n| Name | Value |\n| --- | --- |\n| a\\|b | **strong** |\n\n    #hidden\n    code\n    - #also_hidden\n\n#visible\n");
+    const auto view = vm.preview();
+    std::string rendered; std::size_t tables = 0; bool nested = false;
+    for (const auto& block : view.blocks) {
+        for (const auto& span : block.spans) { rendered += span.text; nested = nested || span.text.find("inner") != std::string::npos; }
+        if (block.kind == BlockKind::TableRow) {
+            ++tables; REQUIRE(block.cells.size() == 2);
+            if (tables == 2) { CHECK(block.cells[0].front().text == "a|b"); CHECK(block.cells[1].front().style == SpanStyle::Strong); }
+        }
+    }
+    CHECK(tables == 2); CHECK(nested); CHECK(rendered.find("foo_bar_baz") != std::string::npos);
+    CHECK(rendered.find("outer inner") != std::string::npos); CHECK(rendered.find("*literal*") != std::string::npos);
+    CHECK(rendered.find("a ` b") != std::string::npos); CHECK(rendered.find("plain | pipe") != std::string::npos);
+    REQUIRE(view.navigation.size() == 1); CHECK(view.navigation.front().label == "#visible");
+}
+TEST_CASE("builtin Markdown: tags retain original UTF-8 ranges in headings, lists and links") {
+    const std::string source = "# **Заголовок** #heading\n\n- item #задача\n\n``#hidden`` [label](#target) \\#escaped #shown\n";
+    Markdown vm(source); const auto view = vm.preview();
+    REQUIRE(view.navigation.size() == 4);
+    for (const auto& item : view.navigation) if (item.group == "Tags") CHECK(source.substr(item.source.start, item.source.finish - item.source.start) == item.label);
+    CHECK(view.navigation.front().label == "Заголовок #heading");
+}
+TEST_CASE("document views: table cell spans are bounded, typed and counted in panel quotas") {
+    auto value = parsed(R"({"id":"table","title":"Table","blocks":[{"kind":"table_row","spans":[],"cells":[[{"text":"Header","style":"strong"}],[{"text":"Value"}]]}]})");
+    const auto operation = parse_panel(value, false, false, true); REQUIRE(operation); REQUIRE(operation->document_view);
+    CHECK(document_view_bytes(*operation->document_view) == 11);
+    auto* block = value.as_object()->find("blocks")->as_array()->front().as_object();
+    block->set("kind", "paragraph"); CHECK_FALSE(parse_panel(value, false, false, true));
+    block->set("kind", "table_row"); block->set("cells", json::Array(13, json::Array{})); CHECK_FALSE(parse_panel(value, false, false, true));
+}
+TEST_CASE("builtin Markdown: cache shares complete versions and invalidates changed paths") {
+    test::TempDir directory;
+    const auto builtin = builtin_manifest("markdown"); REQUIRE(builtin);
+    const auto module = plugin_source(*builtin, "markdown.lua"); REQUIRE(module);
+    std::ofstream(directory.path() / "markdown.lua") << *module;
+    std::ofstream(directory.path() / "main.lua") << R"lua(
+local api = require("b3ed")
+local markdown = require("markdown")
+local parse, count = markdown.parse, 0
+markdown.parse = function(text) count = count + 1; return parse(text) end
+api.register_command("probe", function(ctx)
+    api.start_task({id="parse"}, function(original) return markdown.cached(original) end,
+        function() api.status("parses:" .. count) end)
+end)
+)lua";
+    auto manifest = parse_manifest(R"({"api_version":1,"id":"cache","name":"Cache","entry":"main.lua","commands":[{"name":"probe","title":"Probe"}]})");
+    REQUIRE(manifest); manifest->root = directory.path();
+    Markdown vm("# Title\n#tag\n"); vm.runtime = std::make_unique<Runtime>(std::move(*manifest));
+    REQUIRE(vm.call("activate", "").find("ok")->as_bool() == true);
+    CHECK(vm.invoke("probe").status == "parses:1"); CHECK(vm.invoke("probe").status == "parses:1");
+    vm.context.set("version", 4); CHECK(vm.invoke("probe").status == "parses:2");
+    vm.context.set("path", "other.md"); CHECK(vm.invoke("probe").status == "parses:3");
+}

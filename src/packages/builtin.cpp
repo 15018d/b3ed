@@ -12,6 +12,8 @@ extern const std::string_view package_python;
 extern const std::string_view package_json;
 extern const std::string_view package_bash;
 extern const std::string_view package_go;
+extern const std::string_view package_make;
+extern const std::string_view package_markdown;
 }
 namespace b3ed::packages {
 const Registry& builtin_registry() {
@@ -19,7 +21,7 @@ const Registry& builtin_registry() {
         using namespace b3ed::embedded;
         // Сохраняем приоритет серверов, если пользователь расширяет пересекающиеся languages.
         const std::array manifests{package_c_cpp, package_python, package_go,
-                                   package_bash, package_json,};
+                                   package_bash, package_json, package_make, package_markdown,};
         Registry result;
         for (const auto manifest : manifests) {
             const auto status = result.add(manifest);

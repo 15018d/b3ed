@@ -162,7 +162,7 @@ TEST_CASE("packages: registry package limit rejects the whole addition") {
 }
 TEST_CASE("packages: built-in syntax and LSP metadata share one registry") {
     const auto& registry = builtin_registry();
-    CHECK(registry.packages().size() == 5);
+    CHECK(registry.packages().size() == 7);
     REQUIRE(registry.package("b3ed.c-cpp"));
     CHECK(registry.package("b3ed.c-cpp")->languages.size() == 2);
     REQUIRE(registry.language("cpp"));
@@ -252,7 +252,8 @@ TEST_CASE("packages: indentation modes are optional validated language data") {
     CHECK(plain->languages[0].indentation == IndentSyntax::None);
     for (const auto& [name, mode] : std::array{std::pair{"none", IndentSyntax::None},
                                               std::pair{"c_cpp", IndentSyntax::Cpp},
-                                              std::pair{"python", IndentSyntax::Python}}) {
+                                              std::pair{"python", IndentSyntax::Python},
+                                              std::pair{"markdown", IndentSyntax::Markdown}}) {
         const auto parsed = parse_manifest(change_manifest([&](auto& root) {
             (*root.find("languages")->as_array())[0].as_object()->set("indentation", name);
         }));

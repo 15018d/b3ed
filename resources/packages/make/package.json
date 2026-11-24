@@ -1,0 +1,27 @@
+{
+    "schema_version": 1,
+    "id": "b3ed.make",
+    "name": "Makefile",
+    "languages": [
+        {
+            "id": "make",
+            "name": "Makefile",
+            "scope": "source.makefile",
+            "extensions": [
+                "mk",
+                "mak"
+            ],
+            "filenames": [
+                "Makefile",
+                "makefile",
+                "GNUmakefile",
+                "MAKEFILE"
+            ],
+            "grammar": "make",
+            "highlights": [
+                "queries/make.scm"
+            ],
+            "line_comment": "#"
+        }
+    ]
+}

@@ -31,7 +31,7 @@ b3ed_apply_sanitizers(tree_sitter)
 
 # Создаёт цель tree_sitter_<id> и B3ED_GRAMMAR_<id>_DIR (корень исходников).
 function(b3ed_grammar id repo tag sha)
-  cmake_parse_arguments(G "SCANNER" "" "" ${ARGN})
+  cmake_parse_arguments(G "SCANNER" "SUBDIR" "" ${ARGN})
   FetchContent_Declare(grammar_${id}
     URL      https://github.com/${repo}/archive/refs/tags/${tag}.tar.gz
     URL_HASH SHA256=${sha}
@@ -40,6 +40,9 @@ function(b3ed_grammar id repo tag sha)
     SOURCE_SUBDIR _no_cmake)
   FetchContent_MakeAvailable(grammar_${id})
   set(dir ${grammar_${id}_SOURCE_DIR})
+  if(G_SUBDIR)
+    set(dir "${dir}/${G_SUBDIR}")
+  endif()
   set(sources "${dir}/src/parser.c")
   if(G_SCANNER)
     list(APPEND sources "${dir}/src/scanner.c")
@@ -57,3 +60,14 @@ b3ed_grammar(python     tree-sitter/tree-sitter-python     v0.23.6 630a0f45eccd9
 b3ed_grammar(json       tree-sitter/tree-sitter-json       v0.24.8 acf6e8362457e819ed8b613f2ad9a0e1b621a77556c296f3abea58f7880a9213)
 b3ed_grammar(bash       tree-sitter/tree-sitter-bash       v0.23.3 c682b81d0fe953d19f6632db3ba6e4f2db1efe1784f7a28bc5fcf6355d67335b SCANNER)
 b3ed_grammar(go         tree-sitter/tree-sitter-go         v0.23.4 967870d7d120e9b760e538aeb8331a72f70ffcca4f1eaf1e1dea5375886d25d2)
+
+b3ed_grammar(make tree-sitter-grammars/tree-sitter-make v1.1.1 31affca06041623cfa5f6a728cb3f0f2a8eb7fd01607e1a2681ea1f318367211)
+b3ed_grammar(markdown tree-sitter-grammars/tree-sitter-markdown v0.5.4 481ce2c1cce7b1130bc8455c186052bd0fa461f1ff488666994c6a3da7fca2ac SCANNER SUBDIR tree-sitter-markdown)
+# Второй парсер использует тот же закреплённый архив Markdown.
+set(B3ED_GRAMMAR_markdown_inline_DIR "${B3ED_GRAMMAR_markdown_DIR}/../tree-sitter-markdown-inline")
+add_library(tree_sitter_markdown_inline STATIC
+  "${B3ED_GRAMMAR_markdown_inline_DIR}/src/parser.c"
+  "${B3ED_GRAMMAR_markdown_inline_DIR}/src/scanner.c")
+target_include_directories(tree_sitter_markdown_inline SYSTEM PRIVATE "${B3ED_GRAMMAR_markdown_inline_DIR}/src")
+set_target_properties(tree_sitter_markdown_inline PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON POSITION_INDEPENDENT_CODE ON)
+target_compile_options(tree_sitter_markdown_inline PRIVATE -w)
