@@ -11,7 +11,6 @@ struct TaskOperation {
     std::string id;
     std::int64_t token = 0;  // ноль — отменить именованную задачу
 };
-bool task_id_ok(std::string_view id);
 Result<TaskOperation> parse_task(const json::Value& value, bool cancel);
 
 // Общий бюджет включает ожидание; watchdog отдельного RPC к этому таймеру не относится.

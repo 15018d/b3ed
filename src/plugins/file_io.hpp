@@ -2,6 +2,7 @@
 // Copyright (C) 2026 The b3ed Authors
 #pragma once
 // Чтение для доверенных задач: чистая проверка запроса, отдельный процесс и безопасное пробуждение.
+#include "plugins/io_operation.hpp"
 #include <chrono>
 #include <functional>
 #include <memory>
@@ -35,14 +36,13 @@ private:
     std::function<void()> notify_;
 };
 
-class FileRead {
+class FileRead final : public IoOperation {
 public:
-    using Clock = std::chrono::steady_clock;
     static Result<std::shared_ptr<FileRead>> start(const std::filesystem::path& executable,
         const ReadRequest& request, const std::function<void()>& wake);
-    bool ready() const;
-    Clock::time_point deadline() const { return deadline_; }
-    json::Value take();
+    bool ready() const override;
+    Clock::time_point deadline() const override { return deadline_; }
+    json::Value take() override;
 private:
     struct State;
     FileRead(std::shared_ptr<State> state, std::unique_ptr<platform::BackgroundProcess> process,

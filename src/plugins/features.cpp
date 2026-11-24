@@ -30,10 +30,6 @@ constexpr auto kFeatures = std::to_array<Feature>({
 static_assert(std::ranges::is_sorted(kFeatures, {}, &Feature::id));
 }
 std::span<const Feature> available_features() noexcept { return kFeatures; }
-bool feature_id_ok(std::string_view id) noexcept {
-    return !id.empty() && id.size() <= 80 && id.front() >= 'a' && id.front() <= 'z' &&
-        std::ranges::all_of(id, [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.'; });
-}
 bool has_feature(std::string_view id) noexcept {
     return std::ranges::find(kFeatures, id, &Feature::id) != kFeatures.end();
 }

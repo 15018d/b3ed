@@ -8,6 +8,7 @@
 #include <set>
 #include <thread>
 #include "plugins/features.hpp"
+#include "plugins/validation.hpp"
 #include "plugins/manifest.hpp"
 #include "plugins/runtime.hpp"
 #include "plugins/service.hpp"
@@ -44,14 +45,14 @@ json::Value run(std::string_view script) {
 TEST_CASE("plugin features: registry has unique sorted identifiers and exact queries") {
     std::set<std::string_view> ids;
     for (const auto& feature : available_features()) {
-        CHECK(feature_id_ok(feature.id)); CHECK_FALSE(feature.description.empty());
+        CHECK(valid_id(feature.id)); CHECK_FALSE(feature.description.empty());
         CHECK(ids.insert(feature.id).second); CHECK(has_feature(feature.id));
     }
     CHECK(std::ranges::is_sorted(available_features(), {}, &Feature::id));
     CHECK(has_feature("json")); CHECK(has_feature("ui.forms"));
     CHECK_FALSE(has_feature("files")); CHECK_FALSE(has_feature("ui")); CHECK_FALSE(has_feature("future.feature"));
-    for (const auto* bad : {"", "JSON", "http/request", "a b", "язык"}) CHECK_FALSE(feature_id_ok(bad));
-    CHECK_FALSE(feature_id_ok(std::string(81, 'a'))); CHECK(feature_id_ok(std::string(80, 'a')));
+    for (const auto* bad : {"", "JSON", "http/request", "a b", "язык"}) CHECK_FALSE(valid_id(bad));
+    CHECK_FALSE(valid_id(std::string(81, 'a'))); CHECK(valid_id(std::string(80, 'a')));
 }
 
 TEST_CASE("plugin features: manifests validate requirements before accepting a package") {

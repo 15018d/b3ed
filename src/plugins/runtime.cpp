@@ -2,6 +2,7 @@
 // Copyright (C) 2026 The b3ed Authors
 
 #include "plugins/runtime.hpp"
+#include "plugins/validation.hpp"
 
 #include <lua.h>
 #include <lauxlib.h>
@@ -233,10 +234,16 @@ struct Runtime::Impl {
         luaL_error(lua, "Unsupported JSON value");
         return {};
     }
+    // Бюджет и обнаружение циклов общие для всех входных JSON-аргументов Lua.
+    json::Value json_argument(lua_State* lua, int index, JsonTableKind kind = JsonTableKind::Inferred) {
+        conversion_bytes = 0;
+        std::set<const void*> ancestors;
+        std::size_t nodes = 0;
+        return json_value(lua, index, 0, nodes, ancestors, kind);
+    }
     static int json_encode(lua_State* lua) {
-        auto& runtime = self(lua); runtime.conversion_bytes = 0;
-        std::set<const void*> ancestors; std::size_t nodes = 0;
-        const auto value = runtime.json_value(lua, 1, 0, nodes, ancestors);
+        auto& runtime = self(lua);
+        const auto value = runtime.json_argument(lua, 1);
         const auto text = json::write(value, {.indent = 0});
         if (text.size() > kText) return luaL_error(lua, "Encoded JSON exceeds 1 MiB");
         lua_pushlstring(lua, text.data(), text.size()); return 1;
@@ -285,10 +292,8 @@ struct Runtime::Impl {
         const auto kind = static_cast<JsonTableKind>(lua_tointeger(lua, lua_upvalueindex(1)));
         if (lua_isnoneornil(lua, 1)) { lua_settop(lua, 0); lua_newtable(lua); }
         luaL_checktype(lua, 1, LUA_TTABLE);
-        runtime.conversion_bytes = 0;
-        std::set<const void*> ancestors; std::size_t nodes = 0;
         // Сначала валидация: пойманная ошибка не меняет ранее выбранный тип таблицы.
-        runtime.json_value(lua, 1, 0, nodes, ancestors, kind);
+        runtime.json_argument(lua, 1, kind);
         runtime.mark_json_table(lua, 1, kind);
         lua_pushvalue(lua, 1); return 1;
     }
@@ -300,7 +305,7 @@ struct Runtime::Impl {
     }
     static int query_feature(lua_State* lua) {
         const auto id = string(lua, 1);
-        if (!feature_id_ok(id)) return luaL_error(lua, "Expected an API feature id (up to 80 lowercase ASCII bytes)");
+        if (!valid_id(id)) return luaL_error(lua, "Expected an API feature id (up to 80 lowercase ASCII bytes)");
         lua_pushboolean(lua, has_feature(id)); return 1;
     }
     void effect(lua_State* lua, json::Object value) {
@@ -343,22 +348,17 @@ struct Runtime::Impl {
     static int emit(lua_State* lua) {
         auto& runtime = self(lua);
         const auto* type = lua_tostring(lua, lua_upvalueindex(1));
-        runtime.conversion_bytes = 0;
         json::Object effect;
         effect.set("type", type);
         if (std::string_view(type) == "edit") {
-            std::set<const void*> ancestors;
-            std::size_t nodes = 0;
-            auto value = runtime.json_value(lua, 1, 0, nodes, ancestors);
+            auto value = runtime.json_argument(lua, 1);
             if (!value.as_array() || value.as_array()->size() > 128) return luaL_error(lua, "edit expects 1 to 128 edits");
             effect.set("edits", std::move(value));
         } else if (std::string_view(type) == "command") {
             effect.set("name", string(lua, 1));
             json::Value args = json::Object{};
             if (!lua_isnoneornil(lua, 2)) {
-                std::set<const void*> ancestors;
-                std::size_t nodes = 0;
-                args = runtime.json_value(lua, 2, 0, nodes, ancestors);
+                args = runtime.json_argument(lua, 2);
                 if (!args.as_object()) return luaL_error(lua, "Command arguments must be an object");
             }
             effect.set("args", std::move(args));
@@ -374,12 +374,10 @@ struct Runtime::Impl {
         auto& runtime = self(lua);
         const auto mode = lua_tointeger(lua, lua_upvalueindex(1));
         const bool close = mode == 1;
-        runtime.conversion_bytes = 0;
         json::Value options;
         if (close) { json::Object object; object.set("id", string(lua, 1)); options = std::move(object); }
         else {
-            std::set<const void*> ancestors; std::size_t nodes = 0;
-            options = runtime.json_value(lua, 1, 0, nodes, ancestors);
+            options = runtime.json_argument(lua, 1);
         }
         const auto validated = parse_panel(options, close, mode == 2);
         if (!validated) return luaL_error(lua, "%s", validated.error().message.c_str());
@@ -397,12 +395,10 @@ struct Runtime::Impl {
     static int decorations(lua_State* lua) {
         auto& runtime = self(lua);
         const bool clear = lua_toboolean(lua, lua_upvalueindex(1)) != 0;
-        runtime.conversion_bytes = 0;
         json::Value options;
         if (clear) { json::Object object; object.set("id", string(lua, 1)); options = std::move(object); }
         else {
-            std::set<const void*> ancestors; std::size_t nodes = 0;
-            options = runtime.json_value(lua, 1, 0, nodes, ancestors);
+            options = runtime.json_argument(lua, 1);
         }
         const auto validated = parse_decorations(options, clear);
         if (!validated) return luaL_error(lua, "%s", validated.error().message.c_str());
@@ -421,11 +417,9 @@ struct Runtime::Impl {
         auto& runtime = self(lua);
         if (runtime.task_running) return luaL_error(lua, "Task work cannot start other tasks");
         const auto buffer = runtime.task_buffer(lua, false);
-        runtime.conversion_bytes = 0;
-        std::set<const void*> ancestors; std::size_t nodes = 0;
-        const auto options = runtime.json_value(lua, 1, 0, nodes, ancestors);
+        const auto options = runtime.json_argument(lua, 1);
         const auto* id = options.find("id");
-        if (!options.as_object() || options.as_object()->size() != 1 || !id || !id->as_string() || !task_id_ok(*id->as_string()))
+        if (!options.as_object() || options.as_object()->size() != 1 || !id || !id->as_string() || !valid_id(*id->as_string()))
             return luaL_error(lua, "start_task expects an id and two functions");
         luaL_checktype(lua, 2, LUA_TFUNCTION); luaL_checktype(lua, 3, LUA_TFUNCTION);
         if (runtime.created_tasks.size() >= 4 || runtime.next_task == std::numeric_limits<std::int64_t>::max())
@@ -450,7 +444,7 @@ struct Runtime::Impl {
         auto& runtime = self(lua);
         runtime.task_buffer(lua, true);
         const auto id = string(lua, 1);
-        if (!task_id_ok(id)) return luaL_error(lua, "Invalid task id");
+        if (!valid_id(id)) return luaL_error(lua, "Invalid task id");
         json::Object effect; effect.set("type", "cancel_task"); effect.set("id", id);
         runtime.effect(lua, std::move(effect)); return 0;
     }
@@ -477,53 +471,31 @@ struct Runtime::Impl {
         runtime.push(lua, *runtime.file_result);
         return 1;
     }
-    static int read_file(lua_State* lua) {
+    template <typename Parse, typename Encode>
+    static int io_request(lua_State* lua, const char* operation, Parse parse, Encode encode,
+                          std::optional<json::Value> Impl::*pending) {
         auto& runtime = self(lua);
-        if (!runtime.task_running) return luaL_error(lua, "read_text_file is only available in task work");
-        if (!lua_isyieldable(lua)) return luaL_error(lua, "read_text_file cannot yield across this C call");
-        runtime.conversion_bytes = 0;
-        std::set<const void*> ancestors; std::size_t nodes = 0;
-        const auto options = runtime.json_value(lua, 1, 0, nodes, ancestors);
-        const auto request = parse_read_request(options);
+        if (!runtime.task_running) return luaL_error(lua, "%s is only available in task work", operation);
+        if (!lua_isyieldable(lua)) return luaL_error(lua, "%s cannot yield across this C call", operation);
+        const auto request = parse(runtime.json_argument(lua, 1));
         if (!request) return luaL_error(lua, "%s", request.error().message.c_str());
-        runtime.task_read = read_request_value(*request);
+        runtime.*pending = encode(*request);
         return lua_yieldk(lua, 0, 0, io_continue);
+    }
+    static int read_file(lua_State* lua) {
+        return io_request(lua, "read_text_file", parse_read_request, read_request_value, &Impl::task_read);
     }
     static int write_file(lua_State* lua) {
-        auto& runtime = self(lua);
-        if (!runtime.task_running) return luaL_error(lua, "File write is only available in task work");
-        if (!lua_isyieldable(lua)) return luaL_error(lua, "File write cannot yield across this C call");
-        runtime.conversion_bytes = 0;
-        std::set<const void*> ancestors; std::size_t nodes = 0;
-        const auto options = runtime.json_value(lua, 1, 0, nodes, ancestors);
-        const auto request = parse_write_request(options, lua_toboolean(lua, lua_upvalueindex(1)) != 0);
-        if (!request) return luaL_error(lua, "%s", request.error().message.c_str());
-        runtime.task_write = write_operation_value(*request);
-        return lua_yieldk(lua, 0, 0, io_continue);
+        const auto parse = [lua](const json::Value& options) {
+            return parse_write_request(options, lua_toboolean(lua, lua_upvalueindex(1)) != 0);
+        };
+        return io_request(lua, "File write", parse, write_operation_value, &Impl::task_write);
     }
     static int run_process(lua_State* lua) {
-        auto& runtime = self(lua);
-        if (!runtime.task_running) return luaL_error(lua, "run_process is only available in task work");
-        if (!lua_isyieldable(lua)) return luaL_error(lua, "run_process cannot yield across this C call");
-        runtime.conversion_bytes = 0;
-        std::set<const void*> ancestors; std::size_t nodes = 0;
-        const auto options = runtime.json_value(lua, 1, 0, nodes, ancestors);
-        const auto request = parse_process_request(options);
-        if (!request) return luaL_error(lua, "%s", request.error().message.c_str());
-        runtime.task_process = process_request_value(*request);
-        return lua_yieldk(lua, 0, 0, io_continue);
+        return io_request(lua, "run_process", parse_process_request, process_request_value, &Impl::task_process);
     }
     static int http_request(lua_State* lua) {
-        auto& runtime = self(lua);
-        if (!runtime.task_running) return luaL_error(lua, "http_request is only available in task work");
-        if (!lua_isyieldable(lua)) return luaL_error(lua, "http_request cannot yield across this C call");
-        runtime.conversion_bytes = 0;
-        std::set<const void*> ancestors; std::size_t nodes = 0;
-        const auto options = runtime.json_value(lua, 1, 0, nodes, ancestors);
-        const auto request = parse_http_request(options);
-        if (!request) return luaL_error(lua, "%s", request.error().message.c_str());
-        runtime.task_http = http_request_value(*request);
-        return lua_yieldk(lua, 0, 0, io_continue);
+        return io_request(lua, "http_request", parse_http_request, http_request_value, &Impl::task_http);
     }
     void release_task(std::int64_t token) {
         const auto found = tasks.find(token);
@@ -573,9 +545,7 @@ struct Runtime::Impl {
     }
     static int capture_task_value(lua_State* lua) {
         auto& runtime = self(lua);
-        runtime.conversion_bytes = 0;
-        std::set<const void*> ancestors; std::size_t nodes = 0;
-        runtime.task_value = lua_isnil(lua, 1) ? json::Value{} : runtime.json_value(lua, 1, 0, nodes, ancestors);
+        runtime.task_value = runtime.json_argument(lua, 1);
         return 0;
     }
     json::Value call_task(const json::Value& request, bool drop) {
@@ -666,10 +636,7 @@ struct Runtime::Impl {
         if (!runtime.callbacks.empty()) return luaL_error(lua, "Plugin already has a pending quick pick");
         if (runtime.next_callback == std::numeric_limits<std::int64_t>::max()) return luaL_error(lua, "UI request ids exhausted; reload plugin");
         luaL_checktype(lua, 2, LUA_TFUNCTION);
-        runtime.conversion_bytes = 0;
-        std::set<const void*> ancestors;
-        std::size_t nodes = 0;
-        auto options = runtime.json_value(lua, 1, 0, nodes, ancestors);
+        auto options = runtime.json_argument(lua, 1);
         const auto validated = parse_quick_pick(options);
         if (!validated) return luaL_error(lua, "%s", validated.error().message.c_str());
         const auto token = ++runtime.next_callback;

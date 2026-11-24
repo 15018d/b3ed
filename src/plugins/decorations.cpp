@@ -1,24 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The b3ed Authors
 #include "plugins/decorations.hpp"
+#include "plugins/validation.hpp"
 #include "core/utf8.hpp"
 #include <algorithm>
 #include <utility>
 
 namespace b3ed::plugins {
-namespace {
-bool id_ok(std::string_view id) {
-    return !id.empty() && id.size() <= 80 && id.front() >= 'a' && id.front() <= 'z' &&
-        std::ranges::all_of(id, [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.'; });
-}
-}
 Result<DecorationOperation> parse_decorations(const json::Value& value, bool clear) {
     if (!value.as_object()) return Error{0, "Decoration options must be an object"};
     for (const auto& [key, unused] : *value.as_object())
         if (key != "id" && (clear || (key != "ranges" && key != "style" && key != "color")))
             return Error{0, "Unknown decoration option: " + key};
     const auto* id = value.find("id");
-    if (!id || !id->as_string() || !id_ok(*id->as_string())) return Error{0, "Invalid decoration id"};
+    if (!id || !id->as_string() || !valid_id(*id->as_string())) return Error{0, "Invalid decoration id"};
     DecorationOperation result; result.id = *id->as_string();
     if (clear) return result;
     DecorationStyle style = DecorationStyle::Background;
@@ -62,7 +57,7 @@ Result<DecorationOperation> parse_decorations(const json::Value& value, bool cle
 }
 Status DecorationStore::apply(std::string_view owner, std::uint64_t buffer, const std::shared_ptr<Document>& document,
                               std::span<const DecorationOperation> operations) {
-    if (!id_ok(owner) || buffer == 0 || !document || operations.size() > 64) return Error{0, "Invalid decoration owner, document or batch"};
+    if (!valid_id(owner) || buffer == 0 || !document || operations.size() > 64) return Error{0, "Invalid decoration owner, document or batch"};
     // Закрытый документ не удерживается подпиской и не занимает квоту следующего пакета.
     std::erase_if(buffers_, [](const auto& entry) { return entry.second.document.expired(); });
     const auto old = buffers_.find(buffer);
@@ -73,7 +68,7 @@ Status DecorationStore::apply(std::string_view owner, std::uint64_t buffer, cons
         return at <= text.size() && (at == text.size() || !utf8::is_continuation(static_cast<unsigned char>(text.at(at))));
     };
     for (const auto& op : operations) {
-        if (!id_ok(op.id) || op.ranges.size() > 512) return Error{0, "Invalid decoration set"};
+        if (!valid_id(op.id) || op.ranges.size() > 512) return Error{0, "Invalid decoration set"};
         for (const auto& decoration : op.ranges)
             if (decoration.range.start >= decoration.range.end || !boundary(decoration.range.start) || !boundary(decoration.range.end))
                 return Error{0, "Decoration range is outside the document or splits UTF-8"};

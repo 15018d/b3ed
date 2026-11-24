@@ -2,6 +2,7 @@
 // Copyright (C) 2026 The b3ed Authors
 
 #include "plugins/settings.hpp"
+#include "plugins/validation.hpp"
 #include <algorithm>
 #include <cmath>
 #include "core/utf8.hpp"
@@ -30,10 +31,6 @@ bool bounded(const json::Value& value) {
     std::size_t bytes = 0;
     return bounded(value, 0, nodes, bytes);
 }
-bool id_ok(std::string_view id) {
-    return !id.empty() && id.size() <= 80 && id.front() >= 'a' && id.front() <= 'z' &&
-        std::ranges::all_of(id, [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.'; });
-}
 }  // namespace
 Result<std::vector<config::SettingSpec>> parse_settings(const json::Value& value) {
     const auto* array = value.as_array();
@@ -46,7 +43,7 @@ Result<std::vector<config::SettingSpec>> parse_settings(const json::Value& value
                 return Error{0, "Unknown plugin setting field: " + key};
         const auto* id = item.find("id");
         const auto* initial = item.find("default");
-        if (!id || !id->as_string() || !id_ok(*id->as_string()) || !initial || initial->is_null() || !bounded(*initial) ||
+        if (!id || !id->as_string() || !valid_id(*id->as_string()) || !initial || initial->is_null() || !bounded(*initial) ||
             std::ranges::find(result, *id->as_string(), &config::SettingSpec::key) != result.end())
             return Error{0, "Plugin setting requires a unique id and a bounded non-null default"};
         config::SettingSpec spec{.key = *id->as_string(), .default_value = *initial, .per_language = true};

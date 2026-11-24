@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The b3ed Authors
 #include "plugins/panels.hpp"
+#include "plugins/validation.hpp"
 #include "core/utf8.hpp"
 #include <algorithm>
 #include <set>
 
 namespace b3ed::plugins {
 namespace {
-bool id_ok(std::string_view id) {
-    return !id.empty() && id.size() <= 80 && id.front() >= 'a' && id.front() <= 'z' &&
-        std::ranges::all_of(id, [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.'; });
-}
 bool line_ok(std::string_view text, std::size_t limit) {
     return text.size() <= limit && utf8::is_valid(text) &&
         std::ranges::none_of(text, [](unsigned char c) { return c < 32 || c == 127; });
@@ -24,7 +21,7 @@ Result<FormSpec> parse_form(const json::Value& value) {
     std::set<std::string> ids;
     for (const auto& item : *fields->as_array()) {
         const auto* id = item.find("id"); const auto* label = item.find("label"); const auto* text = item.find("text");
-        if (!item.as_object() || item.as_object()->size() != 3 || !id || !id->as_string() || !id_ok(*id->as_string()) ||
+        if (!item.as_object() || item.as_object()->size() != 3 || !id || !id->as_string() || !valid_id(*id->as_string()) ||
             !ids.insert(*id->as_string()).second || !label || !label->as_string() || label->as_string()->empty() ||
             !line_ok(*label->as_string(), 128) || !text || !text->as_string() || !line_ok(*text->as_string(), 8192))
             return Error{0, "Invalid form field (unique id, label and single-line text up to 8192 bytes)"};
@@ -34,9 +31,9 @@ Result<FormSpec> parse_form(const json::Value& value) {
     for (const auto& item : *actions->as_array()) {
         const auto* id = item.find("id"); const auto* label = item.find("label"); const auto* command = item.find("command");
         const auto* disabled = item.find("disabled");
-        if (!item.as_object() || item.as_object()->size() != (disabled ? 4U : 3U) || !id || !id->as_string() || !id_ok(*id->as_string()) ||
+        if (!item.as_object() || item.as_object()->size() != (disabled ? 4U : 3U) || !id || !id->as_string() || !valid_id(*id->as_string()) ||
             !ids.insert(*id->as_string()).second || !label || !label->as_string() || label->as_string()->empty() ||
-            !line_ok(*label->as_string(), 128) || !command || !command->as_string() || !id_ok(*command->as_string()) ||
+            !line_ok(*label->as_string(), 128) || !command || !command->as_string() || !valid_id(*command->as_string()) ||
             (disabled && !disabled->as_bool())) return Error{0, "Invalid form action"};
         form.actions.push_back({*id->as_string(), *label->as_string(), *command->as_string(), disabled && disabled->as_bool() == true});
     }
@@ -73,7 +70,7 @@ Result<PanelOperation> parse_panel(const json::Value& value, bool close, bool in
         } else if (interactive && (key == "fields" || key == "actions" || key == "message")) { continue; }
         else { return Error{0, "Unknown panel option: " + key}; }
     }
-    if (!id_ok(result.id)) return Error{0, "Invalid panel id"};
+    if (!valid_id(result.id)) return Error{0, "Invalid panel id"};
     if (close) return result;
     if (result.title.empty() || result.title.size() > 256 || !utf8::is_valid(result.title) ||
         std::ranges::any_of(result.title, [](unsigned char c) { return c < 32 || c == 127; })) return Error{0, "Invalid panel title"};
@@ -93,7 +90,7 @@ Result<json::Object> form_arguments(const FormSpec& form, const std::vector<std:
     return args;
 }
 Status PanelStore::apply(std::string_view owner, std::span<const PanelOperation> operations) {
-    if (!id_ok(owner) || operations.size() > 64) return Error{0, "Invalid panel owner or batch"};
+    if (!valid_id(owner) || operations.size() > 64) return Error{0, "Invalid panel owner or batch"};
     auto next = panels_;
     for (const auto& op : operations) {
         const Key key{std::string(owner), op.id};

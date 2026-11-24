@@ -2,6 +2,7 @@
 // Copyright (C) 2026 The b3ed Authors
 #pragma once
 // Доверенные процессы Lua-задач: проверенный argv, ограниченный вывод и отменяемое владение.
+#include "plugins/io_operation.hpp"
 #include "plugins/file_io.hpp"
 #include "platform/owned_process.hpp"
 
@@ -17,20 +18,19 @@ json::Value process_request_value(const ProcessRequest& request);
 json::Value process_error(std::string code, std::string message, int system_code = 0);
 bool valid_process_result(const json::Value& value, std::size_t limit);
 
-class TaskProcess {
+class TaskProcess final : public IoOperation {
 public:
-    using Clock = std::chrono::steady_clock;
     static constexpr std::size_t kLimit = 32;
     static Result<std::shared_ptr<TaskProcess>> start(const ProcessRequest& request, std::function<void()> wake,
         std::function<bool()> cancelled = {});
-    ~TaskProcess();
+    ~TaskProcess() override;
     TaskProcess(const TaskProcess&) = delete;
     TaskProcess& operator=(const TaskProcess&) = delete;
     TaskProcess(TaskProcess&&) = delete;
     TaskProcess& operator=(TaskProcess&&) = delete;
-    bool ready() const;
-    Clock::time_point deadline() const { return deadline_; }
-    json::Value take();
+    bool ready() const override;
+    Clock::time_point deadline() const override { return deadline_; }
+    json::Value take() override;
 private:
     struct State;
     TaskProcess(std::shared_ptr<State> state, Clock::time_point deadline);

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 The b3ed Authors
 
 #include "plugins/manifest.hpp"
+#include "plugins/validation.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -16,10 +17,6 @@
 
 namespace b3ed::plugins {
 namespace {
-bool name_ok(std::string_view text) {
-    return !text.empty() && text.size() <= 80 && text.front() >= 'a' && text.front() <= 'z' &&
-        std::ranges::all_of(text, [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.'; });
-}
 bool line_ok(std::string_view text) {
     return !text.empty() && text.size() <= 256 && std::ranges::none_of(text, [](unsigned char c) { return c < 32 || c == 127; });
 }
@@ -44,7 +41,7 @@ Result<std::vector<std::string>> names(const json::Value& root, std::string_view
         const auto* name = item.as_string();
         const bool language = key == "activation_languages";
         const bool valid = name && (language ? (!name->empty() && name->size() <= 128 && name->front() >= 'a' && name->front() <= 'z' &&
-            std::ranges::all_of(*name, [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.' || c == '+'; })) : name_ok(*name));
+            std::ranges::all_of(*name, [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.' || c == '+'; })) : valid_id(*name));
         if (!valid || std::ranges::find(result, *name) != result.end())
             return Error{0, "Invalid or duplicate name in " + std::string(key)};
         result.push_back(*name);
@@ -60,7 +57,7 @@ Status contributions(const json::Value& value, std::string_view key, ResourceKin
         const auto* id = item.find("id");
         const auto* name = item.find("name");
         const auto* path = item.find("path");
-        if (!item.as_object() || item.as_object()->size() != 3 || !id || !id->as_string() || !name_ok(*id->as_string()) ||
+        if (!item.as_object() || item.as_object()->size() != 3 || !id || !id->as_string() || !valid_id(*id->as_string()) ||
             !ids.insert(*id->as_string()).second || !name || !name->as_string() || !line_ok(*name->as_string()) ||
             !path || !path->as_string() || !relative_ok(*path->as_string()) || !path->as_string()->ends_with(".json"))
             return Error{0, "Plugin resource requires a unique id, name and relative JSON path"};
@@ -89,7 +86,7 @@ Result<Manifest> parse_manifest(std::string_view text) {
         if (key == std::string_view("id")) result.id = *value->as_string();
         else result.name = *value->as_string();
     }
-    if (!name_ok(result.id)) return Error{0, "Invalid plugin id"};
+    if (!valid_id(result.id)) return Error{0, "Invalid plugin id"};
     if (const auto* entry = root->find("entry")) {
         if (!entry->as_string() || !relative_ok(*entry->as_string()) || !entry->as_string()->ends_with(".lua"))
             return Error{0, "Invalid Lua entry path"};
@@ -121,7 +118,7 @@ Result<Manifest> parse_manifest(std::string_view text) {
             if (!item.as_object() || item.as_object()->size() != 2) return Error{0, "Command requires name and title"};
             const auto* name = item.find("name");
             const auto* title = item.find("title");
-            if (!name || !name->as_string() || !name_ok(*name->as_string()) || !title || !title->as_string() || !line_ok(*title->as_string()))
+            if (!name || !name->as_string() || !valid_id(*name->as_string()) || !title || !title->as_string() || !line_ok(*title->as_string()))
                 return Error{0, "Invalid plugin command"};
             if (std::ranges::find(result.commands, *name->as_string(), &Command::name) != result.commands.end()) return Error{0, "Duplicate plugin command"};
             result.commands.push_back({*name->as_string(), *title->as_string()});
