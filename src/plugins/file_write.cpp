@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The b3ed Authors
 #include "plugins/file_write.hpp"
+#include "core/operation_slot.hpp"
 #include <atomic>
 #include <system_error>
 #include <thread>
@@ -65,14 +66,6 @@ bool valid_write_result(const json::Value& value) {
 }
 namespace {
 std::atomic<std::size_t>& live_writes() { static std::atomic<std::size_t> count{0}; return count; }
-struct WriteSlot {
-    WriteSlot() = default;
-    WriteSlot(const WriteSlot&) = delete;
-    WriteSlot& operator=(const WriteSlot&) = delete;
-    WriteSlot(WriteSlot&&) = delete;
-    WriteSlot& operator=(WriteSlot&&) = delete;
-    ~WriteSlot() { --live_writes(); }
-};
 }
 struct FileWrite::State {
     std::atomic<bool> cancelled{false};
@@ -86,10 +79,8 @@ Result<std::shared_ptr<FileWrite>> FileWrite::start(const WriteRequest& request,
     std::function<bool()> cancelled) {
     const auto checked = parse_write_operation(write_operation_value(request));
     if (!checked) return checked.error();
-    if (live_writes().fetch_add(1) >= kLimit) {
-        --live_writes(); return Error{0, "Background file write capacity is exhausted"};
-    }
-    const auto slot = std::make_shared<WriteSlot>();
+    const auto slot = acquire_operation_slot(live_writes(), kLimit);
+    if (!slot) return Error{0, "Background file write capacity is exhausted"};
     auto state = std::make_shared<State>();
     const auto deadline = Clock::now() + request.timeout;
     try {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The b3ed Authors
 #include "plugins/http_io.hpp"
+#include "core/operation_slot.hpp"
 #include <algorithm>
 #include <atomic>
 #include <iostream>
@@ -129,14 +130,7 @@ int run_http_helper() {
 }
 namespace {
 std::atomic<std::size_t>& live_http() { static std::atomic<std::size_t> count{0}; return count; }
-struct HttpSlot {
-    HttpSlot() = default;
-    HttpSlot(const HttpSlot&) = delete;
-    HttpSlot& operator=(const HttpSlot&) = delete;
-    HttpSlot(HttpSlot&&) = delete;
-    HttpSlot& operator=(HttpSlot&&) = delete;
-    ~HttpSlot() { --live_http(); }
-};
+
 json::Value helper_result(const Result<platform::ProcessOutput>& result, std::size_t limit) {
     if (!result) {
         if (result.error().code == platform::kErrorProcessTimeout) return read_error("timeout", "HTTP request timed out; server effects may have occurred");
@@ -162,8 +156,8 @@ Result<std::shared_ptr<TaskHttp>> TaskHttp::start(const platform::HttpRequest& r
     std::function<void()> wake, std::function<bool()> cancelled) {
     const auto checked = parse_http_request(http_request_value(request)); if (!checked) return checked.error();
     const auto deadline = Clock::now() + checked->timeout;
-    if (live_http().fetch_add(1) >= kLimit) { --live_http(); return Error{0, "HTTP operation capacity is exhausted"}; }
-    const auto slot = std::make_shared<HttpSlot>();
+    const auto slot = acquire_operation_slot(live_http(), kLimit);
+    if (!slot) return Error{0, "HTTP operation capacity is exhausted"};
     auto state = std::make_shared<State>();
     const auto input = json::write(http_request_value(*checked), {.indent = 0}) + '\n';
     try {

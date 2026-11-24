@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The b3ed Authors
 #include "plugins/process_io.hpp"
+#include "core/operation_slot.hpp"
 #include <algorithm>
 #include <atomic>
 #include <limits>
@@ -103,14 +104,7 @@ bool valid_process_result(const json::Value& value, std::size_t limit) {
 }
 namespace {
 std::atomic<std::size_t>& live_tasks() { static std::atomic<std::size_t> count{0}; return count; }
-struct ProcessSlot {
-    ProcessSlot() = default;
-    ProcessSlot(const ProcessSlot&) = delete;
-    ProcessSlot& operator=(const ProcessSlot&) = delete;
-    ProcessSlot(ProcessSlot&&) = delete;
-    ProcessSlot& operator=(ProcessSlot&&) = delete;
-    ~ProcessSlot() { --live_tasks(); }
-};
+
 json::Value process_result(const Result<platform::ProcessOutput>& result) {
     if (!result) {
         const auto& error = result.error();
@@ -138,8 +132,8 @@ Result<std::shared_ptr<TaskProcess>> TaskProcess::start(const ProcessRequest& re
     std::function<bool()> cancelled) {
     auto checked = parse_process_request(process_request_value(request));
     if (!checked) return checked.error();
-    if (live_tasks().fetch_add(1) >= kLimit) { --live_tasks(); return Error{0, "Background process operation capacity is exhausted"}; }
-    const auto slot = std::make_shared<ProcessSlot>();
+    const auto slot = acquire_operation_slot(live_tasks(), kLimit);
+    if (!slot) return Error{0, "Background process operation capacity is exhausted"};
     auto state = std::make_shared<State>();
     const auto deadline = Clock::now() + checked->timeout;
     try {

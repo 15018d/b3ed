@@ -2,6 +2,7 @@
 // Copyright (C) 2026 The b3ed Authors
 // Владение отменённым процессом передаётся фоновому сборщику; UI и сервис не join-ят I/O.
 #include "platform/process.hpp"
+#include "core/operation_slot.hpp"
 
 #include <atomic>
 #include <condition_variable>
@@ -19,7 +20,8 @@ std::atomic<std::size_t>& live_processes() {
 }
 
 struct BackgroundProcess::Lease {
-    Lease() = default;
+    explicit Lease(OperationSlot reservation) : slot(std::move(reservation)) {}
+    OperationSlot slot;
     Lease(const Lease&) = delete;
     Lease& operator=(const Lease&) = delete;
     Lease(Lease&&) = delete;
@@ -28,7 +30,6 @@ struct BackgroundProcess::Lease {
     std::condition_variable condition;
     bool released = false;
     std::unique_ptr<Process> retired;
-    ~Lease() { --live_processes(); }
     void release(std::unique_ptr<Process> process) {
         {
             const std::scoped_lock lock(mutex);
@@ -50,11 +51,9 @@ BackgroundProcess::BackgroundProcess(std::unique_ptr<Process> process, std::shar
 
 Result<std::unique_ptr<BackgroundProcess>> BackgroundProcess::start(const ProcessOptions& options,
     Process::Output on_stdout, Process::Output on_stderr, Process::Exit on_exit) {
-    if (live_processes().fetch_add(1) >= kLimit) {
-        --live_processes();
-        return Error{0, "Background process capacity is exhausted"};
-    }
-    auto lease = std::make_shared<Lease>();
+    auto slot = acquire_operation_slot(live_processes(), kLimit);
+    if (!slot) return Error{0, "Background process capacity is exhausted"};
+    auto lease = std::make_shared<Lease>(std::move(slot));
     // Резервируем сборщик до запуска потомка: отмена не создаёт новые потоки и не
     // зависит от наличия ресурсов для std::thread в noexcept-деструкторе.
     try {

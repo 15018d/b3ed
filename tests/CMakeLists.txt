@@ -16,6 +16,7 @@ add_executable(b3ed_tests
   core/json_test.cpp
   core/line_diff_test.cpp
   core/log_test.cpp
+  core/operation_slot_test.cpp
   core/piece_tree_test.cpp
   core/regex_test.cpp
   core/result_test.cpp
