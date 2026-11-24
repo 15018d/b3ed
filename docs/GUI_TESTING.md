@@ -1,4 +1,4 @@
-# Проверки GUI на Linux
+# Проверки GUI
 
 ## X11
 
@@ -6,55 +6,54 @@
 tools/e2e/run.sh build/debug/src/app/b3ed
 ```
 
-Сценарии запускают Xvfb, Mesa llvmpipe и ввод через XTEST. Настройки, состояние,
-файлы и корзина изолированы. Это проверка X11, даже если рабочий стол использует Wayland.
-Отдельные наборы и фильтры перечислены в [CLAUDE.md](../CLAUDE.md).
+Прогон использует Xvfb, Mesa llvmpipe и XTEST, изолирует настройки, состояние,
+файлы и корзину. Это X11-проверка, даже на рабочем столе Wayland.
+Для параллельных наборов задавайте разные `xvfb-run -n`: одновременный `-a` может
+выбрать общий дисплей. Бинарник во время прогона не должен перелинковываться.
+
+Отдельные наборы запускаются из корня: `bash tools/e2e/<имя>.sh [бинарник]`,
+Python-сценарии — `python3 tools/e2e/<имя>.py [бинарник]`.
+Где поддержан фильтр: `B3ED_E2E_FILTER=rename_foreign_unsaved bash tools/e2e/rename.sh`.
+
+| Область | Наборы в `tools/e2e/` |
+|---|---|
+| Ввод и редактирование | `graphemes.sh`, `indentation.sh`, `brackets.sh`, `smart_indent.sh`, `comments.sh`, `snippets.sh` |
+| Поиск | `find.sh`, `replace_async.py`, `search_results.sh`, `search_diagnostics.py` |
+| Файлы и восстановление | `recovery.sh`, `history.sh` |
+| LSP | `completion.sh`, `navigation.sh`, `rename.sh`, `formatting.sh`, `code_actions.sh`, `typescript.sh` |
+| Терминал и оформление | `terminal.sh`, `themes.sh`, `file_icons.sh`, `icon_fonts.sh` |
+| Плагины и ресурсы | `plugins.sh`, `plugin_resources.sh`, `plugin_languages.sh`, `plugin_settings.sh` |
+| UI плагинов | `plugin_ui.sh`, `plugin_panels.sh`, `plugin_forms.py`, `plugin_decorations.sh` |
+| Жизненный цикл | `plugin_lifecycle.sh`, `plugin_waits.sh` |
+| I/O плагинов | `plugin_files.sh`, `plugin_notes.sh`, `plugin_processes.sh`, `plugin_http.sh` |
 
 ## Нативный Wayland
 
 ```bash
 python3 tools/e2e/wayland.py build/release/src/app/b3ed
 B3ED_E2E_WAYLAND_SCALE=2 python3 tools/e2e/wayland.py build/release/src/app/b3ed
-```
-
-Прогон поднимает **отдельный виртуальный KWin**, без Xwayland. У него свои сокет
-Wayland, шина D-Bus без активации служб рабочего стола, настройки, кеш и состояние.
-`DISPLAY` удалён, `SDL_VIDEO_DRIVER=wayland` обязателен. Сценарий проверяет фактический
-видеодрайвер и масштаб в журнале редактора. KWin, IME и приложения завершаются вместе
-с прогоном; рабочий сеанс пользователя не получает тестовый ввод.
-Для совместимости с версиями KWin, фильтрующими тестовое расширение fake-input,
-в окружении этого виртуального композитора включён `KWIN_WAYLAND_NO_PERMISSION_CHECKS=1`.
-
-Нужны `kwin_wayland`, `dbus-run-session`, Python 3, C-компилятор, `pkg-config`,
-`wayland-scanner`, заголовки `wayland-client`/`xkbcommon` и `wayland-protocols`,
-содержащие `staging/ext-data-control/ext-data-control-v1.xml`. Масштаб 200% также
-требует `kscreen-doctor`. KWin должен предоставлять `org_kde_kwin_fake_input` ≥ 4,
-`ext_data_control_manager_v1` и доверенное соединение `zwp_input_method_v1`.
-Используются системные Mesa/EGL и программный рендер обоих участников.
-Ничего не скачивается и не устанавливается самим тестом.
-Отдельная задача Forgejo CI запускает этот набор на Debug-сборке с ASan/UBSan.
-
-Вспомогательный [wayland_client.c](../tools/e2e/wayland_client.c) компилируется во
-временный каталог с `-Wall -Wextra -Werror`. Заголовки и код стандартных протоколов
-генерируются из системных XML. Клиент эмулирует физические клавиши через тестовое
-расширение KWin, служит отдельным владельцем/получателем буфера обмена и работает
-тестовым IME через доверенное соединение, которое создаёт сам KWin. Ввод проходит
-через композитор и SDL; события редактора напрямую не инъецируются.
-
-14 сценариев проверяют:
-
-- набор, Undo/Redo, русскую раскладку и Ctrl-команды;
-- Unicode-обмен между процессами, копирование из редактора, PRIMARY и среднюю кнопку;
-- IME: предварительный текст, подтверждение, Undo, паузу автосохранения и потерю фокуса;
-- фокус между окнами и автосохранение при уходе;
-- внешние изменения, замену с сохранённым mtime, конфликт и восстановление несохранённого;
-- hot exit, восстановление удалённого файла и многострочные результаты Find in Files.
-
-Один сценарий выбирается подстрокой:
-
-```bash
 B3ED_E2E_FILTER=ime_autosave python3 tools/e2e/wayland.py build/release/src/app/b3ed
 ```
+
+Сценарий поднимает отдельный виртуальный KWin без Xwayland, со своими Wayland-сокетом,
+D-Bus, IME, настройками и состоянием. `DISPLAY` удалён, драйвер и масштаб проверяются
+по журналу. Рабочий сеанс пользователя не получает ввод; дочерние процессы завершаются
+с прогоном. Для тестового fake-input только у виртуального KWin включён
+`KWIN_WAYLAND_NO_PERMISSION_CHECKS=1`.
+
+Нужны `kwin_wayland`, `dbus-run-session`, Python 3, C-компилятор, `pkg-config`,
+`wayland-scanner`, заголовки wayland-client/xkbcommon, системные Mesa/EGL и
+wayland-protocols с `staging/ext-data-control/ext-data-control-v1.xml`.
+Для масштаба 200% нужен `kscreen-doctor`. KWin должен предоставлять
+`org_kde_kwin_fake_input` ≥ 4, `ext_data_control_manager_v1` и доверенный `zwp_input_method_v1`.
+Тест ничего не скачивает и не устанавливает.
+
+[wayland_client.c](../tools/e2e/wayland_client.c) собирается во временный каталог
+с `-Wall -Wextra -Werror`, протоколы генерируются из системных XML. Клиент посылает
+физические клавиши через KWin, держит clipboard/PRIMARY и тестовый IME; ввод проходит
+композитор и SDL. Проверяются раскладки/Ctrl-команды, Unicode-обмен, IME/Undo,
+фокус/автосохранение, внешние изменения, hot exit и многострочный Find in Files.
+Отдельная задача CI запускает Debug с ASan/UBSan.
 
 ### Санитайзеры и EGL
 
@@ -65,21 +64,15 @@ TSAN_OPTIONS="suppressions=$PWD/tools/sanitizers/tsan.supp" \
     python3 tools/e2e/wayland.py build/tsan/src/app/b3ed
 ```
 
-При выгрузке EGL до завершения процесса Mesa может оставить глобальные кеши,
-уже не имеющие имён модулей в отчёте LSan. Тогда штатные подавления
-`libEGL_mesa`/`libgallium` не распознают их. `B3ED_E2E_PIN_MESA=1` удерживает
-`libEGL_mesa.so.0` через `LD_PRELOAD` **только в процессах редактора**; динамический
-runtime GCC ASan при наличии ставится первым. Проверка утечек остаётся включённой,
-новые подавления не добавляются. На системах, где такой проблемы нет, флаг не нужен.
+Выгрузка EGL может лишить глобальные кеши Mesa имён модулей в отчёте LSan.
+`B3ED_E2E_PIN_MESA=1` удерживает `libEGL_mesa.so.0` через `LD_PRELOAD` только в редакторе,
+чтобы работали штатные узкие подавления. Runtime GCC ASan при наличии идёт первым.
+Проверка утечек сохраняется; на системах без этой проблемы флаг не нужен.
 
-## Границы проверки
+## Ручная проверка перед релизом
 
-Автоматический Wayland-прогон проверяет KWin и программный рендер. Он не заменяет
-ручные проверки GNOME/Mutter, wlroots, реальной видеокарты, смены мониторов и дробного
-масштаба. Тестовый IME проверяет протокольную композицию, но не интерфейс выбора
-кандидатов конкретных IBus/Fcitx. Системные файловые порталы в этом прогоне не запускаются:
-настроены встроенные диалоги редактора.
-
-Ручная проверка перед Linux-релизом: X11 и нативный Wayland на рабочем столе,
-смена раскладки/AltGr, настоящий IME, clipboard/PRIMARY, фокус и системные диалоги,
-перенос между мониторами с разным масштабом, сохранение/внешние правки и hot exit.
+Автопрогон покрывает KWin и программный рендер. Дополнительно проверьте X11,
+GNOME/Mutter и wlroots, реальный GPU, AltGr, IBus/Fcitx с выбором кандидатов,
+clipboard/PRIMARY, фокус, системные диалоги, разные мониторы и дробный масштаб,
+сохранение/внешние правки и hot exit. В автопрогоне настроены встроенные диалоги;
+системные порталы не запускаются.

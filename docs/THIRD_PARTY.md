@@ -1,6 +1,6 @@
 # Сторонние компоненты
 
-Библиотечные зависимости подключаются при сборке через CMake FetchContent с фиксированной версией:
+Зависимости закреплены по версии и SHA-256 через CMake FetchContent:
 ядро — [cmake/Dependencies.cmake](../cmake/Dependencies.cmake),
 подсветка синтаксиса — [cmake/DependenciesSyntax.cmake](../cmake/DependenciesSyntax.cmake),
 Lua — [cmake/DependenciesLua.cmake](../cmake/DependenciesLua.cmake),
@@ -22,13 +22,13 @@ GUI — [cmake/DependenciesGui.cmake](../cmake/DependenciesGui.cmake) (толь�
 | [Lua](https://www.lua.org/ftp/) | 5.4.9 | MIT | `b3ed_plugins`: отдельная VM на процесс плагина, ограниченные стандартные библиотеки | официальный архив + опубликованный SHA-256 `2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6` |
 | [Font Awesome Free Solid](https://github.com/FortAwesome/Font-Awesome/tree/6.7.2) | 6.7.2 | SIL OFL 1.1 (TTF) | `b3ed_ui`: встроенные значки дерева, общий атлас глифов | оригинальный TTF в `resources/fonts`, SHA-256 при конфигурации |
 | [Unicode UCD](https://www.unicode.org/Public/18.0.0/ucd/) | 18.0.0 | Unicode-3.0 | `b3ed_core`: свойства графем; conformance fixture только в тестах | производная таблица и официальный тест, генератор с SHA-256 — [tools/unicode](../tools/unicode/README.md) |
-| fontconfig | системная | MIT | `b3ed_render` (Linux): поиск шрифтов | пакет дистрибутива |
+| fontconfig | системная | MIT | `b3ed_render`: поиск шрифтов | пакет дистрибутива |
 | [libcurl](https://curl.se/download.html) | 8.23.0 | curl (MIT-подобная) | `b3ed_platform`: только HTTP-помощник доверенных плагинов | официальный архив + SHA-256; подпись Daniel Stenberg проверена |
 | [OpenSSL](https://openssl-library.org/) | системная, 3.x и новее | Apache-2.0 | libcurl: TLS и системное доверие | пакет дистрибутива (`libssl-dev`), динамическая линковка |
 | [doctest](https://github.com/doctest/doctest) | 2.4.12 | MIT | только тесты | git-тег |
 
 Все лицензии совместимы с GPL-3.0-or-later (FreeType используем под FTL). При распространении
-бинарных сборок тексты лицензий PCRE2, sljit, SDL3, FreeType (`docs/FTL.TXT`), HarfBuzz,
+бинарных сборок тексты лицензий PCRE2, sljit, SDL3, FreeType (FTL), HarfBuzz,
 tree-sitter, Lua (`docs/LUA-LICENSE.txt`), libvterm (`docs/LIBVTERM-LICENSE.txt`), грамматик, Font Awesome
 (`resources/fonts/FONT-AWESOME-LICENSE.txt`) и Unicode (`docs/UNICODE-LICENSE.txt`)
 должны поставляться вместе с b3ed. Лицензия libcurl включена в
@@ -56,24 +56,19 @@ GPG-проверка относится к коммиту тега, а не к �
 ## Как обновить зависимость
 
 1. Скачать новый архив релиза и проверить его подпись ключом из `SECURITY.md` проекта.
-2. Обновить `URL` и `URL_HASH` в `cmake/Dependencies.cmake` (`sha256sum <архив>`).
+2. Обновить `URL` и `URL_HASH` в соответствующем `cmake/Dependencies*.cmake` (`sha256sum <архив>`).
 3. Обновить таблицу выше.
 
 ## tree-sitter: счётчики общих поддеревьев
 
-Рантайм 0.25.10 меняет `ref_count` атомарно, но проверки читают его как `volatile`,
-а `ts_subtree_clone` копирует счётчик общим `memcpy`. При изменении, клонировании
-и удалении копий дерева в разных потоках это даёт гонки данных. Копии деревьев
-используются согласно [контракту API](https://tree-sitter.github.io/tree-sitter/using-parsers/3-advanced-parsing.html#concurrency);
-гонку выявил TSan в новом тесте TypeScript с быстрыми правками и undo.
+В 0.25.10 проверки читают `ref_count` как volatile, а clone копирует его через memcpy;
+при edit/clone/delete копий из разных потоков это даёт гонку. Использование копий
+соответствует [контракту API](https://tree-sitter.github.io/tree-sitter/using-parsers/3-advanced-parsing.html#concurrency).
 
-[cmake/PatchTreeSitter.cmake](../cmake/PatchTreeSitter.cmake) собирает отдельную копию
-рантайма: сравнения счётчика используют атомарную загрузку, клонирование копирует
-байты до/после счётчика, а новый счётчик, как и раньше, устанавливается в 1.
-Представление структур, API и версия грамматик сохраняются. Это позволяет разбирать
-копии в фоне без общей блокировки парсера и UI. Исходники FetchContent не изменяются;
-при изменении ожидаемых участков конфигурация останавливается для пересмотра патча.
-Проверяются юнит-тесты и повторные прогоны подсветки под TSan.
+[PatchTreeSitter.cmake](../cmake/PatchTreeSitter.cmake) собирает отдельную копию:
+атомарная загрузка счётчика, копирование остальных полей, новый счётчик равен 1.
+API/ABI сохраняются, исходник FetchContent не меняется. Изменение ожидаемых участков
+останавливает конфигурацию для пересмотра патча. Проверки — тесты подсветки под TSan.
 
 ## libvterm: ограничения парсера
 

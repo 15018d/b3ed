@@ -1,39 +1,26 @@
-# b3ed — как продолжать разработку
+# Разработка b3ed
 
-Этот файл — точка входа для нового разработчика или нового чата с AI-ассистентом.
-Что за проект — [README.md](README.md); как устроен — [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md);
-что сделано и что дальше — [docs/ROADMAP.md](docs/ROADMAP.md) (раздел «Текущее состояние»).
+[Обзор и запуск](README.md) · [Архитектура](docs/ARCHITECTURE.md) ·
+[Текущее состояние и планы](docs/ROADMAP.md)
 
 ## Суть
 
-Свободный компактный редактор кода на C++20 для ежедневной локальной работы:
-удобная готовая база и широкая расширяемость. Ближайший релиз — для первых внешних
-пользователей Linux. Разрабатываем только для Linux (X11 и Wayland).
-Свой GPU-рендер (SDL3 + OpenGL 3.3, FreeType + HarfBuzz), tree-sitter,
-Lua-плагины в отдельных процессах. GPL-3.0-or-later.
-Markdown с подсветкой и предпросмотром должен войти в стандартную поставку.
-Полный Git-интерфейс, отладчик и runner — возможные расширения, а не обязательная база.
-Общий C ABI отложен; подключение грамматик — отдельная задача.
+Редактор кода C++20 для Linux (X11 и Wayland), GPL-3.0-or-later.
+SDL3/OpenGL, FreeType/HarfBuzz, tree-sitter, отдельные Lua-хосты.
+Ближайшая цель — повседневная работа, Markdown с предпросмотром и первый релиз.
+Общий C ABI отложен; крупные IDE-инструменты развиваются по потребности как расширения.
 
-Неизменные принципы:
-- **Сам редактор никогда не ходит в сеть.** Никаких встроенных обновлений, телеметрии,
-  отправки краш-репортов, обязательных аккаунтов, встроенного ИИ и рекламы.
-  Это не запрещает сеть у доверенных плагинов и внешних программ пользователя.
-- **Плагинам доверяем как обычным программам пользователя.** Целевая модель — файлы,
-  процессы и сеть без системы разрешений. Текущий Lua API ещё ограничен: расширяем его
-  отдельными проверенными шагами, не выдаём план за готовые возможности.
-  Длительный I/O должен поддерживать отмену и сохранять отзывчивость; отдельный процесс
-  защищает редактор от сбоя, а не от действий доверенного плагина в системе.
-- **API плагинов пока в разработке:** обратная совместимость не требуется.
-  Проверки версии и возможностей — задел на будущее; при изменениях обновлять
-  контракт, примеры и проверки без слоёв legacy, миграций и алиасов старых API.
-- **Гибкость через данные:** настройки, клавиши, меню — JSON-файлы (формат Sublime), всё
-  поведение — именованные команды. Новое — сначала как команда + конфиг, а не жёсткий код.
-- **UI-поток не блокируется:** I/O, разбор, поиск — в фоне. 0 % CPU в простое.
-- **Целевые бюджеты:** первый кадр < 150 мс, клавиша → кадр < 8 мс.
-  Фиксировать сценарий, сборку и окружение; различать холодный и повторный запуск,
-  бенчмарк ядра и работу всего редактора. Регрессии запуска проверять (`B3ED_LOG=debug`).
-- **Платформенный код — только в `src/platform/`.**
+- Сам редактор не обращается в сеть: без обновлений, телеметрии, краш-репортов,
+  аккаунтов, встроенного ИИ и рекламы. Доверенные плагины/внешние программы могут.
+- Плагины работают с правами пользователя. Системный API расширяется поэтапно,
+  без системы разрешений; длительный I/O требует отмены и явного владельца.
+- API плагинов в разработке, обратная совместимость не требуется. Меняйте контракт,
+  примеры и проверки вместе, без legacy-слоёв, миграций и алиасов старых API.
+- Поведение — именованные команды и JSON-данные: настройки, клавиши, меню.
+- UI не блокируется: I/O, разбор и поиск в фоне, в простое ожидание событий.
+  Системный код — в `src/platform/`.
+- Бюджеты: первый кадр < 150 мс, клавиша → кадр < 8 мс. Фиксируйте сборку,
+  сценарий и окружение; различайте холодный/повторный запуск, ядро и кадр.
 
 ## Работа с автором
 
@@ -47,81 +34,47 @@ Markdown с подсветкой и предпросмотром должен в
 - Работа идёт кусками (фича + тесты + документация + сообщение коммита). Крупные решения
   (зависимости, архитектура) — с обоснованием; спорные — спросить.
 
-## Сборка и проверка (каждый кусок)
-
-Ninja сам загружает все ядра; меньше — `-j N` (`cmake --build --preset debug -j 8`) или
-`CMAKE_BUILD_PARALLEL_LEVEL`. Если ccache установлен, он подключается сам (`-DB3ED_CCACHE=OFF` —
-без него); архивы зависимостей — в общем кеше `~/.cache/b3ed/downloads` (`B3ED_DOWNLOAD_DIR`):
-новый каталог сборки не ходит в сеть. Мало памяти — `-DB3ED_LINK_JOBS=2`. Замеры и почему без
-PCH и быстрого линкера — `cmake/BuildSpeed.cmake`.
+## Сборка и проверка
 
 ```bash
-./scripts/install-deps-ubuntu.sh            # один раз: тулчейн, X11/Wayland, Xvfb
-cmake --preset debug && cmake --build --preset debug   # GCC, ASan+UBSan, -Werror в CI
-./build/debug/tests/b3ed_tests              # юнит-тесты (doctest)
+./scripts/install-deps-ubuntu.sh   # Arch: install-deps-arch.sh
+cmake --preset debug -DB3ED_WERROR=ON
+cmake --build --preset debug -j 8
+ctest --preset debug
 
-# Clang + ASan (Clang ловит то, что пропускает GCC, и наоборот)
 CC=clang CXX=clang++ cmake --preset debug -B build/clang-asan -DB3ED_WERROR=ON
-cmake --build build/clang-asan && build/clang-asan/tests/b3ed_tests
+cmake --build build/clang-asan -j 8
+build/clang-asan/tests/b3ed_tests
 
-cmake --preset release && cmake --build --preset release && build/release/tests/b3ed_tests
-# (release с fortify даёт свои предупреждения — например, неиспользованный результат write())
+cmake --preset release
+cmake --build --preset release -j 8
+build/release/tests/b3ed_tests
 
-# ThreadSanitizer — обязателен, если трогали потоки (наблюдатель, индекс, поиск, подсветка)
-CC=clang CXX=clang++ cmake --preset debug -B build/tsan -DB3ED_SANITIZE=OFF -DB3ED_TSAN=ON
-cmake --build build/tsan
-export TSAN_OPTIONS="suppressions=$PWD/tools/sanitizers/tsan.supp"
-build/tsan/tests/b3ed_tests
-
-run-clang-tidy -p build/debug -quiet "^$PWD/src/"   # должно быть 0 замечаний
-
-bash tools/e2e/graphemes.sh                 # Unicode: графемы, ввод/мышь, Undo, переносы и внешние правки
-bash tools/e2e/indentation.sh               # отступы: Backspace/Tab/Shift+Tab, смешанные табы, настройки, Undo и сплиты
-bash tools/e2e/brackets.sh                  # скобки: пары, выделения, Enter, буквальные вставки, Undo/Redo и сплиты
-bash tools/e2e/smart_indent.sh              # контекст C/C++ и Python: блоки, строки/комментарии, скобки, Undo и reload правил
-bash tools/e2e/comments.sh                  # Ctrl+/: языки, выделения, Undo, Set Syntax/Save As и reload
-bash tools/e2e/snippets.sh                  # сниппеты: переходы, повторы, вложенность, выбор, переменные, фокус и сплиты
-bash tools/e2e/recovery.sh                  # удаление/замена с сохранённым mtime: backup, hot exit, autosave и crash
-bash tools/e2e/find.sh                      # фоновый поиск/переходы, повторные замены, regex, Unicode и Undo/Redo
-python3 tools/e2e/replace_async.py          # отмена плана замен: текст, выделение, поля, вкладки и закрытие
-bash tools/e2e/search_results.sh            # Find in Files: полные диапазоны, Unicode, история, сплиты и удалённые файлы
-python3 tools/e2e/search_diagnostics.py     # ошибки/пропуски, FIFO, лимиты пояснений, сброс и навигация
-python3 tools/e2e/wayland.py build/release/src/app/b3ed  # нативный Wayland в отдельном KWin: ввод, IME, clipboard, фокус и файлы
-# Масштаб 200%, зависимости и санитайзеры — docs/GUI_TESTING.md
-bash tools/e2e/completion.sh                # LSP e2e с управляемым Python-сервером (без clangd)
-bash tools/e2e/navigation.sh                # ссылки, определения, отмена и UTF-16
-bash tools/e2e/history.sh                   # история переходов, закрытые файлы и правки
-bash tools/e2e/rename.sh                    # переименование, версии, конфликты, undo
-bash tools/e2e/formatting.sh                # документ/выделение, отступы, отмена и undo
-bash tools/e2e/code_actions.sh              # диагностики, resolve, команды сервера и applyEdit
-bash tools/e2e/terminal.sh                  # настоящий PTY: shell, clipboard, resize, job control, idle
-bash tools/e2e/themes.sh                    # пиксели окна: темы, live reload, терминальная палитра
-bash tools/e2e/file_icons.sh                # значки дерева: правила, цвета, отключение, reload, zoom
-bash tools/e2e/icon_fonts.sh                # внешние шрифты: глифы, fallback, overrides, пути, zoom
-bash tools/e2e/typescript.sh                # TS/TSX: подсветка, настройки, Set Syntax, Save As, id в LSP
-bash tools/e2e/plugins.sh                   # Lua: модули, команды, события, undo, reload, таймауты и idle
-bash tools/e2e/plugin_resources.sh          # пакеты тем/иконок: выбор, шрифты, reload, disable, restart, без VM
-bash tools/e2e/plugin_languages.sh          # языки плагинов: подсветка, настройки/контексты, LSP, rollback и disable
-bash tools/e2e/plugin_ui.sh                 # Lua quick pick: выбор/отмена, исходный контекст, фокус, reload и watchdog
-bash tools/e2e/plugin_panels.sh             # Lua-панели: вывод/copy, владение, фокус, лимиты, reload/disable и watchdog
-python3 tools/e2e/plugin_forms.py           # формы Notes: поля/кнопки, фокус, busy, исходный буфер и отмена владельца
-bash tools/e2e/plugin_decorations.sh        # Lua-декорации: пиксели, Unicode, версии, сплиты, квоты и освобождение
-bash tools/e2e/plugin_lifecycle.sh          # Lua-события и задачи: ввод, coalescing, отмена, сплиты, watchdog и idle
-bash tools/e2e/plugin_waits.sh              # Lua-ожидание: watchdog, ввод/фокус, отмена, reload/disable и простой
-bash tools/e2e/plugin_files.sh              # Lua-файлы: UTF-8, создание/замена, конфликты, исходный документ, отмена и Undo
-bash tools/e2e/plugin_notes.sh              # Notes: загрузка/создание/сохранение, исходная версия, конфликты, Undo и отмена/повтор
-bash tools/e2e/plugin_processes.sh          # Lua-процессы: argv/stdin/env, вывод, watchdog, отмена потомков, фокус и выход
-bash tools/e2e/plugin_http.sh               # HTTP(S): локальный сервер, статусы/ошибки, ввод/Undo, фокус и отмена соединений
-# Один сценарий: B3ED_E2E_FILTER=rename_foreign_unsaved bash tools/e2e/rename.sh
-bash tools/e2e/plugin_settings.sh           # Lua-настройки: слои/области, lazy activation, Set Syntax и Save As
-tools/e2e/run.sh                            # e2e в изолированном Xvfb (~15 мин; можно в фоне)
-tools/e2e/run.sh build/tsan/src/app/b3ed    # e2e на TSan-сборке (дольше)
+run-clang-tidy -p build/debug -quiet "^$PWD/src/"
+tools/e2e/run.sh build/debug/src/app/b3ed
 ```
 
-Скриншот для визуальной проверки: `build/debug/src/app/b3ed <файл> --exec <команда>
---exec type:текст --scroll <строк> --screenshot out.png` (кадр рисуется до разбора в фоне —
-для цветов подсветки смотрите release-сборку). CI (`.forgejo/workflows/ci.yml`): GCC и Clang
-с санитайзерами + e2e, GCC 13 (минимальный), clang-tidy, TSan.
+Проверяйте GCC/Clang, Debug с ASan/UBSan и Release: оптимизация даёт свои предупреждения.
+Clang-tidy должен проходить без замечаний; существующие предупреждения отделяйте
+сравнением с исходной ревизией. Сценарии GUI, отдельные наборы и Wayland —
+[GUI_TESTING.md](docs/GUI_TESTING.md).
+
+При изменении потоков обязателен TSan:
+
+```bash
+CC=clang CXX=clang++ cmake --preset debug -B build/tsan -DB3ED_SANITIZE=OFF -DB3ED_TSAN=ON
+cmake --build build/tsan -j 8
+TSAN_OPTIONS="suppressions=$PWD/tools/sanitizers/tsan.supp" build/tsan/tests/b3ed_tests
+```
+
+Ninja по умолчанию использует все ядра; ограничение — `-j N` или
+`CMAKE_BUILD_PARALLEL_LEVEL`. Ccache подключается автоматически (`B3ED_CCACHE=OFF`
+отключает). Архивы зависимостей кешируются в `~/.cache/b3ed/downloads`
+(`B3ED_DOWNLOAD_DIR`); лимит линковок — `B3ED_LINK_JOBS=2`.
+Обоснования настроек — [cmake/BuildSpeed.cmake](cmake/BuildSpeed.cmake).
+
+Снимок окна: `b3ed файл --exec type:текст --screenshot out.png`.
+`B3ED_LOG=debug` показывает этапы запуска. Состав CI — [.forgejo/workflows/ci.yml](.forgejo/workflows/ci.yml).
 
 ## Соглашения
 
@@ -160,27 +113,20 @@ tools/e2e/run.sh build/tsan/src/app/b3ed    # e2e на TSan-сборке (дол
 `kAppStateKeys` (`tests/ui/keymap_layout_test.cpp`, `tests/ui/menu_test.cpp`) — опечатка
 в имени команды или ключа ловится до запуска.
 
-## Подводные камни (уже наступали)
+## Подводные камни
 
-- Порядок шаблонов в `highlights.scm`: **позже — главнее** (запросы грамматик начинаются с
-  общего `(identifier) @variable`); C++ склеивается после C.
-- `WidgetHost`: удаление виджета — через `remove_child` (сбрасывает фокус/захват/наведение);
-  во время обработки мыши не удалять виджет под курсором — откладывать (`pending_*` в `after_events`).
-- Объявления методов видят только уже объявленные вложенные типы (тела — весь класс).
-- Сравнивать итераторы одного контейнера: `keys()` возвращает вектор по значению.
-- TSan в GUI-сборке видит ложные «инверсии блокировок» внутри libX11/libGLX/libdbus —
-  подавлены в `tools/sanitizers/tsan.supp` (только `deadlock:` и только для этих библиотек).
-- Параллельным GUI-прогонам нужны разные X-дисплеи: `xvfb-run -a` при одновременном
-  старте может выбрать один номер. Запускайте последовательно или задавайте разные `-n`.
-- Для e2e одновременно со сборкой используйте отдельную копию готового бинарника
-  (например, в `/tmp`): следующий запуск перелинковываемого файла может получить
-  `Permission denied`. Передайте путь к копии аргументом `tools/e2e/run.sh`.
-- e2e `autosave_toggle` однажды падал под сильной нагрузкой (цикл событий не просыпался
-  ~2 с); причина не найдена, запас времени увеличен — если повторится, расследовать.
-- Сессия (`hot_exit`): выход **не спрашивает** о несохранённом. В e2e, проверяющих вопрос при
-  выходе, — `{ "hot_exit": false }`; каталог состояния e2e изолирован (`XDG_STATE_HOME`).
-- `EditorApp` — объявление в `src/app/editor_app.hpp`, методы — по файлам подсистем
-  (`editor_app.cpp` — цикл и события, `app_views`, `app_project`, `app_find`, `app_files`,
-  `app_commands`, `app_settings`, `app_session`). Новая подсистема (git, LSP, терминал) — свой
-  файл `src/app/app_<имя>.cpp` (+ логика без UI — в своей библиотеке): каждый файл
-  компилируется 5–8 с, правка в нём — это 7–9 с ожидания, а не полсотни.
+- В `highlights.scm` поздний шаблон главнее, запросы C++ идут после C.
+- Удаляйте виджеты через `remove_child`; из обработчика мыши откладывайте удаление
+  до `after_events()`, иначе теряются фокус/захват и живой обработчик.
+- Объявление метода видит лишь ранее объявленные вложенные типы; тело — весь класс.
+  Сравнивайте итераторы одного контейнера: `keys()` возвращает вектор по значению.
+- Подавления ложных TSan deadlock в libX11/libGLX/libdbus ограничены этими библиотеками
+  в `tools/sanitizers/tsan.supp`.
+- GUI-прогонам нужны отдельные дисплеи: параллельный `xvfb-run -a` может выбрать один
+  номер. Используйте разные `-n` или последовательный запуск.
+- Для e2e одновременно со сборкой копируйте готовый бинарник в `/tmp` и передавайте
+  путь сценарию: перелинковка может временно сделать исходный файл недоступным.
+- В тестах подтверждения выхода ставьте `hot_exit: false`; изолируйте `XDG_STATE_HOME`.
+  Необъяснённый сбой `autosave_toggle` под нагрузкой требует расследования при повторе.
+- Новая подсистема приложения — `src/app/app_<имя>.cpp`, модель без UI — отдельная
+  библиотека. Состояние `EditorApp` выделяется постепенно, вместе с изменением поведения.
