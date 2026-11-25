@@ -69,8 +69,8 @@ TSAN_OPTIONS="suppressions=$PWD/tools/sanitizers/tsan.supp" build/tsan/tests/b3e
 
 Ninja по умолчанию использует все ядра; ограничение — `-j N` или
 `CMAKE_BUILD_PARALLEL_LEVEL`. Ccache подключается автоматически (`B3ED_CCACHE=OFF`
-отключает). Архивы зависимостей кешируются в `~/.cache/b3ed/downloads`
-(`B3ED_DOWNLOAD_DIR`); лимит линковок — `B3ED_LINK_JOBS=2`.
+отключает). Архивы исходников зависимостей входят в `third_party/archives`:
+сборка не использует сеть и кеш загрузок. Лимит линковок — `B3ED_LINK_JOBS=2`.
 Обоснования настроек — [cmake/BuildSpeed.cmake](cmake/BuildSpeed.cmake).
 
 Снимок окна: `b3ed файл --exec type:текст --screenshot out.png`.
@@ -103,7 +103,7 @@ Ninja по умолчанию использует все ядра; ограни
 | Ключ контекста состояния окна | `kAppStateKeys` в `src/ui/app_commands.hpp` + `state_context_.add` в `EditorApp::register_contexts` |
 | Язык подсветки | описание в `resources/packages/*/package.json`; нативная грамматика — `b3ed_grammar(...)` с SHA-256, запросы — `src/syntax/CMakeLists.txt`, связи встроенных ресурсов — `src/syntax/builtin_resources.cpp`; общий формат и ограничения — `docs/LANGUAGE_PACKAGES.md` |
 | Lua-расширение | `<user-config>/plugins/<id>/plugin.json` + локальные `.lua`; API/границы — `docs/PLUGINS.md`, пример — `examples/plugins/text_tools`; изменения API — `src/plugins/`, UI-адаптер — `app_plugins.cpp` |
-| Зависимость | FetchContent с `URL_HASH SHA256=…` (подпись GPG — если проект подписывает), таблица в `docs/THIRD_PARTY.md` |
+| Зависимость | локальный исходный архив в `third_party/archives`, `b3ed_declare_dependency` с SHA-256 (подпись GPG — если проект подписывает); источник и лицензия — `third_party/README.md`, таблица — `docs/THIRD_PARTY.md`; сетевых загрузок при сборке нет |
 | Сценарий e2e | `tools/e2e/run.sh`: `scenario` (один файл, сохранить и выйти), `tabs`/`live` + `expect_tab`/`expect_file` + `finish`; каждый запуск — с чистой сессией, `KEEP_SESSION=1 tabs имя '' ''` — перезапуск с восстановлением; мышь — шаг `drag:x1,y1,x2,y2` (пиксели окна) |
 | Языковой сервер | описание в `language_servers` соответствующего `resources/packages/*/package.json`; `lsp::configured_servers` применяет пользовательский слой; новая возможность LSP — запрос через `lsp_target()` в `app_lsp.cpp` + capabilities клиента (`Client::start`) |
 | Внешняя программа | `platform::run_process` (без оболочки, в фоновом потоке, с отменой); git — по образцу `GitService` |

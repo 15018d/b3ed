@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Системные пакеты для сборки на Arch Linux.
-# Библиотеки самого редактора (SDL3, FreeType, HarfBuzz, Lua, ...) подтягиваются
-# через CMake FetchContent; здесь тулчейн, TLS и системные заголовки для SDL.
+# Исходники библиотек редактора (SDL3, FreeType, HarfBuzz, Lua, ...) уже входят
+# в third_party/archives; здесь тулчейн, TLS и системные заголовки для SDL.
 set -euo pipefail
 
 # -Syu: в Arch частичные обновления не поддерживаются, ставим поверх актуальной системы.

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # HTTP(S) доверенных плагинов: транспорт только в помощнике, URL-парсер без I/O — в API.
 # Архив проверен подписью Daniel Stenberg 27EDEAF22F3ABCEB50DB9A125CC908FDB71E12C2.
+include(${CMAKE_CURRENT_LIST_DIR}/VendoredDependencies.cmake)
 set(BUILD_CURL_EXE OFF CACHE BOOL "" FORCE)
 set(BUILD_TESTING OFF)
 set(BUILD_LIBCURL_DOCS OFF CACHE BOOL "" FORCE)
@@ -29,10 +30,7 @@ set(CURL_USE_OPENSSL ON CACHE BOOL "" FORCE)
 set(CURL_CA_BUNDLE none CACHE STRING "" FORCE)
 set(CURL_CA_PATH none CACHE STRING "" FORCE)
 set(CURL_CA_FALLBACK ON CACHE BOOL "" FORCE)
-FetchContent_Declare(curl
-  URL https://curl.se/download/curl-8.23.0.tar.xz
-  URL_HASH SHA256=8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5
-  DOWNLOAD_DIR "${B3ED_DOWNLOAD_DIR}" DOWNLOAD_NAME curl-8.23.0.tar.xz
-  DOWNLOAD_EXTRACT_TIMESTAMP TRUE SYSTEM)
+b3ed_declare_dependency(curl curl-8.23.0.tar.xz
+  8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5 SYSTEM)
 FetchContent_MakeAvailable(curl)
 set_property(DIRECTORY ${curl_SOURCE_DIR} PROPERTY EXCLUDE_FROM_ALL TRUE)

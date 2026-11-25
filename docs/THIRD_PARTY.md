@@ -1,6 +1,11 @@
 # Сторонние компоненты
 
-Зависимости закреплены по версии и SHA-256 через CMake FetchContent:
+Исходные архивы зависимостей включены в [third_party/archives](../third_party/archives).
+Они закреплены по версии и SHA-256; CMake FetchContent только распаковывает локальные
+файлы в каталог сборки. Конфигурация и сборка не используют сеть, Git-подмодули,
+Git LFS или предварительно заполненный кеш. Источники архивов, лицензии и проверка
+сборки без сети — [third_party/README.md](../third_party/README.md).
+Настройки сборки:
 ядро — [cmake/Dependencies.cmake](../cmake/Dependencies.cmake),
 подсветка синтаксиса — [cmake/DependenciesSyntax.cmake](../cmake/DependenciesSyntax.cmake),
 Lua — [cmake/DependenciesLua.cmake](../cmake/DependenciesLua.cmake),
@@ -28,7 +33,7 @@ GUI — [cmake/DependenciesGui.cmake](../cmake/DependenciesGui.cmake) (толь�
 | fontconfig | системная | MIT | `b3ed_render`: поиск шрифтов | пакет дистрибутива |
 | [libcurl](https://curl.se/download.html) | 8.23.0 | curl (MIT-подобная) | `b3ed_platform`: только HTTP-помощник доверенных плагинов | официальный архив + SHA-256; подпись Daniel Stenberg проверена |
 | [OpenSSL](https://openssl-library.org/) | системная, 3.x и новее | Apache-2.0 | libcurl: TLS и системное доверие | пакет дистрибутива (`libssl-dev`), динамическая линковка |
-| [doctest](https://github.com/doctest/doctest) | 2.4.12 | MIT | только тесты | git-тег |
+| [doctest](https://github.com/doctest/doctest) | 2.4.12 | MIT | только тесты | локальный архив тега + SHA-256 |
 
 Все лицензии совместимы с GPL-3.0-or-later (FreeType используем под FTL). При распространении
 бинарных сборок тексты лицензий PCRE2, sljit, SDL3, FreeType (FTL), HarfBuzz,
@@ -54,9 +59,13 @@ tree-sitter, Lua (`docs/LUA-LICENSE.txt`), libvterm (`docs/LIBVTERM-LICENSE.txt`
 
 ## Как обновить зависимость
 
-1. Скачать новый архив релиза и проверить его подпись ключом из `SECURITY.md` проекта.
-2. Обновить `URL` и `URL_HASH` в соответствующем `cmake/Dependencies*.cmake` (`sha256sum <архив>`).
-3. Обновить таблицу выше.
+1. Скачать новый архив релиза и проверить его подпись ключом из `SECURITY.md` проекта,
+   если проект подписывает релизы. Сохранить неизменённый архив с лицензиями в `third_party/archives`.
+2. Обновить имя архива и SHA-256 в вызове `b3ed_declare_dependency` или `b3ed_grammar`
+   в соответствующем `cmake/Dependencies*.cmake`; пересмотреть локальные патчи.
+3. Обновить `third_party/SHA256SUMS`, таблицу источников в `third_party/README.md` и таблицу выше.
+4. Проверить чистую конфигурацию, сборку и тесты; как минимум один полный прогон
+   конфигурации и сборки выполнить без доступа к сети и без кеша.
 
 ## tree-sitter: счётчики общих поддеревьев
 

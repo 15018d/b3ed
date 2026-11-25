@@ -2,7 +2,7 @@
 # Зависимости GUI: окно/ввод (SDL3), растеризация шрифтов (FreeType), шейпинг (HarfBuzz).
 # Каждая — архив релиза с зафиксированным SHA-256; проверка подписей описана в
 # docs/THIRD_PARTY.md. Заголовки подключаются как SYSTEM: наши -W* на них не действуют.
-include(FetchContent)
+include(${CMAKE_CURRENT_LIST_DIR}/VendoredDependencies.cmake)
 
 # ---------------------------------------------------------------- SDL3 (Zlib)
 set(SDL_SHARED        OFF CACHE BOOL "" FORCE)
@@ -20,11 +20,8 @@ set(SDL_X11_XTEST     OFF CACHE BOOL "" FORCE)  # эмуляция ввода X1
 foreach(_sub AUDIO GPU RENDER CAMERA JOYSTICK HAPTIC HIDAPI SENSOR TRAY)
   set(SDL_${_sub} OFF CACHE BOOL "" FORCE)
 endforeach()
-FetchContent_Declare(SDL3
-  URL      https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-3.4.18.tar.gz
-  URL_HASH SHA256=9c75cf16330322c217dedd2e0609f1124f1b54b8633e763467b4684d0f4334a3
-  DOWNLOAD_DIR "${B3ED_DOWNLOAD_DIR}" DOWNLOAD_NAME SDL3-3.4.18.tar.gz
-  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+b3ed_declare_dependency(SDL3 SDL3-3.4.18.tar.gz
+  9c75cf16330322c217dedd2e0609f1124f1b54b8633e763467b4684d0f4334a3
   SYSTEM)
 FetchContent_MakeAvailable(SDL3)
 
@@ -36,11 +33,8 @@ set(FT_DISABLE_BZIP2    ON CACHE BOOL "" FORCE)
 set(FT_DISABLE_PNG      ON CACHE BOOL "" FORCE)
 set(FT_DISABLE_HARFBUZZ ON CACHE BOOL "" FORCE)
 set(FT_DISABLE_BROTLI   ON CACHE BOOL "" FORCE)
-FetchContent_Declare(freetype
-  URL      https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz
-  URL_HASH SHA256=93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5
-  DOWNLOAD_DIR "${B3ED_DOWNLOAD_DIR}" DOWNLOAD_NAME freetype-2.15.0.tar.xz
-  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+b3ed_declare_dependency(freetype freetype-2.15.0.tar.xz
+  93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5
   SYSTEM)
 FetchContent_MakeAvailable(freetype)
 
@@ -53,11 +47,8 @@ set(HB_BUILD_SUBSET   OFF CACHE BOOL "" FORCE)
 set(HB_BUILD_RASTER   OFF CACHE BOOL "" FORCE)
 set(HB_BUILD_VECTOR   OFF CACHE BOOL "" FORCE)
 set(HB_BUILD_GPU      OFF CACHE BOOL "" FORCE)
-FetchContent_Declare(harfbuzz
-  URL      https://github.com/harfbuzz/harfbuzz/releases/download/14.6.0/harfbuzz-14.6.0.tar.xz
-  URL_HASH SHA256=d07a007327277708a2a73ae437887cdbaf282937f6d03ca5467723e9099af586
-  DOWNLOAD_DIR "${B3ED_DOWNLOAD_DIR}" DOWNLOAD_NAME harfbuzz-14.6.0.tar.xz
-  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+b3ed_declare_dependency(harfbuzz harfbuzz-14.6.0.tar.xz
+  d07a007327277708a2a73ae437887cdbaf282937f6d03ca5467723e9099af586
   SYSTEM)
 FetchContent_MakeAvailable(harfbuzz)
 

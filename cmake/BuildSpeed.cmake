@@ -10,24 +10,11 @@
 #
 #   B3ED_CCACHE     ccache, если установлен: повторная сборка неизменённого — из кеша
 #                   (новый каталог сборки, переключение веток, git stash, reconfigure).
-#   B3ED_DOWNLOAD_DIR  общий для всех каталогов сборки кеш архивов зависимостей: новый
-#                   каталог (build/tsan, build/clang-asan) не скачивает их заново и
-#                   собирается без сети; целостность — по SHA-256, как и при скачивании.
 #   B3ED_LINK_JOBS  сколько линковок одновременно (0 — без ограничения): ASan-бинарники
 #                   при линковке занимают до ~1 ГБ, на машине с малой памятью — ограничить.
 
 option(B3ED_CCACHE "Cache compilation with ccache when it is installed" ON)
 set(B3ED_LINK_JOBS "0" CACHE STRING "Maximum parallel link steps (0 = no limit)")
-
-# ---- кеш архивов зависимостей
-if(DEFINED ENV{XDG_CACHE_HOME} AND NOT "$ENV{XDG_CACHE_HOME}" STREQUAL "")
-  set(_b3ed_cache "$ENV{XDG_CACHE_HOME}/b3ed")
-elseif(DEFINED ENV{HOME})
-  set(_b3ed_cache "$ENV{HOME}/.cache/b3ed")
-else()
-  set(_b3ed_cache "${PROJECT_BINARY_DIR}")
-endif()
-set(B3ED_DOWNLOAD_DIR "${_b3ed_cache}/downloads" CACHE PATH "Shared cache of dependency archives (checked by SHA-256)")
 
 # ---- ccache (и для зависимостей: они собираются в том же дереве)
 if(B3ED_CCACHE AND NOT CMAKE_CXX_COMPILER_LAUNCHER AND NOT CMAKE_C_COMPILER_LAUNCHER)
