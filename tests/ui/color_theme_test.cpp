@@ -49,7 +49,7 @@ TEST_CASE("theme: built-in JSON palettes cover dark and light surfaces") {
 }
 TEST_CASE("theme: sparse overrides inherit a complete built-in palette") {
     const auto theme = parse_color_theme(R"({"base":"light", "name":"My theme",
-        "colors":{"text":"#123456","selection":"#AABBCC80"},
+        "colors":{"text":"#123456","selection":"#AABBCC80","whitespace":"#345678"},
         "syntax":{"keyword":"#fedcba"},"terminal":{"foreground":"#112233"}})");
     REQUIRE(theme);
     CHECK(theme->name == "My theme");
@@ -57,6 +57,7 @@ TEST_CASE("theme: sparse overrides inherit a complete built-in palette") {
     CHECK(theme->colors.text.r == doctest::Approx(18.0 / 255));
     CHECK(theme->colors.syntax[0].g == theme->colors.text.g);
     CHECK(theme->colors.selection.a == doctest::Approx(128.0 / 255));
+    CHECK(theme->colors.whitespace.r == doctest::Approx(52.0 / 255));
     CHECK(theme->colors.syntax[static_cast<std::size_t>(Style::kKeyword)].r == doctest::Approx(254.0 / 255));
     CHECK(theme->colors.terminal.foreground == 0x112233);
     CHECK(theme->colors.terminal.background == 0xFFFFFF);

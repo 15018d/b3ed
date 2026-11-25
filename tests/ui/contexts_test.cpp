@@ -72,6 +72,17 @@ TEST_CASE("contexts: editor keys and match_all") {
     CHECK_FALSE(ctx.evaluate({"no_such_key"}).has_value());
 }
 
+TEST_CASE("contexts: whitespace checkbox follows the view rather than stored settings") {
+    Editor e("a b");
+    const EditorContext ctx(*e.ed);
+    CHECK_FALSE(*ctx.evaluate({"whitespace_visible"}));
+    auto options = e.ed->options(); options.draw_white_space = WhitespaceMode::Selection;
+    e.ed->set_options(options);
+    CHECK(*ctx.evaluate({"whitespace_visible"}));
+    e.ed->execute(EditorCommand::ToggleWhitespace);
+    CHECK_FALSE(*ctx.evaluate({"whitespace_visible"}));
+}
+
 TEST_CASE("contexts: bindings with different contexts coexist, last active wins") {
     Editor e("abc");
     const EditorContext ctx(*e.ed);

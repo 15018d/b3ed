@@ -798,6 +798,13 @@ bool EditorController::execute(EditorCommand cmd) {
             set_options(o);
             return true;
         }
+        case C::ToggleWhitespace: {
+            EditorOptions o = options_;
+            o.draw_white_space = o.draw_white_space == WhitespaceMode::None
+                                    ? WhitespaceMode::All : WhitespaceMode::None;
+            set_options(o);
+            return true;
+        }
         case C::ScrollLineUp: scroll_by(0, -lh); return true;
         case C::ScrollLineDown: scroll_by(0, lh); return true;
 

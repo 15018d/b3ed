@@ -69,6 +69,7 @@ namespace b3ed::ui {
     X(SnippetNextChoice, "editor.snippet_next_choice", "Next Snippet Choice") \
     X(SnippetPreviousChoice, "editor.snippet_previous_choice", "Previous Snippet Choice") \
     X(ToggleWordWrap, "editor.toggle_word_wrap", "Toggle Word Wrap")        \
+    X(ToggleWhitespace, "editor.toggle_whitespace", "Toggle Whitespace")   \
     X(ScrollLineUp, "editor.scroll_line_up", "Scroll Line Up")            \
     X(ScrollLineDown, "editor.scroll_line_down", "Scroll Line Down")
 

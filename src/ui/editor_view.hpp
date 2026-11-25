@@ -7,6 +7,7 @@
 // и ничего в нём не меняет, кроме размера области просмотра.
 
 #include <cstdint>
+#include <string_view>
 #include <vector>
 
 #include "core/line_diff.hpp"
@@ -76,6 +77,9 @@ private:
     void paint_underlines(render::Renderer& r, const LineLayout& layout, const Row& row, float y_in_line);
     // Глифы ряда в пределах [min_x, max_x) раскладки — цветом раскраски (подсветка синтаксиса).
     void paint_glyphs(const LineLayout& layout, const Row& row, float min_x, float max_x, float baseline);
+    // Метки рисуются по готовым позициям каретки, без изменения шейпинга и ширины табов.
+    void paint_whitespace(render::Renderer& r, std::string_view line, const LineLayout& layout,
+                          const Row& row, float min_x, float max_x);
 
     EditorController* controller_;
     ViewMeasurer* measurer_;

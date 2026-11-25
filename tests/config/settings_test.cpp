@@ -60,6 +60,21 @@ TEST_CASE("settings: defaults and layers") {
     CHECK(s.get_int("tab_size") == 4);
 }
 
+TEST_CASE("settings: whitespace modes validate and inherit per-language overrides") {
+    Settings settings(builtin_schema());
+    settings.set_known_languages({"plain", "make", "python"});
+    CHECK(settings.get_string("draw_white_space") == "none");
+    REQUIRE(settings.set_layer_text(Layer::kUser,
+        R"({"draw_white_space":"selection","[make]":{"draw_white_space":"all"}})", "user"));
+    CHECK(settings.get_string("draw_white_space", "plain") == "selection");
+    CHECK(settings.get_string("draw_white_space", "make") == "all");
+    REQUIRE(settings.set_layer_text(Layer::kProject,
+        R"({"[python]":{"draw_white_space":"all"}})", "project"));
+    CHECK(settings.get_string("draw_white_space", "python") == "all");
+    CHECK_FALSE(settings.set(Layer::kUser, "draw_white_space", "sometimes"));
+    CHECK(settings.get_string("draw_white_space", "plain") == "selection");
+}
+
 TEST_CASE("settings: validation skips bad keys but applies the rest") {
     const SettingsSchema schema = test_schema();
     Settings s(schema);

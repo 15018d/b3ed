@@ -111,6 +111,10 @@ inline ui::EditorOptions editor_options_from_settings(const TextSnapshot& text,
                                                       std::string_view language) {
     const IndentStyle configured{.use_tabs = !s.get_bool("translate_tabs_to_spaces", language),
                                  .width = static_cast<int>(s.get_int("tab_size", language))};
+    const auto whitespace = s.get_string("draw_white_space", language);
+    auto mode = ui::WhitespaceMode::None;
+    if (whitespace == "selection") mode = ui::WhitespaceMode::Selection;
+    if (whitespace == "all") mode = ui::WhitespaceMode::All;
     return ui::EditorOptions{
         .indent = s.get_bool("detect_indentation", language) ? detect_indentation(text, configured)
                                                              : configured,
@@ -119,6 +123,7 @@ inline ui::EditorOptions editor_options_from_settings(const TextSnapshot& text,
         .scroll_margin_lines = static_cast<float>(s.get_int("scroll_margin", language)),
         .scroll_beyond_last_line = s.get_bool("scroll_past_end", language),
         .word_wrap = s.get_bool("word_wrap", language),
+        .draw_white_space = mode,
         .auto_match_enabled = s.get_bool("auto_match_enabled", language),
         .indent_brackets = s.get_bool("indent_brackets", language),
         .smart_indent = s.get_bool("smart_indent", language),

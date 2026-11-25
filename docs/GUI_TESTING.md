@@ -22,7 +22,7 @@ Python-сценарии — `python3 tools/e2e/<имя>.py [бинарник]`.
 | Файлы и восстановление | `recovery.sh`, `history.sh` |
 | LSP | `completion.sh`, `completion_colors.py`, `navigation.sh`, `rename.sh`, `formatting.sh`, `code_actions.sh` |
 | Символы документа без LSP | `symbols.sh`: Ctrl+R, Unicode, история, отмена, несохранённые и внешние правки |
-| Терминал и оформление | `terminal.sh`, `themes.sh`, `file_icons.sh`, `icon_fonts.sh` |
+| Терминал и оформление | `terminal.sh`, `themes.sh`, `whitespace.py` (метки, выделения, языки, перенос и прокрутка), `file_icons.sh`, `icon_fonts.sh` |
 | Плагины и ресурсы | `plugins.sh`, `plugin_resources.sh`, `plugin_languages.sh`, `plugin_settings.sh` |
 | UI плагинов | `plugin_ui.sh`, `plugin_panels.sh`, `plugin_forms.py`, `plugin_decorations.sh` |
 | Markdown и дополнения плагинов | `markdown.py` |

@@ -66,6 +66,8 @@ private:
     std::string text_;
 };
 
+enum class WhitespaceMode { None, Selection, All };
+
 struct EditorOptions {
     IndentStyle indent = {};        // отступ (обычно — detect_indentation по файлу)
     bool auto_indent = true;        // Enter повторяет отступ текущей строки
@@ -73,6 +75,7 @@ struct EditorOptions {
     float scroll_margin_lines = 3;  // сколько строк держать между курсором и краем при прокрутке
     bool scroll_beyond_last_line = true;
     bool word_wrap = false;  // мягкий перенос по ширине области текста
+    WhitespaceMode draw_white_space = WhitespaceMode::None;
     // Встроенные поля ввода используют буквальный ввод; виды документов включают
     // эти опции из пользовательских/языковых настроек.
     bool auto_match_enabled = false;

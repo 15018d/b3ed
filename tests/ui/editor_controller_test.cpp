@@ -689,6 +689,26 @@ TEST_CASE("controller: soft wrap") {
     }
 }
 
+TEST_CASE("controller: whitespace display updates the view without changing editing state") {
+    Fixture f("a  b\tc  \n");
+    f.ed->set_selections(SelectionSet({Selection::range(1, 3), Selection::caret(6)}));
+    const auto selections = f.ed->selections();
+    const auto version = f.doc->version();
+    const auto revision = f.ed->revision();
+    REQUIRE(f.ed->execute(C::ToggleWhitespace));
+    CHECK(f.ed->options().draw_white_space == WhitespaceMode::All);
+    CHECK(f.ed->revision() > revision);
+    REQUIRE(f.ed->execute(C::ToggleWhitespace));
+    CHECK(f.ed->options().draw_white_space == WhitespaceMode::None);
+    auto options = f.ed->options(); options.draw_white_space = WhitespaceMode::Selection;
+    f.ed->set_options(options);
+    REQUIRE(f.ed->execute(C::ToggleWhitespace));
+    CHECK(f.ed->options().draw_white_space == WhitespaceMode::None);
+    CHECK(f.ed->selections() == selections);
+    CHECK(f.doc->version() == version);
+    CHECK_FALSE(f.doc->can_undo());
+}
+
 TEST_CASE("controller: column selection with Alt+Shift+drag") {
     // Колоночные выделения хранят goal (колонку для движения ↑/↓) — сравниваем концы.
     const auto ends = [](const Selection& s) { return std::pair{s.anchor, s.head}; };

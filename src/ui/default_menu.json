@@ -87,6 +87,7 @@
         { "caption": "Menu Bar", "command": "app.toggle_menu_bar", "checkbox": [{ "key": "setting.menu_bar" }] },
         { "caption": "-" },
         { "caption": "Word Wrap", "command": "editor.toggle_word_wrap", "checkbox": [{ "key": "word_wrap" }] },
+        { "caption": "Show Whitespace", "command": "editor.toggle_whitespace", "checkbox": [{ "key": "whitespace_visible" }] },
         { "command": "app.set_syntax" },
         { "caption": "-" },
         { "command": "app.zoom_in" },

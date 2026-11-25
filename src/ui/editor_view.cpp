@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <string>
 
@@ -188,6 +189,52 @@ void EditorView::paint_glyphs(const LineLayout& layout, const Row& row, float mi
     }
 }
 
+void EditorView::paint_whitespace(render::Renderer& r, std::string_view line, const LineLayout& layout,
+                                   const Row& row, float min_x, float max_x) {
+    const auto mode = controller_->options().draw_white_space;
+    if (mode == WhitespaceMode::None) return;
+    const auto selections = controller_->selections().all();
+    auto selected = std::ranges::lower_bound(selections, row.ls + row.rs, std::less<>{},
+                                             [](const Selection& s) { return s.end(); });
+    const float cell = measurer_->cell_width();
+    const float dot = std::max(1.0F, std::round(cell * 0.2F));
+    const float thickness = std::max(1.0F, std::round(cell * 0.1F));
+    const float y = std::round(row.top + (row.height * 0.55F));
+    // Раскладка ограничена по длине; берём только её графемы и видимую часть ряда.
+    auto caret = std::ranges::lower_bound(layout.carets, min_x, std::less<>{}, &LineLayout::Caret::x);
+    if (caret != layout.carets.begin()) --caret;  // таб может пересекать левый край
+    for (; caret != layout.carets.end(); ++caret) {
+        const auto byte = std::size_t{caret->byte};
+        if (caret->x >= max_x || byte >= row.re || byte >= line.size()) break;
+        if (byte < row.rs || (line[byte] != ' ' && line[byte] != '\t')) continue;
+        if (mode == WhitespaceMode::Selection) {
+            const auto absolute = row.ls + byte;
+            while (selected != selections.end() && selected->end() <= absolute) ++selected;
+            if (selected == selections.end() || selected->start() > absolute) continue;
+        }
+        const auto next = std::next(caret);
+        if (next == layout.carets.end()) break;
+        const float left = row.shift + caret->x;
+        const float width = next->x - caret->x;
+        if (width <= 0) continue;
+        if (line[byte] == ' ') {
+            r.fill_rect({std::round(left + ((width - dot) / 2)), y, dot, dot}, theme_.whitespace);
+        } else {
+            // Стрелка строится прямоугольниками: доступность глифа в шрифте не нужна.
+            const float pad = std::min(width / 4, cell * 0.3F);
+            const float tip = std::round(left + width - pad);
+            const float start = std::round(left + pad);
+            r.fill_rect({start, y, std::max(thickness, tip - start), thickness}, theme_.whitespace);
+            for (int step = 0; step < 3; ++step) {
+                const float d = static_cast<float>(step) * thickness;
+                if ((2 * d) > tip - start) break;
+                r.fill_rect({tip - d, y - d, thickness, thickness}, theme_.whitespace);
+                if (step > 0) r.fill_rect({tip - d, y + d, thickness, thickness}, theme_.whitespace);
+            }
+        }
+    }
+}
+
 void EditorView::paint(render::Renderer& r, bool caret_visible) {
     const render::Font& font = measurer_->font();
     const render::FontMetrics& m = font.metrics();
@@ -269,6 +316,7 @@ void EditorView::paint(render::Renderer& r, bool caret_visible) {
             const float min_x = std::max(row_x0, sx + row_x0 - (row > 0 ? wrap.indent : 0) - (m.cell_width * 4));
             const float max_x = std::min(row_x1, sx + row_x0 + area.w);
             paint_glyphs(layout, geom, min_x, max_x, baseline_in_line);
+            paint_whitespace(r, line_text, layout, geom, min_x, max_x);
             const float underline_y = baseline_in_line + std::round(m.descent * 0.6F);
             paint_decorations(r, layout, geom, DecorationStyle::Underline, underline_y);
             paint_underlines(r, layout, geom, underline_y);

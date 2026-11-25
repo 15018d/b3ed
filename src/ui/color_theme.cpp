@@ -34,6 +34,7 @@ constexpr Member kMembers[] = {
     {"line_number", &EditorTheme::line_number},
     {"line_number_current", &EditorTheme::line_number_current},
     {"text", &EditorTheme::text},
+    {"whitespace", &EditorTheme::whitespace},
     {"current_line", &EditorTheme::current_line},
     {"selection", &EditorTheme::selection},
     {"find_match", &EditorTheme::find_match},

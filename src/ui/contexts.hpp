@@ -12,6 +12,7 @@
 //   following_text          string  текст строки после конца выделения
 //   text                    string  выделенный текст
 //   word_wrap               bool    включён мягкий перенос
+//   whitespace_visible      bool    включён показ пробелов и табуляции
 //   snippet_active          bool    курсоры в текущем заполнителе сниппета
 //   snippet_has_choices     bool    у заполнителя есть варианты выбора
 // SettingsContext — "setting.<имя>": значение настройки.

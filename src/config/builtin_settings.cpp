@@ -53,6 +53,12 @@ const SettingsSchema& builtin_schema() {
                .default_value = false,
                .description = "Wrap long lines to the width of the view (toggle: Alt+Z).",
                .per_language = true});
+        s.add({.key = "draw_white_space",
+               .default_value = "none",
+               .description = "Show spaces as dots and tabs as arrows: none, selection or all.\n"
+                              "Toggle for the current view with the Toggle Whitespace command.",
+               .choices = {"none", "selection", "all"},
+               .per_language = true});
         s.add({.key = "scroll_past_end",
                .default_value = true,
                .description = "Allow scrolling so that the last line can be at the top of the view.",

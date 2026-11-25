@@ -18,6 +18,7 @@ struct EditorTheme {
     render::Color line_number = render::Color::rgb(0x4B5059);
     render::Color line_number_current = render::Color::rgb(0xA1A3AB);
     render::Color text = render::Color::rgb(0xBCBEC4);
+    render::Color whitespace = render::Color::rgb(0x6F737A);
     render::Color current_line = render::Color::rgb(0x26282E);
     render::Color selection = render::Color::rgb(0x214283);
     render::Color find_match = render::Color::rgb(0x52472A);  // все совпадения поиска (текущее — выделение)
