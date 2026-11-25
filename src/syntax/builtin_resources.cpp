@@ -33,6 +33,16 @@ extern const std::string_view query_java_highlights;
 extern const std::string_view query_xml_highlights;
 extern const std::string_view query_java_overrides;
 extern const std::string_view query_xml_overrides;
+extern const std::string_view query_c_symbols;
+extern const std::string_view query_cpp_symbols;
+extern const std::string_view query_python_symbols;
+extern const std::string_view query_go_symbols;
+extern const std::string_view query_bash_symbols;
+extern const std::string_view query_java_symbols;
+extern const std::string_view query_xml_symbols;
+extern const std::string_view query_markdown_symbols;
+extern const std::string_view query_make_symbols;
+extern const std::string_view query_json_symbols;
 }
 namespace b3ed::syntax {
 namespace {
@@ -58,7 +68,7 @@ struct Query {
     const std::string_view* text;
 };
 using namespace b3ed::embedded;
-constexpr std::array<Query, 13> kQueries{{
+constexpr std::array<Query, 23> kQueries{{
     {"b3ed.c-cpp", "queries/c.scm", &query_c_highlights},
     {"b3ed.c-cpp", "queries/cpp.scm", &query_cpp_highlights},
     {"b3ed.python", "queries/python.scm", &query_python_highlights},
@@ -72,6 +82,16 @@ constexpr std::array<Query, 13> kQueries{{
     {"b3ed.xml", "queries/xml.scm", &query_xml_highlights},
     {"b3ed.java", "queries/overrides.scm", &query_java_overrides},
     {"b3ed.xml", "queries/overrides.scm", &query_xml_overrides},
+    {"b3ed.c-cpp", "queries/c_symbols.scm", &query_c_symbols},
+    {"b3ed.c-cpp", "queries/cpp_symbols.scm", &query_cpp_symbols},
+    {"b3ed.python", "queries/symbols.scm", &query_python_symbols},
+    {"b3ed.go", "queries/symbols.scm", &query_go_symbols},
+    {"b3ed.bash", "queries/symbols.scm", &query_bash_symbols},
+    {"b3ed.java", "queries/symbols.scm", &query_java_symbols},
+    {"b3ed.xml", "queries/symbols.scm", &query_xml_symbols},
+    {"b3ed.markdown", "queries/symbols.scm", &query_markdown_symbols},
+    {"b3ed.make", "queries/symbols.scm", &query_make_symbols},
+    {"b3ed.json", "queries/symbols.scm", &query_json_symbols},
 },};
 }  // namespace
 LanguageResources builtin_language_resources() {

@@ -60,6 +60,8 @@ struct LanguageSpec {
     IndentSyntax indentation = IndentSyntax::None;
     // NOLINTNEXTLINE(readability-redundant-member-init): агрегаты в GCC
     BlockComment block_comment = {};
+    // NOLINTNEXTLINE(readability-redundant-member-init): агрегаты в GCC
+    std::vector<std::string> symbol_queries = {};
 };
 
 class Language {
@@ -74,6 +76,7 @@ public:
     const LanguageSpec& spec() const noexcept { return spec_; }
     const TSLanguage* grammar() const noexcept { return grammar_; }
     const TSQuery* query() const noexcept { return query_; }  // nullptr — запрос не скомпилировался
+    const TSQuery* symbol_query() const noexcept { return symbol_query_; }
     const std::string& error() const noexcept { return error_; }
     std::optional<Style> capture_style(std::uint32_t capture) const noexcept {
         return capture < capture_styles_.size() ? capture_styles_[capture] : std::nullopt;
@@ -95,6 +98,7 @@ private:
     LanguageSpec spec_;
     const TSLanguage* grammar_;
     TSQuery* query_ = nullptr;
+    TSQuery* symbol_query_ = nullptr;
     std::string error_;
     std::vector<std::optional<Style>> capture_styles_;
     std::vector<std::vector<Predicate>> predicates_;  // по номеру шаблона

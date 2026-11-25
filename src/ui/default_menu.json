@@ -37,6 +37,7 @@
         { "caption": "Paste", "command": "editor.paste" },
         { "caption": "-" },
         { "command": "app.goto_line" },
+        { "command": "app.goto_symbol" },
         { "caption": "-" },
         { "command": "editor.toggle_line_comment" },
         { "command": "editor.duplicate_line" },

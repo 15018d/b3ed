@@ -37,6 +37,9 @@
             "grammar": "bash",
             "highlights": [
                 "queries/bash.scm"
+            ],
+            "symbols": [
+                "queries/symbols.scm"
             ]
         }
     ],

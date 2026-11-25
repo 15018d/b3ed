@@ -33,11 +33,13 @@ syntax::LanguageResources resources(const std::vector<std::shared_ptr<const Prep
     };
 }
 Result<std::string> builtin_query(std::string_view id) {
+    const bool symbols = id.ends_with("/symbols");
+    if (symbols) id.remove_suffix(8);
     const auto& specs = syntax::Languages::builtin().specs();
     const auto spec = std::ranges::find(specs, id, &syntax::LanguageSpec::id);
     if (spec == specs.end()) return Error{0, "Unknown builtin query language: " + std::string(id)};
     std::string text;
-    for (const auto& query : spec->highlight_queries) { text += query; text += '\n'; }
+    for (const auto& query : symbols ? spec->symbol_queries : spec->highlight_queries) { text += query; text += '\n'; }
     return text;
 }
 Result<std::shared_ptr<const PreparedLanguagePackage>> prepare(const Resource& resource, const std::function<bool()>& cancelled) {
@@ -54,7 +56,8 @@ Result<std::shared_ptr<const PreparedLanguagePackage>> prepare(const Resource& r
         const auto base = std::ranges::find(specs, std::string_view(language.grammar).substr(8), &syntax::LanguageSpec::id);
         if (base == specs.end()) return Error{0, "Unknown builtin grammar: " + language.grammar};
         prepared->grammars.emplace(language.grammar, syntax::GrammarResource{base->grammar, base->grammar_owner});
-        for (const auto& query : language.highlights) {
+        for (const auto* queries : {&language.highlights, &language.symbols}) {
+          for (const auto& query : *queries) {
             if (prepared->queries.contains(query)) continue;
             Result<std::string> text = Error{0, "Invalid query resource"};
             if (query.starts_with("builtin/")) { text = builtin_query(std::string_view(query).substr(8)); }
@@ -70,6 +73,7 @@ Result<std::shared_ptr<const PreparedLanguagePackage>> prepare(const Resource& r
             if (text->size() > kQueryBudget - loaded_bytes) return Error{0, "Package query resources exceed 4 MiB"};
             loaded_bytes += text->size();
             prepared->queries.emplace(query, std::move(*text));
+          }
         }
     }
     packages::Registry registry;
@@ -94,7 +98,8 @@ Result<std::shared_ptr<const PreparedLanguagePackage>> prepare(const Resource& r
         if (cancelled && cancelled()) return Error{0, "Language catalog cancelled"};
         const auto language = prepared->languages->get(spec.id);
         if (!language || !language->query()) return Error{0, language ? language->error() : "Cannot compile language"};
-        for (const auto& query : spec.highlight_queries) prepared->query_bytes += query.size();
+        for (const auto* queries : {&spec.highlight_queries, &spec.symbol_queries})
+            for (const auto& query : *queries) prepared->query_bytes += query.size();
     }
     return std::shared_ptr<const PreparedLanguagePackage>(std::move(prepared));
 }
@@ -112,7 +117,8 @@ Result<std::shared_ptr<const LanguageCatalog>> prepare_languages(const Catalog& 
     result->registry = packages::builtin_registry();
     std::size_t bytes = 0;
     for (const auto& spec : syntax::Languages::builtin().specs())
-        for (const auto& query : spec.highlight_queries) bytes += query.size();
+        for (const auto* queries : {&spec.highlight_queries, &spec.symbol_queries})
+            for (const auto& query : *queries) bytes += query.size();
     for (const auto& owner : plugins.plugins) {
         for (const auto& contribution : owner.contributions) {
             if (contribution.kind != ResourceKind::LanguagePackage) continue;

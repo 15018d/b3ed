@@ -28,6 +28,8 @@ struct LanguageDefinition {
     IndentSyntax indentation = IndentSyntax::None;
     // NOLINTNEXTLINE(readability-redundant-member-init): агрегаты в GCC
     BlockComment block_comment = {};
+    // NOLINTNEXTLINE(readability-redundant-member-init): агрегаты в GCC
+    std::vector<std::string> symbols = {};
 };
 // NOLINTBEGIN(readability-redundant-member-init): агрегаты с designated init в GCC
 struct LanguageServer {

@@ -47,6 +47,7 @@ void EditorApp::register_file_commands() {
     add_command("app.close_folder", [this] { close_folder(); });
     add_command("app.goto_file", [this] { open_goto_file(""); });
     add_command("app.goto_line", [this] { open_goto_file(":"); });
+    add_command("app.goto_symbol", [this] { open_goto_symbol(); });
     add_command("app.navigate_back", [this] { navigate_history(false); });
     add_command("app.navigate_forward", [this] { navigate_history(true); });
     add_command("app.cancel_navigation", [this] { cancel_navigation(); });
@@ -255,6 +256,7 @@ void EditorApp::close_overlay(bool user_cancel) {
         focus_before_menu_ = nullptr;
     }
     if (quick_->is_open()) {
+        symbol_picker_.reset();
         quick_->close();
         host_->hide_overlay();
         host_->set_focus(focus_after_quick_ ? focus_after_quick_ : group_->active());

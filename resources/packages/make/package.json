@@ -21,7 +21,10 @@
             "highlights": [
                 "queries/make.scm"
             ],
-            "line_comment": "#"
+            "line_comment": "#",
+            "symbols": [
+                "queries/symbols.scm"
+            ]
         }
     ]
 }

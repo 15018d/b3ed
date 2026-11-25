@@ -102,6 +102,7 @@
     { "keys": ["ctrl+o"], "command": "app.open_file", "context": [{ "key": "terminal_has_focus", "operand": false }] },
     { "keys": ["ctrl+p"], "command": "app.goto_file", "context": [{ "key": "terminal_has_focus", "operand": false }] },
     { "keys": ["ctrl+g"], "command": "app.goto_line", "context": [{ "key": "terminal_has_focus", "operand": false }] },
+    { "keys": ["ctrl+r"], "command": "app.goto_symbol", "context": [{ "key": "terminal_has_focus", "operand": false }] },
     { "keys": ["ctrl+k", "ctrl+o"], "command": "app.open_folder", "context": [{ "key": "terminal_has_focus", "operand": false }] },
     { "keys": ["ctrl+shift+s"], "command": "app.save_as", "context": [{ "key": "terminal_has_focus", "operand": false }] },
     { "keys": ["ctrl+b"], "command": "app.toggle_sidebar", "context": [{ "key": "terminal_has_focus", "operand": false }] },

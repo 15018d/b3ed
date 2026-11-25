@@ -278,3 +278,10 @@ TEST_CASE("packages: block comment delimiters are validated optional language da
          json::Value(json::Array{"start", std::string(33, '!')}), json::Value(json::Array{"a", "b", "c"})})
         CHECK_FALSE(parse_manifest(field(invalid)));
 }
+
+TEST_CASE("packages: symbol query resources are optional and validated") {
+    const auto plain = parse_manifest(kManifest); REQUIRE(plain); CHECK(plain->languages[0].symbols.empty());
+    const auto field = [&](json::Value value) { return change_manifest([&](auto& root) { (*root.find("languages")->as_array())[0].as_object()->set("symbols", std::move(value)); }); };
+    const auto valid = parse_manifest(field(json::Array{"queries/symbols.scm"})); REQUIRE(valid); CHECK(valid->languages[0].symbols == std::vector<std::string>{"queries/symbols.scm"});
+    for (const auto& invalid : {json::Value(true), json::Value("symbols.scm"), json::Value(json::Array{"../symbols.scm"}), json::Value(json::Array{""}), json::Value(json::Array{"a", "a"}), json::Value(json::Array{1})}) CHECK_FALSE(parse_manifest(field(invalid)));
+}

@@ -72,7 +72,7 @@ bool argument(std::string_view text) { return text.empty() || single_line(text, 
 Result<LanguageDefinition> language(const json::Value& value) {
     const auto* object = value.as_object();
     if (!object) return Error{0, "Language definition must be an object"};
-    const auto fields = keys(*object, {"id", "name", "scope", "extensions", "filenames", "interpreters", "grammar", "highlights", "line_comment", "block_comment", "indentation"});
+    const auto fields = keys(*object, {"id", "name", "scope", "extensions", "filenames", "interpreters", "grammar", "highlights", "symbols", "line_comment", "block_comment", "indentation"});
     if (!fields) return fields.error();
     auto id = text_field(*object, "id");
     auto name = text_field(*object, "name");
@@ -88,10 +88,12 @@ Result<LanguageDefinition> language(const json::Value& value) {
     auto filenames = strings(*object, "filenames", basename);
     auto interpreters = strings(*object, "interpreters", basename);
     auto highlights = strings(*object, "highlights", resource_name, 16, true);
+    auto symbols = strings(*object, "symbols", resource_name, 16);
     if (!extensions) return extensions.error();
     if (!filenames) return filenames.error();
     if (!interpreters) return interpreters.error();
     if (!highlights) return highlights.error();
+    if (!symbols) return symbols.error();
     std::string line_comment;
     if (const auto* delimiter = object->find("line_comment")) {
         if (!delimiter->as_string() || delimiter->as_string()->size() > 32 ||
@@ -124,7 +126,7 @@ Result<LanguageDefinition> language(const json::Value& value) {
         block_comment = {*(*pair)[0].as_string(), *(*pair)[1].as_string()};
     }
     return LanguageDefinition{std::move(*id), std::move(*name), std::move(*scope), std::move(*extensions),
-        std::move(*filenames), std::move(*interpreters), std::move(*grammar), std::move(*highlights), std::move(line_comment), indentation, std::move(block_comment),};
+        std::move(*filenames), std::move(*interpreters), std::move(*grammar), std::move(*highlights), std::move(line_comment), indentation, std::move(block_comment), std::move(*symbols),};
 }
 Result<LanguageServer> server(const json::Value& value, const std::set<std::string, std::less<>>& languages) {
     const auto* object = value.as_object();

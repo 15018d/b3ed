@@ -447,6 +447,7 @@ bash "$HERE/graphemes.sh" "$B3ED" || failed=1
 bash "$HERE/indentation.sh" "$B3ED" || failed=1
 bash "$HERE/brackets.sh" "$B3ED" || failed=1
 bash "$HERE/smart_indent.sh" "$B3ED" || failed=1
+bash "$HERE/symbols.sh" "$B3ED" || failed=1
 bash "$HERE/snippets.sh" "$B3ED" || failed=1
 bash "$HERE/recovery.sh" "$B3ED" || failed=1
 bash "$HERE/find.sh" "$B3ED" || failed=1

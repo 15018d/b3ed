@@ -421,6 +421,8 @@ private:
         std::string_view q);
     std::string display_dir(const std::filesystem::path& file) const;
     void open_goto_file(std::string_view initial);
+    void open_goto_symbol();
+    void symbols_poll();
     std::vector<ui::QuickItem> goto_items(std::string_view query) const;
     void goto_line(std::size_t line);
     void process_file_changes();
@@ -688,6 +690,14 @@ private:
     std::unordered_map<ui::EditorWidget*, std::uint64_t> navigation_views_;
     std::uint64_t next_navigation_view_ = 1;
     std::optional<NavigationRequest> navigation_request_;
+    struct SymbolPicker {
+        std::uint64_t buffer = 0;
+        NavigationPoint origin;
+        std::unique_ptr<syntax::Highlighter> parser;
+        std::uint64_t version = 0;
+        std::uint64_t revision = 0;
+        bool published = false;
+    };
     std::unique_ptr<FileLoader> navigation_loader_;
     std::unordered_map<std::uint64_t, Connection> saved_connections_;  // id буфера → on_saved
     std::unique_ptr<ProjectTree> project_;                             // открытая папка
@@ -696,6 +706,7 @@ private:
     FindSession find_;
     // Подсветка синтаксиса: один поток разбора, подсветка на буфер (общая для его видов).
     std::unique_ptr<syntax::SyntaxService> syntax_;
+    std::shared_ptr<SymbolPicker> symbol_picker_;
     std::unique_ptr<plugins::Service> plugins_;
     std::shared_ptr<const plugins::Catalog> plugin_catalog_;
     std::unique_ptr<plugins::LanguageService> language_loader_;

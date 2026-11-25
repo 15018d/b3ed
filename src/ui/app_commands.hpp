@@ -33,6 +33,7 @@
     X(OpenFolder, "app.open_folder", "Open Folder...")                                             \
     X(GotoFile, "app.goto_file", "Go to File...")                                                  \
     X(GotoLine, "app.goto_line", "Go to Line...")                                                  \
+    X(GotoSymbol, "app.goto_symbol", "Go to Symbol...")                                            \
     X(NavigateBack, "app.navigate_back", "Navigate Back")                                          \
     X(NavigateForward, "app.navigate_forward", "Navigate Forward")                                 \
     X(CancelNavigation, "app.cancel_navigation", "Cancel Navigation")                              \

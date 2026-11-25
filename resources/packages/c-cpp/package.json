@@ -18,6 +18,9 @@
             "grammar": "c",
             "highlights": [
                 "queries/c.scm"
+            ],
+            "symbols": [
+                "queries/c_symbols.scm"
             ]
         },
         {
@@ -45,6 +48,9 @@
             "highlights": [
                 "queries/c.scm",
                 "queries/cpp.scm"
+            ],
+            "symbols": [
+                "queries/cpp_symbols.scm"
             ]
         }
     ],

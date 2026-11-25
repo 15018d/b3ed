@@ -32,6 +32,7 @@
 #include "core/text_style.hpp"
 #include "syntax/language.hpp"
 #include "syntax/embedded.hpp"
+#include "syntax/symbols.hpp"
 
 struct TSTree;
 struct TSQueryCursor;
@@ -64,7 +65,8 @@ private:
 
 class Highlighter final : public TextStyler {
 public:
-    Highlighter(SyntaxService& service, std::shared_ptr<const Language> language, std::shared_ptr<Document> doc);
+    Highlighter(SyntaxService& service, std::shared_ptr<const Language> language, std::shared_ptr<Document> doc,
+                 bool collect_symbols = false);
     Highlighter(const Highlighter&) = delete;
     Highlighter& operator=(const Highlighter&) = delete;
     Highlighter(Highlighter&&) = delete;
@@ -79,6 +81,8 @@ public:
     bool wait_ready(std::chrono::milliseconds timeout);
     // Есть ли разобранное дерево (до первого разбора раскраски нет).
     bool ready() const noexcept { return tree_ != nullptr; }
+    bool symbols_current() const noexcept { return symbols_current_; }
+    const SymbolIndex& symbols() const noexcept { return symbols_; }
 
     // ---- TextStyler
     void styles(const TextSnapshot& text, std::size_t start, std::size_t end, std::vector<StyleSpan>& out) override;
@@ -97,6 +101,8 @@ private:
     TSQueryCursor* cursor_ = nullptr;
     std::uint64_t version_ = 0;  // счётчик правок (сверяется с версией разбора)
     std::uint64_t revision_ = 1;
+    SymbolIndex symbols_;
+    bool symbols_current_ = false;
     bool bounded_query_ = false;
     std::vector<std::uint8_t> paint_;  // буфер раскраски по байтам (переиспользуется)
     Connection doc_changed_;           // последним: отписывается первым

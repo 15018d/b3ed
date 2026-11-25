@@ -15,6 +15,7 @@
 
 #include "packages/registry.hpp"
 #include "syntax/builtin_resources.hpp"
+#include "syntax/symbols.hpp"
 #include "core/utf8.hpp"
 
 namespace b3ed::syntax {
@@ -62,10 +63,23 @@ Language::Language(const LanguageSpec& spec) : spec_(spec), grammar_(spec.gramma
         capture_styles_[i] = style_for_capture(std::string_view(name, len));
     }
     parse_predicates();
+    if (spec.symbol_queries.empty()) return;
+    source.clear();
+    for (const auto& q : spec.symbol_queries) { source += q; source += '\n'; }
+    symbol_query_ = ts_query_new(grammar_, source.data(), static_cast<std::uint32_t>(source.size()), &error_offset, &error_type);
+    if (!symbol_query_) error_ = std::format("{}: symbols query error {} at byte {}", spec.id, static_cast<int>(error_type), error_offset);
+    else if (const auto status = validate_symbol_query(symbol_query_); !status) error_ = spec.id + ": " + status.error().message;
+    if (!error_.empty()) {
+        ts_query_delete(query_); query_ = nullptr;
+        if (symbol_query_) ts_query_delete(symbol_query_);
+        symbol_query_ = nullptr;
+        B3ED_ERROR("{}", error_);
+    }
 }
 
 Language::~Language() {
     if (query_) ts_query_delete(query_);
+    if (symbol_query_) ts_query_delete(symbol_query_);
 }
 
 void Language::parse_predicates() {
@@ -183,7 +197,8 @@ Result<std::unique_ptr<Languages>> Languages::create(const packages::Registry& r
             spec.grammar = grammar->factory;
             spec.grammar_owner = std::move(grammar->owner);
             std::size_t language_bytes = 0;
-            for (const auto& resource : definition.highlights) {
+            for (const auto* queries : {&definition.highlights, &definition.symbols}) {
+              for (const auto& resource : *queries) {
                 auto query = resources.query(package->id, resource);
                 if (!query) return query.error();
                 if (query->empty() || query->size() > std::size_t{256} * 1024 || !utf8::is_valid(*query))
@@ -192,7 +207,9 @@ Result<std::unique_ptr<Languages>> Languages::create(const packages::Registry& r
                 total_bytes += query->size();
                 if (language_bytes > std::size_t{512} * 1024 || total_bytes > (std::size_t{4} << 20U))
                     return Error{0, "Language queries exceed 512 KiB per language or 4 MiB per catalog"};
-                spec.highlight_queries.push_back(std::move(*query));
+                auto& destination = queries == &definition.highlights ? spec.highlight_queries : spec.symbol_queries;
+                destination.push_back(std::move(*query));
+              }
             }
             specs.push_back(std::move(spec));
         }

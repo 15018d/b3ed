@@ -26,6 +26,9 @@
             "grammar": "python",
             "highlights": [
                 "queries/python.scm"
+            ],
+            "symbols": [
+                "queries/symbols.scm"
             ]
         }
     ],

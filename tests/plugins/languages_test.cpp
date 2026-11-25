@@ -11,7 +11,7 @@ using namespace b3ed;
 namespace {
 constexpr auto kLanguage = R"JSON({"schema_version":1,"id":"demo.language","name":"Demo Language","languages":[{
     "id":"demo","name":"Demo","scope":"source.demo","line_comment":";;","block_comment":["(*","*)"],"indentation":"java","extensions":["demo"],"filenames":["Demofile"],
-    "interpreters":["demo"],"grammar":"builtin/python","highlights":["builtin/python","queries/highlights.scm"]}],
+    "interpreters":["demo"],"grammar":"builtin/python","highlights":["builtin/python","queries/highlights.scm"],"symbols":["builtin/python/symbols"]}],
     "language_servers":[{"name":"demo-server","languages":["demo"],"command":["demo-lsp","--stdio"],"language_ids":{"demo":"python"}}]})JSON";
 void file(const std::filesystem::path& path, std::string_view text) {
     std::filesystem::create_directories(path.parent_path()); std::ofstream(path, std::ios::binary) << text;
@@ -37,6 +37,7 @@ TEST_CASE("plugin languages: precompiled snapshots share detection, metadata and
     CHECK(language->spec().line_comment == ";;");
     CHECK(language->spec().block_comment == BlockComment{"(*", "*)"});
     CHECK(language->spec().indentation == IndentSyntax::Java);
+    CHECK(language->symbol_query());
     CHECK(language == (*prepared)->get("demo"));
     CHECK((*prepared)->get("python") == syntax::Languages::builtin().get("python"));
     std::vector<std::string> diagnostics;
@@ -136,4 +137,18 @@ TEST_CASE("plugin languages: painting bounds captures and keeps a language alive
     CHECK(spans.size() <= 8192);
     highlighter.styles(document->snapshot(), 0, 8, spans);  // ограниченный проход не портит следующий
     REQUIRE_FALSE(spans.empty()); CHECK(spans.front().style == Style::kConstant);
+}
+
+TEST_CASE("plugin languages: invalid symbol queries retain the previous valid package") {
+    const test::TempDir dir; const auto owner = catalog(dir.path());
+    const auto first = plugins::prepare_languages(*owner); REQUIRE(first);
+    const auto held = (*first)->get("demo"); REQUIRE(held); REQUIRE(held->symbol_query());
+    std::string source(kLanguage); source.replace(source.find("builtin/python/symbols"), std::string_view("builtin/python/symbols").size(), "queries/symbols.scm");
+    const auto changed = catalog(dir.path(), source);
+    file(dir.path() / "owner/language/queries/symbols.scm", "(identifier) @name");
+    const auto invalid = plugins::prepare_languages(*changed, *first); REQUIRE(invalid);
+    CHECK_FALSE((*invalid)->diagnostics.empty()); CHECK((*invalid)->get("demo") == held);
+    file(dir.path() / "owner/language/queries/symbols.scm", "(function_definition name: (identifier) @name) @symbol.function");
+    const auto fixed = plugins::prepare_languages(*changed, *invalid); REQUIRE(fixed);
+    CHECK((*fixed)->diagnostics.empty()); const auto ready = (*fixed)->get("demo"); REQUIRE(ready); CHECK(ready->symbol_query()); CHECK(ready != held);
 }

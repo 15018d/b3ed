@@ -74,3 +74,5 @@ target_compile_options(tree_sitter_markdown_inline PRIVATE -w)
 
 b3ed_grammar(java tree-sitter/tree-sitter-java v0.23.5 cb199e0faae4b2c08425f88cbb51c1a9319612e7b96315a174a624db9bf3d9f0)
 b3ed_grammar(xml tree-sitter-grammars/tree-sitter-xml v0.7.0 4330a6b3685c2f66d108e1df0448eb40c468518c3a66f2c1607a924c262a3eb9 SCANNER SUBDIR xml)
+
+include(${CMAKE_CURRENT_LIST_DIR}/PatchXml.cmake)

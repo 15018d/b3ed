@@ -16,6 +16,9 @@
             "grammar": "go",
             "highlights": [
                 "queries/go.scm"
+            ],
+            "symbols": [
+                "queries/symbols.scm"
             ]
         }
     ],

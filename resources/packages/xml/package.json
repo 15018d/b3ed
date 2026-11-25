@@ -37,6 +37,9 @@
             "block_comment": [
                 "<!--",
                 "-->"
+            ],
+            "symbols": [
+                "queries/symbols.scm"
             ]
         }
     ]

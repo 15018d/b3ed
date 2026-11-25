@@ -55,6 +55,8 @@ struct SyntaxService::Job {
     // Готовый результат (под mutex):
     TSTree* ready = nullptr;
     std::vector<EmbeddedTree> ready_embedded;
+    SymbolIndex ready_symbols;
+    bool collect_symbols = false;
     std::uint64_t ready_version = 0;
     std::condition_variable ready_cv;  // для wait_ready
     // Отмена текущего разбора: пришла новая правка или документ закрыт.
@@ -64,7 +66,8 @@ struct SyntaxService::Job {
     TSParser* parser = nullptr;
     TSTree* tree = nullptr;
 
-    explicit Job(std::shared_ptr<const Language> lang) : language(std::move(lang)) {}
+    explicit Job(std::shared_ptr<const Language> lang, bool symbols)
+        : language(std::move(lang)), collect_symbols(symbols) {}
     Job(const Job&) = delete;
     Job& operator=(const Job&) = delete;
     Job(Job&&) = delete;
@@ -143,6 +146,14 @@ void SyntaxService::run(const std::stop_token& stop) {
         if (job->tree) ts_tree_delete(job->tree);
         job->tree = parsed;
         std::vector<EmbeddedTree> embedded;
+        SymbolIndex symbols;
+        if (job->collect_symbols) {
+            auto collected = collect_symbols(*job->language, parsed, *text, [&] {
+                return job->newer.load(std::memory_order_relaxed) || job->closed.load(std::memory_order_relaxed) || stop.stop_requested();
+            });
+            if (!collected) continue;
+            symbols = std::move(*collected);
+        }
         if (job->language->spec().package == "b3ed.markdown" && job->language->spec().id == "markdown") {
             auto parsed_embedded = parse_markdown_embeddings(parsed, *text, [&] {
                 return job->newer.load(std::memory_order_relaxed) || job->closed.load(std::memory_order_relaxed) || stop.stop_requested();
@@ -153,6 +164,7 @@ void SyntaxService::run(const std::stop_token& stop) {
         {
             const std::scoped_lock lock(job->mutex);
             job->ready_embedded = std::move(embedded);
+            job->ready_symbols = std::move(symbols);
             if (job->ready) ts_tree_delete(job->ready);
             job->ready = ts_tree_copy(parsed);
             job->ready_version = version;
@@ -164,9 +176,9 @@ void SyntaxService::run(const std::stop_token& stop) {
 
 // ------------------------------------------------------------- Highlighter
 
-Highlighter::Highlighter(SyntaxService& service, std::shared_ptr<const Language> language, std::shared_ptr<Document> doc)
+Highlighter::Highlighter(SyntaxService& service, std::shared_ptr<const Language> language, std::shared_ptr<Document> doc, bool collect_symbols)
     : service_(&service), language_(std::move(language)), doc_(std::move(doc)),
-      job_(std::make_shared<SyntaxService::Job>(language_)), cursor_(ts_query_cursor_new()),
+      job_(std::make_shared<SyntaxService::Job>(language_, collect_symbols)), cursor_(ts_query_cursor_new()),
       bounded_query_(language_ && !language_->spec().package.empty() && !packages::builtin_registry().package(language_->spec().package)) {
     B3ED_VERIFY(language_);
     if (bounded_query_) ts_query_cursor_set_match_limit(cursor_, 4096);
@@ -196,6 +208,8 @@ void Highlighter::enqueue(const TextSnapshot& text) {
 
 void Highlighter::on_change(const DocumentChange& c) {
     ++version_;
+    symbols_current_ = false;
+    symbols_ = {};
     if (!c.changes.empty()) {
         // Изменения последовательны, но не обязаны идти слева направо: Document::apply
         // уведомляет справа налево, Undo разворачивает порядок, история склеивает пакеты.
@@ -242,10 +256,13 @@ bool Highlighter::poll() {
             // После этого разбора были правки — ждём следующего (он уже в очереди).
             ts_tree_delete(std::exchange(job_->ready, nullptr));
             job_->ready_embedded.clear();
+            job_->ready_symbols = {};
             return false;
         }
         fresh = std::exchange(job_->ready, nullptr);
         embedded_ = std::move(job_->ready_embedded);
+        symbols_ = std::move(job_->ready_symbols);
+        symbols_current_ = job_->collect_symbols;
     }
     if (tree_) ts_tree_delete(tree_);
     tree_ = fresh;
