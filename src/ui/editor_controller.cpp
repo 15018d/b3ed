@@ -47,6 +47,7 @@ EditorController::EditorController(std::shared_ptr<Document> doc, TextMeasurer& 
         // Карту переноса обновляем при ЛЮБОЙ правке (и своей тоже)...
         wrap_.on_change(c.before, c.after, c.changes);
         syntax_indent_.invalidate(c.changes);
+        xml_edit_.invalidate(c.changes);
         if (!snippet_.applying()) {
             if (own_edit_ && c.cause != ChangeCause::Edit) snippet_.restore(doc_->history().current_state());
             else snippet_.cancel();
@@ -119,7 +120,10 @@ void EditorController::set_selections(SelectionSet sels) {
 void EditorController::set_options(const EditorOptions& options) {
     const bool wrap_changed = options.word_wrap != options_.word_wrap;
     const bool tab_changed = options.indent.width != options_.indent.width;
-    if (options.indent_syntax != options_.indent_syntax) syntax_indent_.reset(options.indent_syntax);
+    if (options.indent_syntax != options_.indent_syntax) {
+        syntax_indent_.reset(options.indent_syntax);
+        xml_edit_.reset();
+    }
     options_ = options;
     if (tab_changed) {
         // Таб рисуется шириной отступа вида: раскладка и перенос — заново.
@@ -297,9 +301,17 @@ void EditorController::after_edit() {
 void EditorController::type(std::string_view text) {
     if (!text.empty() && snippet_edit(SnippetEdit::Insert, std::span(&text, 1))) return;
     syntax_indent_.begin_input();
+    xml_edit_.begin_input();
     const bool smart = options_.auto_indent && options_.smart_indent && options_.indent_syntax != IndentSyntax::None;
-    if (smart && !text.empty() && !doc_->read_only() && text != ")" && text != "]" && text != "}")
-        syntax_indent_.warm(doc_->text(), sels_.primary().start());
+    const bool xml = options_.indent_syntax == IndentSyntax::Xml;
+    if (xml && text == ">" && (options_.auto_match_enabled || smart) && !doc_->read_only()) {
+        align_selections();
+        if (type_xml_greater()) { preedit_.clear(); preedit_cursor_ = 0; return; }
+    }
+    if (smart && !text.empty() && !doc_->read_only() && text != ")" && text != "]" && text != "}" && text != ">") {
+        if (xml) xml_edit_.warm(doc_->text(), sels_.primary().start());
+        else syntax_indent_.warm(doc_->text(), sels_.primary().start());
+    }
     if ((options_.auto_match_enabled || smart) && text.size() == 1 && !doc_->read_only()) {
         align_selections();
         if (type_bracket(text.front())) {
@@ -497,6 +509,7 @@ void EditorController::newline() {
         if (snippet_edit(SnippetEdit::Insert, views)) return;
     }
     syntax_indent_.begin_input();
+    xml_edit_.begin_input();
     const TextSnapshot& t = doc_->text();
     std::vector<std::string> texts;
     texts.reserve(sels_.size());
@@ -523,8 +536,12 @@ void EditorController::newline() {
             }
         }
         const bool smart = options_.auto_indent && options_.smart_indent && options_.indent_syntax != IndentSyntax::None && options_.indent_syntax != IndentSyntax::Markdown;
-        const auto plan = smart && s.empty() && single_selection_on_line(i)
-            ? syntax_indent_.newline(t, s.start(), options_.indent, options_.indent_brackets) : std::nullopt;
+        std::optional<SyntaxNewline> plan;
+        if (smart && s.empty() && single_selection_on_line(i)) {
+            plan = options_.indent_syntax == IndentSyntax::Xml
+                ? xml_edit_.newline(t, s.start(), options_.indent, options_.indent_brackets)
+                : syntax_indent_.newline(t, s.start(), options_.indent, options_.indent_brackets);
+        }
         if (plan) text = "\n" + plan->indent;
         const auto caret = begin - removed + inserted + text.size();
         const bool expand_pair = !smart && options_.auto_indent && options_.indent_brackets && s.empty() && s.head > 0 &&
@@ -828,13 +845,7 @@ bool EditorController::execute(EditorCommand cmd) {
         case C::SnippetPreviousChoice: return snippet_choose(true);
         case C::SnippetCancel: { const bool active = snippet_.active(); snippet_.cancel(); touch(); return active; }
         case C::DeleteLine: delete_lines(); return true;
-        case C::ToggleLineComment: {
-            if (options_.line_comment.empty()) return commit(Error{0, "Line comments are not configured for this language"});
-            const auto lines = touched_lines();
-            const auto plan = plan_toggle_line_comments(doc_->text(), lines, options_.line_comment);
-            const ScopedFlag own(own_edit_);
-            return commit(apply_replacements(*doc_, sels_, plan));
-        }
+        case C::ToggleLineComment: return toggle_comment();
         case C::DuplicateLine: duplicate_lines(); return true;
         case C::ToggleMarkdownTask: toggle_markdown_task(); return true;
         case C::Newline: newline(); return true;

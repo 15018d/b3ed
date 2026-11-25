@@ -28,6 +28,8 @@
 #include "core/text_decoration.hpp"
 #include "core/indent.hpp"
 #include "core/syntax_indent.hpp"
+#include "core/xml_edit.hpp"
+#include "core/comment_style.hpp"
 #include "core/snippet_session.hpp"
 #include "core/selection.hpp"
 #include "core/signal.hpp"
@@ -79,6 +81,8 @@ struct EditorOptions {
     IndentSyntax indent_syntax = IndentSyntax::None;
     // NOLINTNEXTLINE(readability-redundant-member-init): совместимость агрегатных вызовов
     std::string line_comment = {};  // маркер из данных языка, независимо от подсветки
+    // NOLINTNEXTLINE(readability-redundant-member-init): агрегаты в GCC
+    BlockComment block_comment = {};
 };
 
 class EditorController {
@@ -238,6 +242,8 @@ private:
     void newline();
     void toggle_markdown_task();
     bool type_bracket(char c);
+    bool type_xml_greater();
+    bool toggle_comment();
     void insert_literal(std::string_view text, UndoGroup group);
     bool single_selection_on_line(std::size_t index) const;
     void indent();
@@ -254,6 +260,7 @@ private:
     Clipboard* clipboard_;
     EditorOptions options_;
     SyntaxIndent syntax_indent_;
+    XmlEdit xml_edit_;
     SnippetSession snippet_;
     std::function<SnippetVariables()> snippet_variables_;
     WrapMap wrap_;

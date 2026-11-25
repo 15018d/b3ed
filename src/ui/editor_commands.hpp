@@ -52,7 +52,7 @@ namespace b3ed::ui {
     X(DeleteWordBackward, "editor.delete_word_backward", "Delete Word Left") \
     X(DeleteWordForward, "editor.delete_word_forward", "Delete Word Right")  \
     X(DeleteLine, "editor.delete_line", "Delete Line")                 \
-    X(ToggleLineComment, "editor.toggle_line_comment", "Toggle Line Comment") \
+    X(ToggleLineComment, "editor.toggle_line_comment", "Toggle Comment") \
     X(DuplicateLine, "editor.duplicate_line", "Duplicate Line")           \
     X(ToggleMarkdownTask, "editor.toggle_markdown_task", "Toggle Markdown Task") \
     X(Newline, "editor.newline", "Insert Line Break")                        \

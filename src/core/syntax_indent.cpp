@@ -139,7 +139,7 @@ std::size_t SyntaxIndent::scan_word(State& state, const TextSnapshot& text,
     const auto start = p;
     const auto c = static_cast<char>(reader.byte(p));
     const bool number = c >= '0' && c <= '9';
-    while (p < end && (word_byte(reader.byte(p)) || (number && reader.byte(p) == '\'' &&
+    while (p < end && (word_byte(reader.byte(p)) || (syntax_ == IndentSyntax::Cpp && number && reader.byte(p) == '\'' &&
                                                      p + 1 < end && word_byte(reader.byte(p + 1)))))
         ++p;
     std::array<char, 16> token_bytes{};
@@ -173,10 +173,10 @@ std::size_t SyntaxIndent::scan_code(State& state, const TextSnapshot& text,
     const auto c = static_cast<char>(reader.byte(p));
     if (c == '\n' || space(c)) {
         ++p;
-    } else if (syntax_ == IndentSyntax::Cpp && token_at(reader, p, end, "//")) {
+    } else if ((syntax_ == IndentSyntax::Cpp || syntax_ == IndentSyntax::Java) && token_at(reader, p, end, "//")) {
         state.lex = Lex::LineComment;
         p += 2;
-    } else if (syntax_ == IndentSyntax::Cpp && token_at(reader, p, end, "/*")) {
+    } else if ((syntax_ == IndentSyntax::Cpp || syntax_ == IndentSyntax::Java) && token_at(reader, p, end, "/*")) {
         state.lex = Lex::BlockComment;
         p += 2;
     } else if (c == '#' && syntax_ == IndentSyntax::Python) {
@@ -190,7 +190,7 @@ std::size_t SyntaxIndent::scan_code(State& state, const TextSnapshot& text,
         state.quote = c;
         state.escaped = false;
         const std::string triple(3, c);
-        if (syntax_ == IndentSyntax::Python && token_at(reader, p, end, triple)) {
+        if ((syntax_ == IndentSyntax::Python || (syntax_ == IndentSyntax::Java && c == '"')) && token_at(reader, p, end, triple)) {
             state.lex = Lex::TripleString;
             p += 3;
         } else {
@@ -214,7 +214,7 @@ std::size_t SyntaxIndent::scan_token(State& state, const TextSnapshot& text,
     if (state.lex == Lex::LineComment || state.lex == Lex::Directive) {
         ++p;
         if (c == '\n') {
-            if (syntax_ == IndentSyntax::Python || !state.escaped) state.lex = Lex::Code;
+            if (syntax_ != IndentSyntax::Cpp || !state.escaped) state.lex = Lex::Code;
             state.escaped = false;
         } else {
             state.escaped = c == '\\';
@@ -256,7 +256,8 @@ std::size_t SyntaxIndent::scan_token(State& state, const TextSnapshot& text,
 
 std::optional<SyntaxIndent::State> SyntaxIndent::context(const TextSnapshot& text,
                                                          std::size_t pos) {
-    if ((syntax_ == IndentSyntax::None || syntax_ == IndentSyntax::Markdown) || pos > text.size()) return std::nullopt;
+    if (syntax_ == IndentSyntax::None || syntax_ == IndentSyntax::Markdown ||
+        syntax_ == IndentSyntax::Xml || pos > text.size()) return std::nullopt;
     if (checkpoints_.empty()) checkpoint(0, State{});
     const auto beyond = std::ranges::upper_bound(checkpoints_, pos, {}, &Checkpoint::offset);
     const auto& saved = *std::prev(beyond);

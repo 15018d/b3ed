@@ -204,3 +204,27 @@ TEST_CASE("syntax indent: manual whitespace prefixes do not inspect the long suf
     CHECK(plan->indent == "  "); CHECK_FALSE(plan->closing_indent); CHECK(plan->trim_end == 8);
     CHECK(leading_whitespace_to(text, 2) == TextRange{0, 0});
 }
+
+TEST_CASE("syntax indent: Java blocks and continuations ignore comments and literals") {
+    for (const auto source : {"public class Main {", "record Point(int x) { // note", "void f() { /* } */"})
+        CHECK(newline_for(source, IndentSyntax::Java).indent == "    ");
+    for (const auto source : {"// {", "/* {", "String s = \"{\";", "char c = '{';", "String s = \"\"\"\n    {", "String s = \"\"\"\n    \\\"\"\" {"})
+        CHECK_MESSAGE(newline_for(source, IndentSyntax::Java).indent == (std::string_view(source).find("\n") != std::string_view::npos ? "    " : ""), source);
+    CHECK(newline_for("// note \\\nclass Main {", IndentSyntax::Java).indent == "    ");
+    CHECK(newline_for("String s = \"\"\"\n{ /* ignored */\n\"\"\";\nclass Main {", IndentSyntax::Java).indent == "    ");
+    CHECK(newline_for("call(\n    first,", IndentSyntax::Java).indent == "    ");
+    CHECK(newline_for("  call(\n        first,", IndentSyntax::Java).indent == "        ");
+    CHECK(closer_for("  class Main {\n    /* } */\n        ", IndentSyntax::Java, '}') == "  ");
+    CHECK_FALSE(closer_for("class Main {\nString s = \"\"\"\n        ", IndentSyntax::Java, '}'));
+    CHECK(newline_for("\tclass Main {", IndentSyntax::Java, {.use_tabs = true}).indent == "\t\t");
+}
+TEST_CASE("syntax indent: Java text block edits and undo invalidate cached context") {
+    Document doc("String s = \"\"\"\n" + std::string(3000, 'x') + "\n\"\"\";\nclass Main {");
+    SyntaxIndent cache; cache.reset(IndentSyntax::Java);
+    auto connection = doc.on_change().connect([&](const DocumentChange& c) { cache.invalidate(c.changes); });
+    auto plan = cache.newline(doc.text(), doc.text().size(), {}, true); REQUIRE(plan); CHECK(plan->indent == "    ");
+    REQUIRE(doc.erase(doc.text().text().find("\"\"\";"), 3)); cache.begin_input();
+    plan = cache.newline(doc.text(), doc.text().size(), {}, true); REQUIRE(plan); CHECK(plan->indent.empty());
+    REQUIRE(doc.undo()); cache.begin_input();
+    plan = cache.newline(doc.text(), doc.text().size(), {}, true); REQUIRE(plan); CHECK(plan->indent == "    ");
+}

@@ -108,18 +108,19 @@ const SettingsSchema& builtin_schema() {
         s.add({.key = "auto_match_enabled",
                .default_value = true,
                .description = "Automatically close (), [] and {} when typing; wrap selections, skip generated\n"
-                              "closing brackets and delete empty generated pairs with Backspace.",
+                              "closing brackets and delete empty generated pairs with Backspace.\n"
+                              "In XML, typing > also closes a start tag when its closing tag is absent.",
                .per_language = true,
         });
         s.add({.key = "smart_indent",
                .default_value = true,
-               .description = "Use the language package's indentation rules for Enter and typed closing brackets.\n"
+               .description = "Use the language package's indentation rules for Enter and typed closing brackets or XML tags.\n"
                               "Requires auto_indent; literal inserts and paste keep their text.",
                .per_language = true,
         });
         s.add({.key = "indent_brackets",
                .default_value = true,
-               .description = "Enter between adjacent matching brackets inserts an indented line\n"
+               .description = "Enter between adjacent matching brackets or XML tags inserts an indented line\n"
                               "and puts the closing bracket on its own line. Requires auto_indent.",
                .per_language = true,
         });

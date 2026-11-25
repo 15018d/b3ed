@@ -23,6 +23,7 @@
 #include "core/regex.hpp"
 #include "core/text_style.hpp"
 #include "core/indent.hpp"
+#include "core/comment_style.hpp"
 
 struct TSLanguage;
 struct TSQuery;
@@ -57,6 +58,8 @@ struct LanguageSpec {
     // NOLINTNEXTLINE(readability-redundant-member-init): совместимость агрегатных вызовов
     std::string line_comment = {};
     IndentSyntax indentation = IndentSyntax::None;
+    // NOLINTNEXTLINE(readability-redundant-member-init): агрегаты в GCC
+    BlockComment block_comment = {};
 };
 
 class Language {

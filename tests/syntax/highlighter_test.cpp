@@ -392,6 +392,9 @@ TEST_CASE("syntax: completion batches inserting headers keep incremental colors 
 
 TEST_CASE("syntax: Java and XML file types are available without configuration") {
     auto& languages = Languages::builtin();
+    const auto java = languages.get("java"); REQUIRE(java); CHECK(java->spec().indentation == IndentSyntax::Java);
+    const auto xml = languages.get("xml"); REQUIRE(xml); CHECK(xml->spec().indentation == IndentSyntax::Xml);
+    CHECK(xml->spec().block_comment == BlockComment{"<!--", "-->"});
     for (const auto* path : {"Main.java", "module-info.java", "package-info.JAVA"}) CHECK(languages.detect(path, "") == "java");
     for (const auto* path : {"pom.xml", "build.XML", "schema.xsd", "style.xsl", "style.xslt", "schema.rng", "icon.svg", "page.xhtml", "view.fxml", "form.ui", "service.wsdl", "project.csproj", "project.fsproj", "project.vbproj", "project.vcxproj", "build.props", "build.targets", "strings.resx", "Info.plist"}) CHECK(languages.detect(path, "") == "xml");
     CHECK_FALSE(languages.detect("settings.config", ""));

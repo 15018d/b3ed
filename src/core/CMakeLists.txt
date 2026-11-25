@@ -16,6 +16,7 @@ add_library(b3ed_core STATIC
   markdown_edit.cpp
   indent.cpp
   syntax_indent.cpp
+  xml_edit.cpp
   json.cpp
   line_endings.cpp
   log.cpp

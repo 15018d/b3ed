@@ -11,6 +11,7 @@
 
 #include "core/json.hpp"
 #include "core/indent.hpp"
+#include "core/comment_style.hpp"
 
 namespace b3ed::packages {
 struct LanguageDefinition {
@@ -25,6 +26,8 @@ struct LanguageDefinition {
     // NOLINTNEXTLINE(readability-redundant-member-init): совместимость агрегатных вызовов
     std::string line_comment = {};  // пусто — язык не поддерживает построчные комментарии
     IndentSyntax indentation = IndentSyntax::None;
+    // NOLINTNEXTLINE(readability-redundant-member-init): агрегаты в GCC
+    BlockComment block_comment = {};
 };
 // NOLINTBEGIN(readability-redundant-member-init): агрегаты с designated init в GCC
 struct LanguageServer {

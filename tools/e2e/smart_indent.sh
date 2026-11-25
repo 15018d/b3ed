@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 The b3ed Authors
-# Синтаксические отступы: C/C++, Python, реальные клавиши, Undo и языковые метаданные.
+# Синтаксические отступы и XML: реальные клавиши, Undo и языковые метаданные.
 set -euo pipefail
 if [[ -z "${B3ED_E2E_IN_XVFB:-}" ]]; then
     export B3ED_E2E_IN_XVFB=1
@@ -63,6 +63,10 @@ files={
  'disabled.c':'if (ready) {', 'disabled.py':'if ready:', 'highlight.py':'if ready:',
  'syntax.txt':'if ready:', 'save.txt':'if ready:', 'demo.ind':'if ready:',
  'tabs.cpp':'\tif (ready) {',
+ 'Main.java':'class Main {', 'Block.java':'String s = """\n    {',
+ 'close.java':'  class Main {\n        ', 'view.xml':"  <p:root a='v'",
+ 'comments.xml':'<root>\n  <child/>\n</root>', 'literal.xml':'<![CDATA[<fake',
+ 'close.xml':'  <root>\n        </root', 'disabled.xml':'<root', 'tag.txt':'<node',
 }
 for name,text in files.items(): (root/name).write_text(text)
 PY
@@ -139,6 +143,48 @@ check_file spaced.cpp $'  {\n      x\n  }'
 keys ctrl+z ctrl+z ctrl+s
 check_file spaced.cpp '  {   }'
 echo 'ok   smart_indent_spaced_pair_expansion_and_undo'
+open_file Main.java
+keys End Return ctrl+s
+check_file Main.java $'class Main {\n    '
+keys ctrl+z ctrl+s
+check_file Main.java 'class Main {'
+echo 'ok   smart_indent_java_block_and_undo'
+open_file Block.java
+keys ctrl+End Return ctrl+s
+check_file Block.java $'String s = """\n    {\n    '
+open_file close.java
+keys ctrl+End 'text:}' ctrl+s
+check_file close.java $'  class Main {\n  }'
+echo 'ok   smart_indent_java_text_block_and_closer'
+open_file view.xml
+keys End 'text:>' ctrl+s
+check_file view.xml "  <p:root a='v'></p:root>"
+keys ctrl+z ctrl+s
+check_file view.xml "  <p:root a='v'"
+keys ctrl+shift+z Return ctrl+s
+check_file view.xml $'  <p:root a=\'v\'>\n      \n  </p:root>'
+keys ctrl+z ctrl+s
+check_file view.xml "  <p:root a='v'></p:root>"
+echo 'ok   xml_close_tag_enter_and_atomic_undo'
+open_file comments.xml
+keys ctrl+a ctrl+slash ctrl+s
+check_file comments.xml $'<!-- <root>\n  <child/>\n</root> -->'
+keys ctrl+slash ctrl+s
+check_file comments.xml $'<root>\n  <child/>\n</root>'
+echo 'ok   xml_comment_selected_block_toggle'
+open_file literal.xml
+keys ctrl+End 'text:>' ctrl+s
+check_file literal.xml '<![CDATA[<fake>'
+open_file close.xml
+keys ctrl+End 'text:>' ctrl+s
+check_file close.xml $'  <root>\n  </root>'
+echo 'ok   xml_cdata_is_literal_and_closer_aligns'
+set_option auto_match_enabled false
+open_file disabled.xml
+keys End 'text:>' ctrl+s
+check_file disabled.xml '<root>'
+set_option auto_match_enabled true
+echo 'ok   xml_autoclose_can_be_disabled'
 open_file carets.py
 keys ctrl+Home End ctrl+alt+Down Return ctrl+s
 check_file carets.py $'if x:\n  \nif y:\n  '
@@ -179,6 +225,10 @@ open_file syntax.txt
 keys F4 text:Python sleep:0.2 Return sleep:0.3 End Return text:x ctrl+s
 check_file syntax.txt $'if ready:\n  x'
 echo 'ok   smart_indent_set_syntax_updates_rules'
+open_file tag.txt
+keys F4 text:XML sleep:0.2 Return sleep:0.3 End 'text:>' Return ctrl+s
+check_file tag.txt $'<node>\n    \n</node>'
+echo 'ok   xml_set_syntax_and_disabled_highlighting_keep_editing_rules'
 open_file save.txt
 keys ctrl+shift+s sleep:0.3 ctrl+a text:saved.py Return sleep:0.4 End Return text:x ctrl+s
 check_file saved.py $'if ready:\n  x'

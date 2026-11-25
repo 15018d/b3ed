@@ -85,6 +85,7 @@ ui::EditorOptions EditorApp::editor_options(const Buffer& b) const {
     auto options = editor_options_from_settings(b.document().text(), *settings_, language_id(b));
     if (const auto* spec = language_spec(b)) {
         options.line_comment = spec->line_comment;
+        options.block_comment = spec->block_comment;
         options.indent_syntax = spec->indentation;
     }
     return options;
@@ -134,9 +135,12 @@ void EditorApp::attach_syntax(Buffer& b) {
     const auto* spec = language_spec(b);
     const auto prefix = spec ? std::string_view(spec->line_comment) : std::string_view{};
     const auto indentation = spec ? spec->indentation : IndentSyntax::None;
+    const auto block_comment = spec ? spec->block_comment : BlockComment{};
     for (ui::EditorWidget* view : views_of(b)) {
-        if (view->controller().options().line_comment == prefix && view->controller().options().indent_syntax == indentation) continue;
+        if (view->controller().options().line_comment == prefix && view->controller().options().indent_syntax == indentation &&
+            view->controller().options().block_comment == block_comment) continue;
         auto options = view->controller().options(); options.line_comment = prefix; options.indent_syntax = indentation;
+        options.block_comment = block_comment;
         view->controller().set_options(options);
     }
 }

@@ -1156,3 +1156,79 @@ TEST_CASE("controller: Markdown indentation and checkboxes preserve selections a
     f.ed->execute(C::Outdent); CHECK(f.text() == "- first\n- [ ] second");
     f.doc->set_read_only(true); f.ed->execute(C::ToggleMarkdownTask); CHECK(f.text() == "- first\n- [ ] second");
 }
+
+TEST_CASE("controller: Java smart typing, text blocks and atomic undo") {
+    const EditorOptions options{.indent_brackets = true, .indent_syntax = IndentSyntax::Java};
+    Fixture f("  class Main {  }", options); f.caret(14); f.ed->execute(C::Newline);
+    CHECK(f.text() == "  class Main {\n      \n  }"); CHECK(f.head() == 21);
+    REQUIRE(f.ed->execute(C::Undo)); CHECK(f.text() == "  class Main {  }"); CHECK(f.head() == 14);
+    REQUIRE(f.ed->execute(C::Redo)); CHECK(f.text() == "  class Main {\n      \n  }");
+    Fixture closing("  class Main {\n        ", options); closing.caret(closing.text().size()); closing.ed->type("}");
+    CHECK(closing.text() == "  class Main {\n  }"); REQUIRE(closing.ed->execute(C::Undo)); CHECK(closing.text() == "  class Main {\n        ");
+    Fixture literal("String s = \"\"\"\n    {", options); literal.caret(literal.text().size()); literal.ed->execute(C::Newline);
+    CHECK(literal.text() == "String s = \"\"\"\n    {\n    ");
+    Fixture multi("class A {\nclass B {", options); multi.carets({9, 19}); multi.ed->execute(C::Newline);
+    CHECK(multi.text() == "class A {\n    \nclass B {\n    "); REQUIRE(multi.ed->execute(C::Undo)); CHECK(multi.text() == "class A {\nclass B {");
+}
+TEST_CASE("controller: XML tag typing and Enter preserve caret, undo and redo") {
+    const EditorOptions options{.auto_match_enabled = true, .indent_brackets = true, .indent_syntax = IndentSyntax::Xml};
+    Fixture f("  <p:root a='v'", options); f.caret(f.text().size()); f.ed->type(">");
+    CHECK(f.text() == "  <p:root a='v'></p:root>"); CHECK(f.head() == 16);
+    REQUIRE(f.ed->execute(C::Undo)); CHECK(f.text() == "  <p:root a='v'");
+    REQUIRE(f.ed->execute(C::Redo)); CHECK(f.head() == 16);
+    f.ed->execute(C::Newline); CHECK(f.text() == "  <p:root a='v'>\n      \n  </p:root>"); CHECK(f.head() == 23);
+    REQUIRE(f.ed->execute(C::Undo)); CHECK(f.text() == "  <p:root a='v'></p:root>"); CHECK(f.head() == 16);
+    Fixture closing("  <root>\n        </root", options); closing.caret(closing.text().size()); closing.ed->type(">");
+    CHECK(closing.text() == "  <root>\n  </root>"); REQUIRE(closing.ed->execute(C::Undo)); CHECK(closing.text() == "  <root>\n        </root");
+}
+TEST_CASE("controller: XML multicursors, selections and literal inserts do not overlap") {
+    const EditorOptions options{.auto_match_enabled = true, .indent_brackets = true, .indent_syntax = IndentSyntax::Xml};
+    Fixture f("<a\n<b", options); f.carets({2, 5}); f.ed->type(">");
+    CHECK(f.text() == "<a></a>\n<b></b>"); CHECK(f.heads() == std::vector<std::size_t>{3, 11});
+    REQUIRE(f.ed->execute(C::Undo)); CHECK(f.text() == "<a\n<b"); REQUIRE(f.ed->execute(C::Redo));
+    f.ed->execute(C::Newline); CHECK(f.text() == "<a>\n    \n</a>\n<b>\n    \n</b>");
+    REQUIRE(f.ed->execute(C::Undo)); CHECK(f.text() == "<a></a>\n<b></b>");
+    Fixture literal("<root", options); literal.caret(5); literal.ed->insert(">"); CHECK(literal.text() == "<root>");
+    Fixture pasted("<root", options); pasted.caret(5); pasted.clipboard.set_text(">"); pasted.ed->execute(C::Paste); CHECK(pasted.text() == "<root>");
+    Fixture selected("<rootNAME", options); selected.ed->set_selections(SelectionSet(Selection::range(5, 9))); selected.ed->type(">"); CHECK(selected.text() == "<root>");
+    Fixture readonly("<root", options); readonly.caret(5); readonly.doc->set_read_only(true); readonly.ed->type(">"); CHECK(readonly.text() == "<root");
+}
+TEST_CASE("controller: XML settings and non-tag contexts keep input literal") {
+    const EditorOptions options{.auto_match_enabled = true, .indent_brackets = true, .indent_syntax = IndentSyntax::Xml};
+    for (const auto source : {"<!-- <root", "<![CDATA[<root", "<root a='v", "<root/", "<?xml version='1.0'"}) {
+        Fixture f(source, options); f.caret(f.text().size()); f.ed->type(">"); CHECK(f.text() == std::string(source) + ">");
+    }
+    auto disabled = options; disabled.auto_match_enabled = false;
+    Fixture f("<root", disabled); f.caret(5); f.ed->type(">"); CHECK(f.text() == "<root>"); f.ed->execute(C::Newline); CHECK(f.text() == "<root>\n    ");
+    disabled = options; disabled.smart_indent = false;
+    Fixture no_indent("<root></root>", disabled); no_indent.caret(6); no_indent.ed->execute(C::Newline); CHECK(no_indent.text() == "<root>\n</root>");
+    disabled = options; disabled.auto_indent = false;
+    Fixture no_auto("<root></root>", disabled); no_auto.caret(6); no_auto.ed->execute(C::Newline); CHECK(no_auto.text() == "<root>\n</root>");
+    disabled = options; disabled.indent_brackets = false;
+    Fixture no_expand("<root></root>", disabled); no_expand.caret(6); no_expand.ed->execute(C::Newline); CHECK(no_expand.text() == "<root>\n</root>");
+    Fixture existing("<root</root>", options); existing.caret(5); existing.ed->type(">"); CHECK(existing.text() == "<root></root>");
+}
+TEST_CASE("controller: XML comments toggle selections and current lines atomically") {
+    const EditorOptions options{.indent_syntax = IndentSyntax::Xml, .block_comment = {"<!--", "-->"}};
+    Fixture f("  <root/>\n<child/>", options); f.ed->set_selections(SelectionSet(Selection::range(2, 9)));
+    REQUIRE(f.ed->execute(C::ToggleLineComment)); CHECK(f.text() == "  <!-- <root/> -->\n<child/>");
+    REQUIRE(f.ed->execute(C::ToggleLineComment)); CHECK(f.text() == "  <root/>\n<child/>");
+    REQUIRE(f.ed->execute(C::Undo)); CHECK(f.text() == "  <!-- <root/> -->\n<child/>");
+    REQUIRE(f.ed->execute(C::Undo)); CHECK(f.text() == "  <root/>\n<child/>");
+    Fixture lines("  <a/>\n  <b/>", options); lines.carets({2, 9}); REQUIRE(lines.ed->execute(C::ToggleLineComment));
+    CHECK(lines.text() == "  <!-- <a/> -->\n  <!-- <b/> -->"); REQUIRE(lines.ed->execute(C::Undo)); CHECK(lines.text() == "  <a/>\n  <b/>");
+    Fixture blank("  ", options); blank.caret(2); REQUIRE(blank.ed->execute(C::ToggleLineComment)); CHECK(blank.text() == "  <!--  -->");
+    REQUIRE(blank.ed->execute(C::ToggleLineComment)); CHECK(blank.text() == "  ");
+}
+TEST_CASE("controller: XML invalid comment selections never partially apply") {
+    const EditorOptions options{.indent_syntax = IndentSyntax::Xml, .block_comment = {"<!--", "-->"}};
+    for (const auto source : {"<root a='value'/>", "<![CDATA[value]]>", "<root/><!-- existing -->", "a--b"}) {
+        Fixture f(source, options);
+        const auto start = f.text().find("value");
+        if (start != std::string::npos) f.ed->set_selections(SelectionSet(Selection::range(start, start + 5)));
+        else f.ed->execute(C::SelectAll);
+        f.ed->execute(C::ToggleLineComment); CHECK(f.text() == source); CHECK_FALSE(f.doc->can_undo());
+    }
+    Fixture mixed("<ok/>\na--b", options); mixed.carets({0, 6}); mixed.ed->execute(C::ToggleLineComment);
+    CHECK(mixed.text() == "<ok/>\na--b"); CHECK_FALSE(mixed.doc->can_undo());
+}

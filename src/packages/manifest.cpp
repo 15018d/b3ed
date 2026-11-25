@@ -72,7 +72,7 @@ bool argument(std::string_view text) { return text.empty() || single_line(text, 
 Result<LanguageDefinition> language(const json::Value& value) {
     const auto* object = value.as_object();
     if (!object) return Error{0, "Language definition must be an object"};
-    const auto fields = keys(*object, {"id", "name", "scope", "extensions", "filenames", "interpreters", "grammar", "highlights", "line_comment", "indentation"});
+    const auto fields = keys(*object, {"id", "name", "scope", "extensions", "filenames", "interpreters", "grammar", "highlights", "line_comment", "block_comment", "indentation"});
     if (!fields) return fields.error();
     auto id = text_field(*object, "id");
     auto name = text_field(*object, "name");
@@ -102,14 +102,29 @@ Result<LanguageDefinition> language(const json::Value& value) {
     auto indentation = IndentSyntax::None;
     if (const auto* rule = object->find("indentation")) {
         const auto* rule_name = rule->as_string();
-        if (!rule_name || (*rule_name != "none" && *rule_name != "c_cpp" && *rule_name != "python" && *rule_name != "markdown"))
-            return Error{0, "indentation must be none, c_cpp, python or markdown"};
+        if (!rule_name || (*rule_name != "none" && *rule_name != "c_cpp" && *rule_name != "python" &&
+                           *rule_name != "markdown" && *rule_name != "java" && *rule_name != "xml"))
+            return Error{0, "indentation must be none, c_cpp, python, markdown, java or xml"};
         if (*rule_name == "c_cpp") indentation = IndentSyntax::Cpp;
         if (*rule_name == "python") indentation = IndentSyntax::Python;
         if (*rule_name == "markdown") indentation = IndentSyntax::Markdown;
+        if (*rule_name == "java") indentation = IndentSyntax::Java;
+        if (*rule_name == "xml") indentation = IndentSyntax::Xml;
+    }
+    BlockComment block_comment;
+    if (const auto* delimiters = object->find("block_comment")) {
+        const auto* pair = delimiters->as_array();
+        if (!pair || pair->size() != 2) return Error{0, "block_comment must contain two nonempty tokens"};
+        for (const auto& token : *pair) {
+            const auto* s = token.as_string();
+            if (!s || s->empty() || s->size() > 32 ||
+                std::ranges::any_of(*s, [](unsigned char c) { return c <= 32 || c == 127; }))
+                return Error{0, "block_comment tokens must contain 1-32 UTF-8 bytes without whitespace"};
+        }
+        block_comment = {*(*pair)[0].as_string(), *(*pair)[1].as_string()};
     }
     return LanguageDefinition{std::move(*id), std::move(*name), std::move(*scope), std::move(*extensions),
-        std::move(*filenames), std::move(*interpreters), std::move(*grammar), std::move(*highlights), std::move(line_comment), indentation,};
+        std::move(*filenames), std::move(*interpreters), std::move(*grammar), std::move(*highlights), std::move(line_comment), indentation, std::move(block_comment),};
 }
 Result<LanguageServer> server(const json::Value& value, const std::set<std::string, std::less<>>& languages) {
     const auto* object = value.as_object();

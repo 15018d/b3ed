@@ -17,7 +17,7 @@ Python-сценарии — `python3 tools/e2e/<имя>.py [бинарник]`.
 
 | Область | Наборы в `tools/e2e/` |
 |---|---|
-| Ввод и редактирование | `graphemes.sh`, `indentation.sh`, `brackets.sh`, `smart_indent.sh`, `comments.sh`, `snippets.sh` |
+| Ввод и редактирование | `graphemes.sh`, `indentation.sh`, `brackets.sh`, `smart_indent.sh` (включая Java и XML-теги/комментарии), `comments.sh`, `snippets.sh` |
 | Поиск | `find.sh`, `replace_async.py`, `search_results.sh`, `search_diagnostics.py` |
 | Файлы и восстановление | `recovery.sh`, `history.sh` |
 | LSP | `completion.sh`, `completion_colors.py`, `navigation.sh`, `rename.sh`, `formatting.sh`, `code_actions.sh` |

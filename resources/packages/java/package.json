@@ -16,7 +16,8 @@
                 "queries/java.scm",
                 "queries/overrides.scm"
             ],
-            "line_comment": "//"
+            "line_comment": "//",
+            "indentation": "java"
         }
     ]
 }

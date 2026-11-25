@@ -32,6 +32,11 @@
             "highlights": [
                 "queries/xml.scm",
                 "queries/overrides.scm"
+            ],
+            "indentation": "xml",
+            "block_comment": [
+                "<!--",
+                "-->"
             ]
         }
     ]

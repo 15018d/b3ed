@@ -253,7 +253,9 @@ TEST_CASE("packages: indentation modes are optional validated language data") {
     for (const auto& [name, mode] : std::array{std::pair{"none", IndentSyntax::None},
                                               std::pair{"c_cpp", IndentSyntax::Cpp},
                                               std::pair{"python", IndentSyntax::Python},
-                                              std::pair{"markdown", IndentSyntax::Markdown}}) {
+                                              std::pair{"markdown", IndentSyntax::Markdown},
+                                              std::pair{"java", IndentSyntax::Java},
+                                              std::pair{"xml", IndentSyntax::Xml}}) {
         const auto parsed = parse_manifest(change_manifest([&](auto& root) {
             (*root.find("languages")->as_array())[0].as_object()->set("indentation", name);
         }));
@@ -264,4 +266,15 @@ TEST_CASE("packages: indentation modes are optional validated language data") {
         CHECK_FALSE(parse_manifest(change_manifest([&](auto& root) {
             (*root.find("languages")->as_array())[0].as_object()->set("indentation", value);
         })));
+}
+
+TEST_CASE("packages: block comment delimiters are validated optional language data") {
+    const auto plain = parse_manifest(kManifest); REQUIRE(plain); CHECK(plain->languages[0].block_comment.opening.empty());
+    const auto field = [&](json::Value value) { return change_manifest([&](auto& root) { (*root.find("languages")->as_array())[0].as_object()->set("block_comment", std::move(value)); }); };
+    const auto parsed = parse_manifest(field(json::Array{"<!--", "-->"})); REQUIRE(parsed);
+    CHECK(parsed->languages[0].block_comment == BlockComment{"<!--", "-->"});
+    for (const auto& invalid : {json::Value(true), json::Value("<!--"), json::Value(json::Array{}), json::Value(json::Array{"<!--"}),
+         json::Value(json::Array{"", "-->"}), json::Value(json::Array{"<!--", 1}), json::Value(json::Array{"a b", "end"}),
+         json::Value(json::Array{"start", std::string(33, '!')}), json::Value(json::Array{"a", "b", "c"})})
+        CHECK_FALSE(parse_manifest(field(invalid)));
 }
