@@ -57,6 +57,7 @@
     ] },
     { "id": "find", "caption": "Find", "children": [
         { "command": "find.show" },
+        { "command": "find.show_in_selection" },
         { "command": "find.next" },
         { "command": "find.previous" },
         { "command": "find.all" },
@@ -71,6 +72,10 @@
         { "caption": "-" },
         { "caption": "Regular Expression", "command": "find.toggle_regex", "checkbox": [{ "key": "find_regex" }] },
         { "caption": "Case Sensitive", "command": "find.toggle_case", "checkbox": [{ "key": "find_case_sensitive" }] },
+        { "caption": "In Selection", "command": "find.toggle_selection", "checkbox": [{ "key": "find_in_selection" }] },
+        { "command": "find.history_previous" },
+        { "command": "find.history_next" },
+        { "command": "find.clear_history" },
         { "caption": "Whole Word", "command": "find.toggle_whole_word", "checkbox": [{ "key": "find_whole_word" }] },
     ] },
     { "id": "view", "caption": "View", "children": [

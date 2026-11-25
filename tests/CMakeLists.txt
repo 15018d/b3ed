@@ -9,6 +9,7 @@ add_executable(b3ed_tests
   core/encoding_test.cpp
   core/line_endings_test.cpp
   core/find_test.cpp
+  core/search_history_test.cpp
   core/fuzzy_test.cpp
   core/grapheme_test.cpp
   core/indent_test.cpp

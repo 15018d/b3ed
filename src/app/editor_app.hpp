@@ -397,6 +397,13 @@ private:
     void request_find_action(DocumentSearch::Mode mode);
     bool continue_find_actions();
     void apply_find_replacements(const FindSession::Pending& pending, const DocumentSearch::Reply& reply);
+    void sync_find_scope(bool capture_seed = false);
+    std::optional<std::vector<TextRange>> current_find_scope() const;
+    void toggle_find_selection();
+    void show_find_selection();
+    void remember_find(bool explicit_action = false);
+    void step_find_history(int direction);
+    void clear_find_history();
 
     void update_find_status(std::string_view suffix = {});
     void find_all();

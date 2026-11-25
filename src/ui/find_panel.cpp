@@ -12,7 +12,7 @@
 namespace b3ed::ui {
 namespace {
 
-constexpr std::array<std::string_view, 3> kToggleLabels{".*", "Aa", "ab"};
+constexpr std::array<std::string_view, 4> kToggleLabels{".*", "Aa", "ab", "Sel"};
 constexpr std::array<std::string_view, 3> kFieldLabels{"Find:", "Replace:", "Where:"};
 constexpr float kToggleCells = 3.2F;   // ширина переключателя
 constexpr float kLabelCells = 10.0F;   // колонка подписей
@@ -97,6 +97,14 @@ void FindPanel::set_text(Field f, std::string_view text) {
 FindQuery FindPanel::query() const {
     return FindQuery{.pattern = text(Field::kFind), .regex = regex_, .case_sensitive = case_sensitive_, .whole_word = whole_word_};
 }
+void FindPanel::set_query(const FindQuery& query) {
+    regex_ = query.regex; case_sensitive_ = query.case_sensitive; whole_word_ = query.whole_word;
+    set_text(Field::kFind, query.pattern);
+}
+void FindPanel::set_in_selection(bool enabled) {
+    if (in_selection_ == enabled) return;
+    in_selection_ = enabled; changed();
+}
 
 void FindPanel::toggle_regex() {
     regex_ = !regex_;
@@ -133,7 +141,7 @@ void FindPanel::layout() {
     const float pad = std::round(cell * 0.5F);
     const float rh = row_height();
     const float lh = measurer_->line_height();
-    const float input_x = toggle_rect(2).right() + pad + std::round(cell * kLabelCells);
+    const float input_x = toggle_rect(3).right() + pad + std::round(cell * kLabelCells);
     const float input_w = std::max(cell * 10, b.right() - input_x - std::round(cell * kStatusCells));
     std::size_t row = 0;
     for (std::size_t i = 0; i < 3; ++i) {
@@ -146,12 +154,13 @@ void FindPanel::layout() {
 
 bool FindPanel::on_mouse_down(const platform::MouseButtonEvent& e) {
     if (e.button != platform::MouseButton::Left) return false;
-    for (std::size_t i = 0; i < 3; ++i) {
+    for (std::size_t i = 0; i < 4; ++i) {
         const render::Rect r = toggle_rect(i);
         if (e.x >= r.x && e.x < r.right() && e.y >= r.y && e.y < r.bottom()) {
             if (i == 0) toggle_regex();
             if (i == 1) toggle_case();
             if (i == 2) toggle_whole_word();
+            if (i == 3 && mode_ != FindMode::kFindInFiles && on_toggle_selection) on_toggle_selection();
             return true;
         }
     }
@@ -170,8 +179,9 @@ void FindPanel::paint(PaintContext& ctx) {
     ctx.renderer.fill_rect({b.x, b.y, b.w, border}, th.panel_border);
 
     // Переключатели: включённый — подсвечен.
-    const std::array<bool, 3> on{regex_, case_sensitive_, whole_word_};
-    for (std::size_t i = 0; i < 3; ++i) {
+    const std::array<bool, 4> on{regex_, case_sensitive_, whole_word_, in_selection_};
+    for (std::size_t i = 0; i < 4; ++i) {
+        if (i == 3 && mode_ == FindMode::kFindInFiles) continue;
         const render::Rect r = toggle_rect(i);
         ctx.renderer.fill_rect(r, on[i] ? th.list_selected : th.panel_input_background);
         const std::string label(kToggleLabels[i]);
@@ -185,7 +195,7 @@ void FindPanel::paint(PaintContext& ctx) {
         if (!field_visible(static_cast<Field>(i))) continue;
         const render::Rect& in = fields_[i]->bounds();
         const float baseline = in.y + m.ascent;
-        ctx.glyphs.draw_text(font, std::string(kFieldLabels[i]), toggle_rect(2).right() + pad + m.cell_width, baseline, th.status_text);
+        ctx.glyphs.draw_text(font, std::string(kFieldLabels[i]), toggle_rect(3).right() + pad + m.cell_width, baseline, th.status_text);
         ctx.renderer.fill_rect({in.x - pad, in.y - std::round((rh - in.h) / 2) + border, in.w + (pad * 2), rh - (border * 2)},
                                th.panel_input_background);
         EditorTheme input_theme = th;

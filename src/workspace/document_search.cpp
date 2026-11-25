@@ -2,7 +2,10 @@
 // Copyright (C) 2026 The b3ed Authors
 #include "workspace/document_search.hpp"
 
+#include <limits>
 #include <utility>
+
+#include "core/find_scope.hpp"
 
 namespace b3ed {
 DocumentSearch::DocumentSearch(std::function<void()> notify)
@@ -31,6 +34,37 @@ std::optional<DocumentSearch::Reply> DocumentSearch::take() {
     const std::scoped_lock lock(mutex_);
     return std::exchange(ready_, std::nullopt);
 }
+namespace {
+std::vector<TextRange> search_ranges(const DocumentSearch::Request& request) {
+    if (!request.scope) return {{0, request.text.size()}};
+    std::vector<TextRange> ranges;
+    for (const auto& r : *request.scope)
+        if (r.start < r.end && r.start < request.text.size())
+            ranges.push_back({r.start, std::min(r.end, request.text.size())});
+    return FindScope(std::move(ranges)).ranges();
+}
+Result<std::optional<TextRange>> scoped_match(const Finder& finder,
+                                              const DocumentSearch::Request& request,
+                                              const std::vector<TextRange>& ranges, bool forward,
+                                              const std::stop_token& stop) {
+    const auto visit = [&](TextRange range, std::size_t from) {
+        return forward ? finder.find_next(request.text, from, false, stop, range)
+                       : finder.find_prev(request.text, from, false, stop, range);
+    };
+    for (std::size_t i = 0; i < ranges.size(); ++i) {
+        const auto r = forward ? ranges[i] : ranges[ranges.size() - 1 - i];
+        if ((forward && r.end <= request.from) || (!forward && r.start >= request.from)) continue;
+        auto match = visit(r, request.from);
+        if (!match || match->has_value()) return match;
+    }
+    for (std::size_t i = 0; i < ranges.size(); ++i) {
+        const auto r = forward ? ranges[i] : ranges[ranges.size() - 1 - i];
+        auto match = visit(r, forward ? r.start : r.end);
+        if (!match || match->has_value()) return match;
+    }
+    return std::optional<TextRange>{};
+}
+}  // namespace
 DocumentSearch::Reply DocumentSearch::search(const Job& job) {
     Reply reply;
     reply.generation = job.generation;
@@ -40,38 +74,73 @@ DocumentSearch::Reply DocumentSearch::search(const Job& job) {
         reply.error = finder.error();
         return reply;
     }
+    const auto ranges = search_ranges(request);
     if (request.mode == Mode::kReplaceNext || request.mode == Mode::kReplaceAll) {
         const bool single = request.mode == Mode::kReplaceNext;
-        if (single) {
-            const auto match =
-                finder->find_next(request.text, request.selection.start, false, job.stop);
-            if (!match) {
-                reply.error = match.error();
-                return reply;
+        std::size_t bytes = 0;
+        for (const auto range : ranges) {
+            if (single &&
+                (request.selection.start < range.start || request.selection.end > range.end))
+                continue;
+            if (single) {
+                const auto match = finder->find_next(request.text, request.selection.start, false,
+                                                     job.stop, range);
+                if (!match) {
+                    reply.error = match.error();
+                    break;
+                }
+                if (!*match || **match != request.selection) continue;
             }
-            if (!*match || **match != request.selection) return reply;
+            auto edits =
+                finder->plan_replace(request.text, request.replacement,
+                                     {single ? request.selection.start : range.start, range.end},
+                                     single ? 1 : kMaxReplacements + 1 - reply.edits.size(),
+                                     job.stop, kMaxReplacementBytes - bytes);
+            if (!edits) {
+                reply.error = edits.error();
+                break;
+            }
+            if (single && (edits->size() != 1 || edits->front().range != request.selection))
+                continue;
+            for (auto& edit : *edits) {
+                bytes += edit.text.size();
+                reply.edits.push_back(std::move(edit));
+            }
+            if (reply.edits.size() > kMaxReplacements) {
+                reply.error = Error{0, "Too many replacements (limit: 100000)"};
+                break;
+            }
+            if (single) break;
         }
-        auto edits =
-            finder->plan_replace(request.text, request.replacement,
-                                 {single ? request.selection.start : 0, request.text.size()},
-                                 single ? 1 : kMaxReplacements + 1, job.stop, kMaxReplacementBytes);
-        if (!edits)
-            reply.error = edits.error();
-        else if (edits->size() > kMaxReplacements)
-            reply.error = Error{0, "Too many replacements (limit: 100000)"};
-        else if (!single || (edits->size() == 1 && edits->front().range == request.selection))
-            reply.edits = std::move(*edits);
+        if (reply.error) reply.edits.clear();
     } else if (request.mode == Mode::kHighlights || request.mode == Mode::kSelections) {
-        auto matches = finder->find_all(request.text, {0, request.text.size()}, request.limit,
-                                        &reply.truncated, job.stop);
-        if (matches)
-            reply.matches = std::move(*matches);
-        else
-            reply.error = matches.error();
+        if (request.limit == 0) return reply;
+        for (const auto range : ranges) {
+            bool truncated = false;
+            const auto remaining = request.limit - reply.matches.size();
+            const auto limit =
+                remaining == std::numeric_limits<std::size_t>::max() ? remaining : remaining + 1;
+            auto matches = finder->find_all(request.text, range, limit, &truncated, job.stop);
+            if (!matches) {
+                reply.error = matches.error();
+                reply.matches.clear();
+                break;
+            }
+            for (const auto match : *matches) {
+                if (reply.matches.size() == request.limit) {
+                    reply.truncated = true;
+                    break;
+                }
+                reply.matches.push_back(match);
+            }
+            if (reply.truncated || truncated) {
+                reply.truncated = true;
+                break;
+            }
+        }
     } else {
-        const auto match = request.mode == Mode::kNext
-                               ? finder->find_next(request.text, request.from, true, job.stop)
-                               : finder->find_prev(request.text, request.from, true, job.stop);
+        const auto match =
+            scoped_match(*finder, request, ranges, request.mode == Mode::kNext, job.stop);
         if (match)
             reply.selected = *match;
         else

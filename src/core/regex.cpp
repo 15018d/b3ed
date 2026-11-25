@@ -165,10 +165,11 @@ Result<std::string> RegexMatch::expand(std::string_view replacement, std::size_t
 
 Status for_each_regex_match(const TextSnapshot& text, const Regex& regex, TextRange range,
                             const std::function<bool(const RegexMatch&)>& fn, std::size_t window,
-                            const std::stop_token& stop) {
+                            const std::stop_token& stop, bool full_context) {
     if (stop.stop_requested()) return Error{0, "Search cancelled"};
     range.end = std::min(range.end, text.size());
     if (range.start > range.end) return {};
+    const auto subject_end = full_context ? text.size() : range.end;
     const Regex::Impl& re = *regex.impl_;
 
     const MatchDataPtr md(pcre2_match_data_create_from_pattern(re.code, nullptr));
@@ -205,15 +206,15 @@ Status for_each_regex_match(const TextSnapshot& text, const Regex& regex, TextRa
         // Контекст берём и левее range.start: \b, ^ и lookbehind должны видеть реальный
         // текст перед позицией поиска (иначе \bfoo нашлось бы с середины "xfoo").
         const std::size_t ctx_start = pos - std::min(pos, context);
-        std::size_t win_end = range.end - pos > win ? pos + win : range.end;
+        std::size_t win_end = subject_end - pos > win ? pos + win : subject_end;
         // Граница окна — только на начале символа: обрезанный посреди UTF-8 хвост
         // PCRE2 (MATCH_INVALID_UTF) счёл бы невалидным и завершил бы на нём совпадение
         // (\w+ перед «Я»), не сообщив о частичном.
-        for (int k = 0; k < 3 && win_end < range.end && win_end > pos &&
+        for (int k = 0; k < 3 && win_end < subject_end && win_end > pos &&
                         utf8::is_continuation(static_cast<unsigned char>(text.at(win_end)));
              ++k)
             --win_end;
-        const bool final = win_end == range.end;
+        const bool final = win_end == subject_end;
         buf = text.substr(ctx_start, win_end - ctx_start);
         const uint32_t opts = final ? 0 : PCRE2_PARTIAL_HARD;
 
@@ -222,7 +223,7 @@ Status for_each_regex_match(const TextSnapshot& text, const Regex& regex, TextRa
             if (stop.stop_requested()) return Error{0, "Search cancelled"};
             const int rc = pcre2_match(re.code, as_sptr(buf), buf.size(), off, opts, md.get(), context_limit.get());
             if (rc == PCRE2_ERROR_NOMATCH) {
-                if (final) return {};
+                if (final || win_end >= range.end) return {};
                 pos = win_end;
                 win = base_window;
                 break;
@@ -232,6 +233,7 @@ Status for_each_regex_match(const TextSnapshot& text, const Regex& regex, TextRa
                 // Совпадение может продолжиться за краем окна — расширяем окно и повторяем
                 // с начала частичного совпадения. Окно конечно: дойдём до final.
                 pos = ctx_start + ov[0];
+                if (pos > range.end) return {};
                 win *= 2;
                 break;
             }
@@ -240,9 +242,11 @@ Status for_each_regex_match(const TextSnapshot& text, const Regex& regex, TextRa
             const std::size_t s = ctx_start + std::min(ov[0], ov[1]);  // \K в lookahead: start > end
             const std::size_t e = ctx_start + ov[1];
             const TextRange m{s, e};
+            if (s > range.end) return {};
             const bool duplicate_empty = s == e && last_empty == s;
             std::size_t next = 0;
-            if (!duplicate_empty && (!re.options.whole_word || is_whole_word(text, m))) {
+            if (e <= range.end && !duplicate_empty &&
+                (!re.options.whole_word || is_whole_word(text, m))) {
                 RegexMatch match;
                 match.regex_ = &regex;
                 match.match_data_ = md.get();

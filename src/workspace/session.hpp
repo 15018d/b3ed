@@ -40,6 +40,7 @@
 #include "core/piece_tree.hpp"
 #include "core/result.hpp"
 #include "core/selection.hpp"
+#include "core/search_history.hpp"
 
 namespace b3ed {
 
@@ -105,6 +106,8 @@ struct Session {
     std::vector<SessionGroup> groups;  // всегда хотя бы одна
     std::size_t active_group = 0;
     std::vector<std::filesystem::path> recently_closed;  // последний — в конце
+    // NOLINTNEXTLINE(readability-redundant-member-init): агрегаты в GCC
+    SearchHistory search_history = {};
 };
 
 // Убрать пустые группы (раскладка схлопывается, как при закрытии сплита) и буферы без

@@ -118,6 +118,21 @@ Session EditorApp::capture_session() const {
     const bool hot = settings_->get_bool("hot_exit");
     const bool remember = settings_->get_bool("remember_open_files");
     Session s;
+    s.search_history = find_.history;
+    const auto& panel = layout_->find_panel();
+    if (panel.visible()) {
+        const auto query = panel.query();
+        const FindSession::HistoryDraft draft{
+            query, panel.text(ui::FindPanel::Field::kReplace),
+            panel.text(ui::FindPanel::Field::kWhere),
+        };
+        // Последний ввод сохраняется одним снимком, без накопления промежуточных префиксов.
+        if (!query.pattern.empty() && find_.cleared_history != draft) {
+            s.search_history.queries.remember(query);
+            if (panel.mode() == ui::FindMode::kReplace) s.search_history.replacements.remember(draft.replacement);
+            if (panel.mode() == ui::FindMode::kFindInFiles) s.search_history.locations.remember(draft.where);
+        }
+    }
     if (remember && project_) s.folder = project_->root_path();
     s.sidebar_visible = remember && layout_->sidebar_visible();
     s.sidebar_width = layout_->sidebar_width() / window_->display_scale();
@@ -171,6 +186,10 @@ Session EditorApp::capture_session() const {
 }
 
 void EditorApp::restore_session() {
+    find_.history = {};
+    find_.cleared_history.reset();
+    find_.scope_changed = {}; find_.scope_buffer = 0; find_.scope = {}; find_.seed = {};
+    layout_->find_panel().set_in_selection(false);
     std::vector<std::string> warnings;
     auto loaded = session_->load(warnings);
     for (const auto& w : warnings) B3ED_WARN("{}", w);
@@ -180,6 +199,7 @@ void EditorApp::restore_session() {
     }
     if (!*loaded) return;
     const Session& s = **loaded;
+    find_.history = s.search_history;
     if (s.folder) {
         std::error_code ec;
         if (std::filesystem::is_directory(*s.folder, ec)) set_project(*s.folder);

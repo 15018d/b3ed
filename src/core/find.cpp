@@ -50,7 +50,7 @@ Status Finder::visit(const TextSnapshot& text, TextRange range,
     if (regex_) {
         if (const auto status = for_each_regex_match(
                 text, *regex_, range, [&](const RegexMatch& match) { return take(match.range()); },
-                std::size_t{1} << 20U, stop);
+                std::size_t{1} << 20U, stop, true);
             !status)
             return status;
     } else {
@@ -79,7 +79,7 @@ Result<std::vector<TextRange>> Finder::find_all(const TextSnapshot& text, TextRa
 }
 
 Result<std::optional<TextRange>> Finder::find_next(const TextSnapshot& text, std::size_t from,
-                                                   bool wrap, const std::stop_token& stop) const {
+                                                   bool wrap, const std::stop_token& stop, std::optional<TextRange> scope) const {
     if (query_.pattern.empty()) return std::optional<TextRange>{};
     const auto first_in = [&](TextRange range) -> Result<std::optional<TextRange>> {
         std::optional<TextRange> found;
@@ -93,19 +93,22 @@ Result<std::optional<TextRange>> Finder::find_next(const TextSnapshot& text, std
         if (!status) return status.error();
         return found;
     };
-    auto r = first_in({std::min(from, text.size()), text.size()});
+    const auto bounds = scope.value_or(TextRange{0, text.size()});
+    const auto end = std::min(bounds.end, text.size());
+    if (bounds.start >= end) return std::optional<TextRange>{};
+    auto r = first_in({std::clamp(from, bounds.start, end), end});
     if (!r || r->has_value() || !wrap) return r;
-    return first_in({0, text.size()});  // с начала документа
+    return first_in({bounds.start, end});
 }
 
 Result<std::optional<TextRange>> Finder::find_prev(const TextSnapshot& text, std::size_t before,
-                                                   bool wrap, const std::stop_token& stop) const {
+                                                   bool wrap, const std::stop_token& stop, std::optional<TextRange> scope) const {
     if (query_.pattern.empty()) return std::optional<TextRange>{};
     // Последнее совпадение, заканчивающееся не позже before (иначе — последнее в документе).
     std::optional<TextRange> best;
     std::optional<TextRange> last;
     const auto status = visit(
-        text, {0, text.size()},
+        text, scope.value_or(TextRange{0, text.size()}),
         [&](TextRange match) {
             last = match;
             if (match.end <= before && match.start < before) best = match;
@@ -125,7 +128,7 @@ Result<std::vector<TextReplacement>> Finder::plan_replace(const TextSnapshot& te
                                                           std::size_t max_bytes) const {
     if (query_.pattern.empty()) return std::vector<TextReplacement>{};
     if (regex_)
-        return plan_regex_replace(text, *regex_, replacement, range, limit, stop, max_bytes);
+        return plan_regex_replace(text, *regex_, replacement, range, limit, stop, max_bytes, true);
     return b3ed::plan_replace(text, query_.pattern, replacement, plain_options(query_), range,
                               limit, stop, max_bytes);
 }

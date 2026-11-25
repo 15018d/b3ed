@@ -36,6 +36,7 @@
 
 struct TSTree;
 struct TSQueryCursor;
+struct TSInputEdit;
 
 namespace b3ed::syntax {
 
@@ -90,7 +91,7 @@ public:
 
 private:
     void on_change(const DocumentChange& change);
-    void enqueue(const TextSnapshot& text);
+    void enqueue(const TextSnapshot& text, const TSInputEdit* edit = nullptr);
 
     SyntaxService* service_;
     std::shared_ptr<const Language> language_;

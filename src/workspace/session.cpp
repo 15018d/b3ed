@@ -134,6 +134,45 @@ SessionLayout flat_layout(std::size_t count) {
     return n;
 }
 
+json::Value history_json(const SearchHistory& history) {
+    json::Object root; json::Array queries; json::Array replacements; json::Array locations;
+    for (const auto& query : history.queries.entries()) {
+        json::Object entry; entry.set("pattern", query.pattern); entry.set("regex", query.regex);
+        entry.set("case_sensitive", query.case_sensitive); entry.set("whole_word", query.whole_word);
+        queries.emplace_back(std::move(entry));
+    }
+    for (const auto& text : history.replacements.entries()) replacements.emplace_back(text);
+    for (const auto& text : history.locations.entries()) locations.emplace_back(text);
+    root.set("queries", std::move(queries)); root.set("replacements", std::move(replacements)); root.set("locations", std::move(locations));
+    return root;
+}
+SearchHistory read_history(const json::Value* value) {
+    SearchHistory history;
+    if (!value || !value->is_object()) return history;
+    std::vector<FindQuery> queries;
+    if (const auto* field = value->find("queries"); field && field->as_array()) {
+        for (const auto& entry : *field->as_array()) {
+            const auto* pattern = entry.find("pattern");
+            if (!pattern || !pattern->as_string()) continue;
+            FindQuery query{*pattern->as_string(), as_bool(entry.find("regex"), false), as_bool(entry.find("case_sensitive"), false), as_bool(entry.find("whole_word"), false)};
+            if (history_valid(query)) queries.push_back(std::move(query));
+            if (queries.size() == RecentSearchInputs<FindQuery>::kLimit) break;
+        }
+    }
+    history.queries.restore(std::move(queries));
+    const auto strings = [&](std::string_view key) {
+        std::vector<std::string> result;
+        if (const auto* field = value->find(key); field && field->as_array())
+            for (const auto& entry : *field->as_array()) {
+                if (const auto* text = entry.as_string(); text && history_valid(*text)) result.push_back(*text);
+                if (result.size() == RecentSearchInputs<std::string>::kLimit) break;
+            }
+        return result;
+    };
+    history.replacements.restore(strings("replacements")); history.locations.restore(strings("locations"));
+    return history;
+}
+
 }  // namespace
 
 std::size_t SessionLayout::leaf_count() const noexcept {
@@ -236,6 +275,7 @@ json::Value session_to_json(const Session& s) {
     json::Array closed;
     for (const auto& p : s.recently_closed) closed.emplace_back(fs::to_utf8(p));
     root.set("recently_closed", std::move(closed));
+    root.set("search_history", history_json(s.search_history));
     return root;
 }
 
@@ -247,6 +287,7 @@ Result<Session> session_from_json(const json::Value& v, std::vector<std::string>
 
     Session s;
     s.folder = as_path(v.find("folder"));
+    s.search_history = read_history(v.find("search_history"));
     if (const json::Value* sidebar = v.find("sidebar")) {
         s.sidebar_visible = as_bool(sidebar->find("visible"), s.folder.has_value());
         s.sidebar_width = std::max(0.0, as_double(sidebar->find("width"), 0));

@@ -13,19 +13,12 @@
 #include <vector>
 
 #include "core/regex.hpp"
+#include "core/find_query.hpp"
 #include "core/replace.hpp"
 #include "core/result.hpp"
 #include "core/text_position.hpp"
 
 namespace b3ed {
-
-struct FindQuery {
-    std::string pattern;
-    bool regex = false;
-    bool case_sensitive = false;
-    bool whole_word = false;
-    friend bool operator==(const FindQuery&, const FindQuery&) = default;
-};
 
 // Скомпилированный запрос (регулярка компилируется один раз). Ошибка — неверный шаблон.
 class Finder {
@@ -39,9 +32,11 @@ public:
                                             const std::stop_token& stop = {}) const;
     // Следующее совпадение с позиции from (по кругу, если wrap); пустые совпадения пропускаются.
     Result<std::optional<TextRange>> find_next(const TextSnapshot& text, std::size_t from,
-                                               bool wrap, const std::stop_token& stop = {}) const;
+                                               bool wrap, const std::stop_token& stop = {},
+                                               std::optional<TextRange> scope = std::nullopt) const;
     Result<std::optional<TextRange>> find_prev(const TextSnapshot& text, std::size_t before,
-                                               bool wrap, const std::stop_token& stop = {}) const;
+                                               bool wrap, const std::stop_token& stop = {},
+                                               std::optional<TextRange> scope = std::nullopt) const;
     // План замены совпадений в range (regex: $1, \U…\E; иначе — буквально).
     Result<std::vector<TextReplacement>> plan_replace(const TextSnapshot& text,
                                                       std::string_view replacement, TextRange range,

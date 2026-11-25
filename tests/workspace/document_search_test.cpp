@@ -231,3 +231,37 @@ TEST_CASE("document search: cancelled replacement plans cannot escape the ready 
     CHECK(doc.text().text() == "a a");
     CHECK_FALSE(doc.can_undo());
 }
+
+TEST_CASE("document search: disjoint selection regions constrain every search mode and wrapping") {
+    const Document doc("aa aa gap aa aa outside aa"); DocumentSearch search(nullptr);
+    DocumentSearch::Request request{{.pattern = "aa"}, doc.snapshot()}; request.scope = std::vector<TextRange>{{0, 5}, {10, 15}};
+    search.start(request); auto reply = wait_reply(search); REQUIRE(reply); REQUIRE_FALSE(reply->error);
+    CHECK(reply->matches == std::vector<TextRange>{{0, 2}, {3, 5}, {10, 12}, {13, 15}});
+    request.mode = DocumentSearch::Mode::kNext; request.from = 15; search.start(request); reply = wait_reply(search); REQUIRE(reply); CHECK(reply->selected == TextRange{0, 2});
+    request.mode = DocumentSearch::Mode::kPrevious; request.from = 0; search.start(request); reply = wait_reply(search); REQUIRE(reply); CHECK(reply->selected == TextRange{13, 15});
+    request.mode = DocumentSearch::Mode::kReplaceNext; request.selection = {23, 25}; request.replacement = "X";
+    search.start(request); reply = wait_reply(search); REQUIRE(reply); CHECK(reply->edits.empty());
+    request.mode = DocumentSearch::Mode::kReplaceAll; search.start(request); reply = wait_reply(search); REQUIRE(reply); REQUIRE_FALSE(reply->error); CHECK(reply->edits.size() == 4);
+    request.scope = std::vector<TextRange>{}; search.start(request); reply = wait_reply(search); REQUIRE(reply); CHECK(reply->edits.empty());
+    request.mode = DocumentSearch::Mode::kSelections; search.start(request); reply = wait_reply(search); REQUIRE(reply); CHECK(reply->matches.empty());
+}
+TEST_CASE("document search: scope-wide limits and real regex lookaround are preserved") {
+    const Document doc("xfooX gap fooX end"); DocumentSearch search(nullptr);
+    DocumentSearch::Request request{{.pattern = "foo(?=(X))", .regex = true}, doc.snapshot(), DocumentSearch::Mode::kReplaceAll};
+    request.scope = std::vector<TextRange>{{1, 4}, {10, 13}}; request.replacement = "$1";
+    search.start(request); auto reply = wait_reply(search); REQUIRE(reply); REQUIRE_FALSE(reply->error); REQUIRE(reply->edits.size() == 2); CHECK(reply->edits[0].text == "X"); CHECK(reply->edits[1].text == "X");
+    request.mode = DocumentSearch::Mode::kHighlights; request.limit = 1;
+    search.start(request); reply = wait_reply(search); REQUIRE(reply); CHECK(reply->truncated); CHECK(reply->matches == std::vector<TextRange>{{1, 4}});
+}
+
+TEST_CASE("document search: changing selection scope invalidates an old replacement plan") {
+    const Document doc("foo gap foo"); Gate gate; DocumentSearch search([&] { gate.notify(); });
+    std::jthread release([&] { gate.release_when_returned(); });
+    DocumentSearch::Request request{{.pattern = "foo"}, doc.snapshot(), DocumentSearch::Mode::kReplaceAll};
+    request.scope = std::vector<TextRange>{{0, 3}}; request.replacement = "old";
+    search.start(request); gate.wait_entered();
+    request.scope = std::vector<TextRange>{{8, 11}}; request.replacement = "new";
+    const auto latest = search.start(request); gate.acknowledge();
+    const auto reply = wait_reply(search); REQUIRE(reply); REQUIRE_FALSE(reply->error); CHECK(reply->generation == latest);
+    REQUIRE(reply->edits.size() == 1); CHECK(reply->edits.front().range == TextRange{8, 11}); CHECK(reply->edits.front().text == "new");
+}

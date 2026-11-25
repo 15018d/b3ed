@@ -37,7 +37,7 @@ Result<std::vector<TextReplacement>> plan_replace(const TextSnapshot& text, std:
 
 Result<std::vector<TextReplacement>> plan_regex_replace(
     const TextSnapshot& text, const Regex& regex, std::string_view replacement, TextRange range,
-    std::size_t limit, const std::stop_token& stop, std::size_t max_bytes) {
+    std::size_t limit, const std::stop_token& stop, std::size_t max_bytes, bool full_context) {
     std::vector<TextReplacement> plan;
     if (stop.stop_requested()) return Error{0, "Search cancelled"};
     if (limit == 0) return plan;
@@ -55,7 +55,7 @@ Result<std::vector<TextReplacement>> plan_regex_replace(
             plan.push_back({m.range(), std::move(*expanded)});
             return plan.size() < limit;
         },
-        std::size_t{1} << 20U, stop);
+        std::size_t{1} << 20U, stop, full_context);
     if (stop.stop_requested()) return Error{0, "Search cancelled"};
     if (!st) return st.error();
     if (!expand_error) return expand_error.error();

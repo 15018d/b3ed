@@ -42,7 +42,7 @@ Result<std::vector<TextReplacement>> plan_replace(const TextSnapshot& text, std:
 Result<std::vector<TextReplacement>> plan_regex_replace(
     const TextSnapshot& text, const Regex& regex, std::string_view replacement, TextRange range,
     std::size_t limit = kNoLimit, const std::stop_token& stop = {},
-    std::size_t max_bytes = kNoLimit);
+    std::size_t max_bytes = kNoLimit, bool full_context = false);
 
 // Применить план одной правкой. Выделения переносятся через изменения и записываются
 // в историю (undo вернёт их на место). Пустой план — ничего не делает.

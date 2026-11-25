@@ -5,16 +5,26 @@
 // Доступ к состоянию — только из UI; отмена одновременно снимает ожидание и очередь.
 #include <deque>
 #include "core/selection.hpp"
+#include "core/find_scope.hpp"
+#include "core/search_history.hpp"
+#include "core/signal.hpp"
 #include "workspace/document_search.hpp"
 
 namespace b3ed::ui { class EditorController; }
 namespace b3ed::app {
 struct FindSession {
+    struct HistoryDraft {
+        FindQuery query;
+        std::string replacement;
+        std::string where;
+        friend bool operator==(const HistoryDraft&, const HistoryDraft&) = default;
+    };
     struct Key {
         const ui::EditorController* editor = nullptr;
         std::uint64_t buffer = 0;
         std::uint64_t version = 0;
         std::optional<FindQuery> query;
+        std::optional<std::vector<TextRange>> scope = std::nullopt;
         friend bool operator==(const Key&, const Key&) = default;
     };
     struct Pending {
@@ -50,6 +60,12 @@ struct FindSession {
     std::vector<TextRange> matches;
     bool truncated = false;
     ui::EditorController* highlighted = nullptr;
+    std::uint64_t scope_buffer = 0;
+    FindScope scope;
+    FindScope seed;
+    Connection scope_changed;
+    SearchHistory history;
+    std::optional<HistoryDraft> cleared_history;
     DocumentSearch worker;
 };
 }  // namespace b3ed::app

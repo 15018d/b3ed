@@ -62,6 +62,11 @@
     X(TerminalScrollDown, "terminal.scroll_down", "Terminal: Scroll Down")                         \
     /* поиск */                                                                                    \
     X(FindShow, "find.show", "Find...")                                                            \
+    X(FindShowSelection, "find.show_in_selection", "Find in Selection...") \
+    X(FindToggleSelection, "find.toggle_selection", "Find: Toggle In Selection") \
+    X(FindHistoryPrevious, "find.history_previous", "Find: Previous History Entry") \
+    X(FindHistoryNext, "find.history_next", "Find: Next History Entry") \
+    X(FindClearHistory, "find.clear_history", "Find: Clear History") \
     X(FindShowReplace, "find.show_replace", "Replace...")                                          \
     X(FindShowInFiles, "find.show_in_files", "Find in Files...")                                   \
     X(FindNext, "find.next", "Find Next")                                                          \
@@ -183,10 +188,10 @@ namespace b3ed::ui {
 // Ключи состояния окна для "context" в кеймапе и "checkbox" в меню (StateContext
 // приложения). Единый список: приложение при старте проверяет, что все заданы, а тесты
 // проверяют встроенные кеймап и меню против него.
-inline constexpr std::array<std::string_view, 25> kAppStateKeys{
+inline constexpr std::array<std::string_view, 26> kAppStateKeys{
     "overlay_visible",      "overlay_name",       "sidebar_visible",      "sidebar_has_focus", "editor_has_focus",
     "folder_open",          "find_panel_visible", "find_panel_has_focus", "find_panel_field",
-    "find_panel_mode",      "find_regex",         "find_case_sensitive",  "find_whole_word",
+    "find_panel_mode",      "find_in_selection", "find_regex",         "find_case_sensitive",  "find_whole_word",
     "view_is_find_results", "completion_visible", "completion_active",    "signature_help_visible",
     "terminal_has_focus",   "terminal_visible",   "navigation_pending",   "formatting_pending",
     "plugin_panel_visible", "plugin_panel_has_focus", "plugin_form_has_focus", "plugin_document_view_has_focus",

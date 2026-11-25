@@ -35,6 +35,7 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
     language_loader_ = std::make_unique<plugins::LanguageService>([p = platform_] { p->wake(); });
     lsp_reload_specs();
     layout_->find_panel().on_query_changed = [this] { update_find(true); };
+    layout_->find_panel().on_toggle_selection = [this] { toggle_find_selection(); };
     settings_changed_ = settings_->on_change().connect(
         [this](const std::vector<std::string>& keys) { apply_settings(keys); });
     if (options_.settings_file) settings_mtime_ = fs::modification_time(*options_.settings_file);

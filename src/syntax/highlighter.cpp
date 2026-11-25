@@ -193,10 +193,13 @@ Highlighter::~Highlighter() {
     ts_query_cursor_delete(cursor_);
 }
 
-void Highlighter::enqueue(const TextSnapshot& text) {
+void Highlighter::enqueue(const TextSnapshot& text, const TSInputEdit* edit) {
     bool submit = false;
     {
         const std::scoped_lock lock(job_->mutex);
+        // Правка, снимок и версия публикуются вместе: работник не должен забрать
+        // правку от нового текста со снимком предыдущего запроса.
+        if (edit) job_->edits.push_back(*edit);
         job_->text = TextSnapshot(text);  // O(1): копия корня, байты неизменяемы — читать из потока безопасно
         job_->version = version_;
         job_->newer = true;
@@ -210,6 +213,7 @@ void Highlighter::on_change(const DocumentChange& c) {
     ++version_;
     symbols_current_ = false;
     symbols_ = {};
+    TSInputEdit edit{};
     if (!c.changes.empty()) {
         // Изменения последовательны, но не обязаны идти слева направо: Document::apply
         // уведомляет справа налево, Undo разворачивает порядок, история склеивает пакеты.
@@ -233,10 +237,9 @@ void Highlighter::on_change(const DocumentChange& c) {
         e.new_end_point = point_at(c.after, new_end);
         for (const auto& child : embedded_) ts_tree_edit(child.tree, &e);
         if (tree_) ts_tree_edit(tree_, &e);  // подсветка сдвигается сразу, до нового разбора
-        const std::scoped_lock lock(job_->mutex);
-        job_->edits.push_back(e);
+        edit = e;
     }
-    enqueue(c.after);
+    enqueue(c.after, c.changes.empty() ? nullptr : &edit);
 }
 
 bool Highlighter::wait_ready(std::chrono::milliseconds timeout) {

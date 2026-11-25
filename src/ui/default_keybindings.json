@@ -138,6 +138,10 @@
 
     // ---- find
     { "keys": ["ctrl+f"], "command": "find.show", "context": [{ "key": "terminal_has_focus", "operand": false }] },
+    { "keys": ["ctrl+alt+f"], "command": "find.show_in_selection", "context": [{ "key": "terminal_has_focus", "operand": false }] },
+    { "keys": ["alt+s"], "command": "find.toggle_selection", "context": [{ "key": "find_panel_visible" }, { "key": "terminal_has_focus", "operand": false }] },
+    { "keys": ["alt+up"], "command": "find.history_previous", "context": [{ "key": "find_panel_has_focus" }] },
+    { "keys": ["alt+down"], "command": "find.history_next", "context": [{ "key": "find_panel_has_focus" }] },
     { "keys": ["ctrl+h"], "command": "find.show_replace", "context": [{ "key": "terminal_has_focus", "operand": false }] },
     { "keys": ["ctrl+shift+f"], "command": "find.show_in_files", "context": [{ "key": "terminal_has_focus", "operand": false }] },
     { "keys": ["f3"], "command": "find.next", "context": [{ "key": "terminal_has_focus", "operand": false }] },

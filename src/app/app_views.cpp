@@ -233,6 +233,7 @@ void EditorApp::register_contexts() {
         }
         return json::Value("in_files");
     });
+    state_context_.add("find_in_selection", [this] { return json::Value(layout_->find_panel().in_selection()); });
     state_context_.add("find_regex",
                        [this] { return json::Value(layout_->find_panel().query().regex); });
     state_context_.add("find_case_sensitive", [this] {

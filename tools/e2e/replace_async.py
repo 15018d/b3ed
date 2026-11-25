@@ -34,7 +34,7 @@ def steps(*items):
 
 
 scenarios = ["replace_async_version", "replace_async_selection", "replace_async_replacement",
-             "replace_async_query", "replace_async_cancel", "replace_async_close", "replace_async_switch", "replace_async_retry"]
+             "replace_async_query", "replace_async_cancel", "replace_async_close", "replace_async_switch", "replace_async_retry", "replace_async_scope", "replace_async_unscope"]
 original = "padding padding padding\n" * 524288 + "needle\n"
 with tempfile.TemporaryDirectory(prefix="b3ed-replace-") as temporary:
     root = Path(temporary)
@@ -61,7 +61,11 @@ with tempfile.TemporaryDirectory(prefix="b3ed-replace-") as temporary:
                                       stdout=log, stderr=subprocess.STDOUT)
             try:
                 time.sleep(float(os.environ.get("B3ED_E2E_STARTUP", "3")))
-                if name == "replace_async_retry":
+                if name == "replace_async_scope":
+                    steps("ctrl+Home", "shift+End", "ctrl+h", "text:needle", "sleep:1", "Tab", "text:X")
+                elif name == "replace_async_unscope":
+                    steps("ctrl+a", "ctrl+h", "text:needle", "alt+s", "sleep:1", "Tab", "text:X")
+                elif name == "replace_async_retry":
                     steps("ctrl+h", "alt+r", r"text:needle(?=[\s\S]*\z)", "sleep:1", "Tab", "text:X")
                 else:
                     steps("ctrl+h", "text:needle", "sleep:1", "Tab", "text:X")
@@ -85,6 +89,8 @@ with tempfile.TemporaryDirectory(prefix="b3ed-replace-") as temporary:
                     keys.tap("shift+Tab")
                     keys.tap("ctrl+a")
                     keys.type_char("p")
+                elif name in {"replace_async_scope", "replace_async_unscope"}:
+                    keys.tap("alt+s")
                 elif name == "replace_async_cancel":
                     keys.tap("Escape")
                 elif name == "replace_async_close":

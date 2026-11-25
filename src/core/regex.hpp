@@ -73,7 +73,7 @@ private:
     friend Status for_each_regex_match(const TextSnapshot& text, const Regex& regex,
                                        TextRange range,
                                        const std::function<bool(const RegexMatch&)>& fn,
-                                       std::size_t window, const std::stop_token& stop);
+                                       std::size_t window, const std::stop_token& stop, bool full_context);
 };
 
 // Совпадение. Действительно только внутри колбэка for_each_regex_match.
@@ -94,7 +94,7 @@ private:
     friend Status for_each_regex_match(const TextSnapshot& text, const Regex& regex,
                                        TextRange range,
                                        const std::function<bool(const RegexMatch&)>& fn,
-                                       std::size_t window, const std::stop_token& stop);
+                                       std::size_t window, const std::stop_token& stop, bool full_context);
     RegexMatch() = default;
 
     const Regex* regex_ = nullptr;
@@ -109,10 +109,11 @@ private:
 // Пустые совпадения (например, ^) тоже сообщаются; поиск после них сдвигается на символ.
 // Ошибка — при исчерпании лимитов PCRE2 (катастрофический backtracking) и т. п.
 // window — размер окна чтения (параметр настройки; в тестах — маленький).
+// full_context сохраняет настоящий конец документа для $, lookahead и групп за range.
 Status for_each_regex_match(const TextSnapshot& text, const Regex& regex, TextRange range,
                             const std::function<bool(const RegexMatch&)>& fn,
                             std::size_t window = std::size_t{1} << 20U,
-                            const std::stop_token& stop = {});
+                            const std::stop_token& stop = {}, bool full_context = false);
 
 Result<std::optional<TextRange>> regex_find_next(const TextSnapshot& text, const Regex& regex,
                                                  std::size_t from);

@@ -350,3 +350,21 @@ TEST_CASE("session: optional file revisions distinguish legacy, absent and exist
     REQUIRE(bounded->buffers[0].unsaved);
     CHECK_FALSE(bounded->buffers[0].unsaved->disk_revision);
 }
+
+TEST_CASE("session: search history roundtrips flags, replacements and paths with bounds") {
+    Session session;
+    session.search_history.queries.remember({"old"});
+    session.search_history.queries.remember({"цель.*", true, true, true});
+    session.search_history.replacements.remember(""); session.search_history.replacements.remember("$1\nновое");
+    session.search_history.locations.remember("src/*.cpp");
+    std::vector<std::string> warnings;
+    const auto restored = session_from_json(session_to_json(session), warnings); REQUIRE(restored);
+    CHECK(restored->search_history.queries.entries() == session.search_history.queries.entries());
+    CHECK(restored->search_history.replacements.entries() == session.search_history.replacements.entries());
+    CHECK(restored->search_history.locations.entries() == session.search_history.locations.entries());
+    auto value = session_to_json(session);
+    json::Object oversized; oversized.set("pattern", std::string(4097, 'x'));
+    json::Object history; history.set("queries", json::Array{1, "invalid", std::move(oversized)}); history.set("replacements", json::Array{false, "good"});
+    value.as_object()->set("search_history", std::move(history));
+    const auto invalid = session_from_json(value, warnings); REQUIRE(invalid); CHECK(invalid->search_history.queries.entries().empty()); CHECK(invalid->search_history.replacements.entries() == std::vector<std::string>{"good"});
+}

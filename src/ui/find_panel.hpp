@@ -46,6 +46,9 @@ public:
     void set_text(Field f, std::string_view text);  // и выделить его целиком
 
     FindQuery query() const;
+    void set_query(const FindQuery& query);
+    bool in_selection() const noexcept { return in_selection_; }
+    void set_in_selection(bool enabled);
     void toggle_regex();
     void toggle_case();
     void toggle_whole_word();
@@ -54,6 +57,7 @@ public:
 
     // Запрос изменился (текст поиска или переключатели) — поиск по мере набора.
     std::function<void()> on_query_changed;
+    std::function<void()> on_toggle_selection;
 
     void layout() override;
     void paint(PaintContext& ctx) override;
@@ -74,6 +78,7 @@ private:
     bool regex_ = false;
     bool case_sensitive_ = false;
     bool whole_word_ = false;
+    bool in_selection_ = false;
     std::string status_;
     bool status_error_ = false;
     bool suppress_ = false;

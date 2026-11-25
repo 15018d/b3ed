@@ -480,3 +480,23 @@ TEST_CASE("syntax: Markdown fences highlight Java, XML and XML aliases") {
     CHECK(style_at(highlighter, *doc, pos(*doc, "текст")) == Style::kString);
     CHECK(style_at(highlighter, *doc, pos(*doc, "svg width")) == Style::kTag);
 }
+
+TEST_CASE("syntax: rapid consecutive edits publish consistent snapshots to the worker") {
+    Waiter waiter; SyntaxService service([&] { waiter.notify(); });
+    auto doc = std::make_shared<Document>("int main(void) { return 42; }\n");
+    const auto language = Languages::builtin().get("c"); REQUIRE(language);
+    Highlighter highlighter(service, language, doc); REQUIRE(waiter.until_ready(highlighter));
+    for (int round = 0; round < 150; ++round) {
+        INFO(round);
+        REQUIRE(doc->insert(0, "// prefix\n"));
+        REQUIRE(doc->replace(pos(*doc, "42"), 2, "123"));
+        REQUIRE(doc->erase(0, 10));
+        REQUIRE(doc->replace(pos(*doc, "123"), 3, "42"));
+        REQUIRE(waiter.until_ready(highlighter));
+        Highlighter fresh(service, language, doc); REQUIRE(waiter.until_ready(fresh));
+        std::vector<StyleSpan> actual, expected;
+        highlighter.styles(doc->text(), 0, doc->text().size(), actual);
+        fresh.styles(doc->text(), 0, doc->text().size(), expected);
+        CHECK(actual == expected);
+    }
+}

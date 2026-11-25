@@ -25,6 +25,7 @@ public:
         // NOLINTBEGIN(readability-redundant-member-init): умолчания для коротких запросов
         std::string replacement = {};
         TextRange selection = {};
+        std::optional<std::vector<TextRange>> scope = std::nullopt;
         // NOLINTEND(readability-redundant-member-init)
     };
     struct Reply {

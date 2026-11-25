@@ -10,6 +10,7 @@ add_library(b3ed_core STATIC
   text_style.cpp
   editing.cpp
   encoding.cpp
+  find_scope.cpp
   fuzzy.cpp
   grapheme.cpp
   history.cpp

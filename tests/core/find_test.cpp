@@ -347,3 +347,37 @@ TEST_CASE("replace: regex expansion checks the output budget before retry alloca
     CHECK_FALSE(
         finder->plan_replace(doc.text(), "$9", {0, doc.text().size()}, kNoLimit, {}, 18000));
 }
+
+TEST_CASE("find: scoped regex retains real boundaries and context beyond the match") {
+    const PieceTree text("xfooX foo\nrest");
+    for (const auto& pattern : {"^foo", "foo$", "foo\\b", "foo.*X"}) {
+        const auto finder = Finder::create({pattern, true}); REQUIRE(finder);
+        const auto matches = finder->find_all(text, {1, 4}, 10); REQUIRE(matches); CHECK(matches->empty());
+    }
+    const auto finder = Finder::create({"(?<=x)foo(?=(X))", true}); REQUIRE(finder);
+    const auto matches = finder->find_all(text, {1, 4}, 10); REQUIRE(matches); CHECK(*matches == std::vector<TextRange>{{1, 4}});
+    const auto plan = finder->plan_replace(text, "$1", {1, 4}); REQUIRE(plan); REQUIRE(plan->size() == 1); CHECK(plan->front().text == "X");
+    CHECK(finder->find_next(text, 0, true, {}, TextRange{1, 4}).value() == TextRange{1, 4});
+    CHECK(finder->find_prev(text, 1, true, {}, TextRange{1, 4}).value() == TextRange{1, 4});
+}
+
+TEST_CASE("find: full regex context crosses iterator windows without enlarging the selected range") {
+    const PieceTree text(std::string(60, ' ') + "foo" + std::string(300, 'x') + " tail");
+    const auto regex = Regex::compile("foo(?=(x{300}))"); REQUIRE(regex);
+    std::vector<TextRange> matches;
+    const auto status = for_each_regex_match(text, *regex, {60, 63}, [&](const RegexMatch& match) {
+        matches.push_back(match.range()); const auto expanded = match.expand("$1"); REQUIRE(expanded); CHECK(*expanded == std::string(300, 'x')); return true;
+    }, 64, {}, true);
+    REQUIRE(status); CHECK(matches == std::vector<TextRange>{{60, 63}});
+}
+
+TEST_CASE("find: scoped regex skips crossing matches without losing later matches inside the range") {
+    const PieceTree text("foox");
+    const auto finder = Finder::create({"foox|o", true}); REQUIRE(finder);
+    const auto matches = finder->find_all(text, {0, 3}, 10); REQUIRE(matches);
+    CHECK(*matches == std::vector<TextRange>{{1, 2}, {2, 3}});
+    const auto plan = finder->plan_replace(text, "X", {0, 3}); REQUIRE(plan);
+    REQUIRE(plan->size() == 2);
+    CHECK(plan->front().range == TextRange{1, 2});
+    CHECK(plan->back().range == TextRange{2, 3});
+}
