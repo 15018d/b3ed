@@ -92,6 +92,7 @@ if(B3ED_BUILD_GUI)
     ui/document_view_test.cpp
     ui/contexts_test.cpp
     ui/editor_controller_test.cpp
+    ui/editor_settings_test.cpp
     ui/font_measurer_test.cpp
     ui/keymap_layout_test.cpp
     ui/menu_test.cpp

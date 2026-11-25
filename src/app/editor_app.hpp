@@ -105,31 +105,6 @@ constexpr std::string_view kWelcome =
     "Ctrl+N new file · Ctrl+S save · Ctrl+Shift+S save as · Ctrl+W close · Ctrl+Tab next tab\n"
     "Ctrl+Z / Ctrl+Shift+Z undo / redo · Ctrl+D next occurrence · Ctrl+Q quit\n";
 
-// Опции редактора из настроек для языка файла (+ определение отступов по содержимому).
-inline ui::EditorOptions editor_options_from_settings(const TextSnapshot& text,
-                                                      const config::Settings& s,
-                                                      std::string_view language) {
-    const IndentStyle configured{.use_tabs = !s.get_bool("translate_tabs_to_spaces", language),
-                                 .width = static_cast<int>(s.get_int("tab_size", language))};
-    const auto whitespace = s.get_string("draw_white_space", language);
-    auto mode = ui::WhitespaceMode::None;
-    if (whitespace == "selection") mode = ui::WhitespaceMode::Selection;
-    if (whitespace == "all") mode = ui::WhitespaceMode::All;
-    return ui::EditorOptions{
-        .indent = s.get_bool("detect_indentation", language) ? detect_indentation(text, configured)
-                                                             : configured,
-        .auto_indent = s.get_bool("auto_indent", language),
-        .smart_backspace = s.get_bool("smart_backspace", language),
-        .scroll_margin_lines = static_cast<float>(s.get_int("scroll_margin", language)),
-        .scroll_beyond_last_line = s.get_bool("scroll_past_end", language),
-        .word_wrap = s.get_bool("word_wrap", language),
-        .draw_white_space = mode,
-        .auto_match_enabled = s.get_bool("auto_match_enabled", language),
-        .indent_brackets = s.get_bool("indent_brackets", language),
-        .smart_indent = s.get_bool("smart_indent", language),
-    };
-}
-
 inline FileFilter file_filter_from_settings(const config::Settings& s) {
     return FileFilter{.folder_exclude = s.get_strings("folder_exclude_patterns"),
                       .file_exclude = s.get_strings("file_exclude_patterns")};
@@ -374,7 +349,6 @@ private:
     std::optional<std::string_view> language_for(const Buffer& b) const;
     std::string language_id(const Buffer& b) const;
     const syntax::LanguageSpec* language_spec(const Buffer& b) const;
-    ui::EditorOptions editor_options(const Buffer& b) const;
     std::optional<std::string_view> detect_language(const Buffer& b) const;
     void attach_syntax(Buffer& b);
     void open_set_syntax();

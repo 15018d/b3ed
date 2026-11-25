@@ -10,6 +10,7 @@
 #include <string_view>
 
 #include "ui/editor_controller.hpp"
+#include "ui/editor_settings.hpp"
 #include "ui/editor_view.hpp"
 #include "ui/widget.hpp"
 
@@ -29,6 +30,7 @@ public:
     const EditorController& controller() const noexcept { return controller_; }
     EditorView& view() noexcept { return view_; }
     void set_caret_blink(bool blink) { widget_options_.caret_blink = blink; restart_blink(); }
+    void apply_settings(const config::Settings& settings, std::string_view language);
 
     // Двойной щелчок (после выделения слова): например, переход к результату поиска.
     std::function<void()> on_double_click;
@@ -63,6 +65,7 @@ private:
     EditorController controller_;
     EditorView view_;
     EditorWidgetOptions widget_options_;
+    EditorSettings settings_;
     Clock::time_point blink_start_ = Clock::now();
     bool autoscrolling_ = false;
     std::pair<float, float> drag_point_{0, 0};  // координаты области текста

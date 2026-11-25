@@ -97,7 +97,7 @@ Ninja по умолчанию использует все ядра; ограни
 |---|---|
 | Команда приложения | X-макрос в `src/ui/app_commands.hpp` + обработчик в `EditorApp::register_*_commands` (`src/app/app_commands.cpp` и файлы подсистем); при старте проверяется, что у каждого имени есть обработчик |
 | Команда редактора | X-макрос в `src/ui/editor_commands.hpp` + `EditorController::execute` |
-| Настройка | схема в `src/config/builtin_settings.cpp` (ключ, умолчание, описание, ограничения; `per_language` — если относится к виду файла) + применение в `EditorApp::apply_settings` (настройки вида — через `editor_options_from_settings(..., language)`) |
+| Настройка | схема в `src/config/builtin_settings.cpp` (ключ, умолчание, описание, ограничения; `per_language` — если относится к виду файла) + применение в `EditorApp::apply_settings`; параметры контроллера вида — `ui::EditorSettings` (ключ в `kKeys` и точечное применение в `apply`) |
 | Клавиша | `src/ui/default_keybindings.json` (позже — главнее; `"context"` — условия) |
 | Пункт меню | `src/ui/default_menu.json` (`"checkbox"` — те же условия, что `"context"`) |
 | Ключ контекста состояния окна | `kAppStateKeys` в `src/ui/app_commands.hpp` + `state_context_.add` в `EditorApp::register_contexts` |
@@ -128,5 +128,8 @@ Ninja по умолчанию использует все ядра; ограни
   путь сценарию: перелинковка может временно сделать исходный файл недоступным.
 - В тестах подтверждения выхода ставьте `hot_exit: false`; изолируйте `XDG_STATE_HOME`.
   Необъяснённый сбой `autosave_toggle` под нагрузкой требует расследования при повторе.
+- Накопленный ввод и пробуждение автосохранения без новых событий проверяет `tools/e2e/auto_save.py`;
+  `B3ED_E2E_AUTOSAVE_LOAD=1` добавляет два конкурирующих процесса на одном CPU. Не подменяйте
+  расследование увеличением таймаута.
 - Новая подсистема приложения — `src/app/app_<имя>.cpp`, модель без UI — отдельная
   библиотека. Состояние `EditorApp` выделяется постепенно, вместе с изменением поведения.

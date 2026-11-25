@@ -24,6 +24,12 @@ EditorWidget::EditorWidget(std::shared_ptr<Document> doc, FontMeasurer& measurer
 
 void EditorWidget::layout() { view_.set_bounds(bounds()); }
 
+void EditorWidget::apply_settings(const config::Settings& settings, std::string_view language) {
+    auto options = controller_.options();
+    if (settings_.apply(options, controller_.document().text(), settings, language))
+        controller_.set_options(options);
+}
+
 render::Rect EditorWidget::caret_rect() {
     const auto c = controller_.primary_caret_rect();
     const render::Rect area = view_.text_area();

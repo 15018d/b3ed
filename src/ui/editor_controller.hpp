@@ -86,6 +86,7 @@ struct EditorOptions {
     std::string line_comment = {};  // маркер из данных языка, независимо от подсветки
     // NOLINTNEXTLINE(readability-redundant-member-init): агрегаты в GCC
     BlockComment block_comment = {};
+    friend bool operator==(const EditorOptions&, const EditorOptions&) = default;
 };
 
 class EditorController {

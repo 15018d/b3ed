@@ -80,17 +80,6 @@ std::optional<std::string_view> EditorApp::detect_language(const Buffer& b) cons
     return syntax_languages().detect(name, first_line, associations);
 }
 
-// Настройки вида и метаданные языка для всех способов открытия и смены синтаксиса.
-ui::EditorOptions EditorApp::editor_options(const Buffer& b) const {
-    auto options = editor_options_from_settings(b.document().text(), *settings_, language_id(b));
-    if (const auto* spec = language_spec(b)) {
-        options.line_comment = spec->line_comment;
-        options.block_comment = spec->block_comment;
-        options.indent_syntax = spec->indentation;
-    }
-    return options;
-}
-
 // Создать/заменить/убрать подсветку буфера и раздать её всем его видам.
 void EditorApp::attach_syntax(Buffer& b) {
     std::optional<std::string_view> id = language_for(b);
@@ -120,17 +109,11 @@ void EditorApp::attach_syntax(Buffer& b) {
     // Сменился язык (Set Syntax, «Сохранить как» с расширением) — языковые настройки видов.
     std::string language = language_id(b);
     const auto [known, inserted] = languages_.try_emplace(b.id(), language);
-    if (!inserted && known->second != language) {
+    const bool language_changed = !inserted && known->second != language;
+    if (language_changed) {
         known->second = std::move(language);
         for (ui::EditorWidget* v : views_of(b))
-            v->controller().set_options(editor_options(b));
-        lsp_detach(b.id());  // другой язык — другой сервер
-        lsp_attach(b);
-        if (plugins_ && plugin_catalog_ && !plugin_startup_pending_) {
-            plugins_->invalidate_document(b.id(), static_cast<std::int64_t>(b.document().version()));
-            if (const auto status = plugins_->activate_language(plugin_context(&b), plugin_depth_); !status)
-                plugin_log(status.error().message, true);
-        }
+            v->apply_settings(*settings_, known->second);
     }
     const auto* spec = language_spec(b);
     const auto prefix = spec ? std::string_view(spec->line_comment) : std::string_view{};
@@ -142,6 +125,16 @@ void EditorApp::attach_syntax(Buffer& b) {
         auto options = view->controller().options(); options.line_comment = prefix; options.indent_syntax = indentation;
         options.block_comment = block_comment;
         view->controller().set_options(options);
+    }
+    // Сначала параметры и метаданные всех видов, затем уведомления потребителям языка.
+    if (language_changed) {
+        lsp_detach(b.id());  // другой язык — другой сервер
+        lsp_attach(b);
+        if (plugins_ && plugin_catalog_ && !plugin_startup_pending_) {
+            plugins_->invalidate_document(b.id(), static_cast<std::int64_t>(b.document().version()));
+            if (const auto status = plugins_->activate_language(plugin_context(&b), plugin_depth_); !status)
+                plugin_log(status.error().message, true);
+        }
     }
 }
 
@@ -208,11 +201,15 @@ void EditorApp::apply_settings(const std::vector<std::string>& keys) {
         project_->set_filter(file_filter_from_settings(*settings_));
         index_dirty_ = true;
     }
-    for (ui::EditorWidget* e : all_views()) {
-        if (changed("caret_blink")) e->set_caret_blink(settings_->get_bool("caret_blink"));
-        ui::EditorController& c = e->controller();
-        const Buffer* b = buffer_of(e);
-        c.set_options(b ? editor_options(*b) : editor_options_from_settings(c.document().text(), *settings_, "plain"));
+    const bool editor_changed = ui::EditorSettings::affected(keys);
+    if (changed("caret_blink") || editor_changed) {
+        for (ui::EditorWidget* e : all_views()) {
+            if (changed("caret_blink")) e->set_caret_blink(settings_->get_bool("caret_blink"));
+            if (editor_changed) {
+                const Buffer* b = buffer_of(e);
+                e->apply_settings(*settings_, b ? language_id(*b) : "plain");
+            }
+        }
     }
     force_redraw_ = true;
 }

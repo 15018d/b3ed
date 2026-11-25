@@ -309,7 +309,8 @@ ui::EditorWidget& EditorApp::open_view(Buffer& b, std::optional<std::size_t> ind
             b.on_saved().connect([this](const std::filesystem::path& path) { on_saved(path); });
     auto editor = std::make_unique<ui::EditorWidget>(
         b.document_ptr(), measurer_, clipboard_, glyphs_,
-        editor_options(b));
+        ui::EditorOptions{});
+    editor->apply_settings(*settings_, language_id(b));
     editor->set_caret_blink(settings_->get_bool("caret_blink"));
     editor->controller().set_snippet_variables([this, id = b.id()] {
         SnippetVariables variables;

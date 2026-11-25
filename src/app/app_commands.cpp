@@ -326,10 +326,7 @@ void EditorApp::open_command_palette() {
             if (info->requires_args || n.starts_with("overlay.") || n.starts_with("menu.") ||
                 n.starts_with("sidebar.") || n == "app.command_palette" || n == "app.open_menu")
                 continue;
-            items.push_back(
-                {.id = info->name,
-                 .label = info->title.empty() ? info->name : info->title,
-                 .hint = ui::display_keys(keymap_.shortcut_for(info->name, {}, &contexts_).value_or(""))});
+            items.push_back({.id = info->name, .label = info->title.empty() ? info->name : info->title});
         }
         // Недавние — первыми (при пустом запросе), остальные — по заголовку.
         const auto rank = [&](const ui::QuickItem& it) {
@@ -342,6 +339,10 @@ void EditorApp::open_command_palette() {
             return ra != rb ? ra < rb : a.label < b.label;
         });
         ui::fuzzy_filter(items, query);
+        // Подсказки нужны только подходящим командам. Контекст проверяем заново:
+        // кеш готового сочетания устаревает при смене фокуса и состояния редактора.
+        for (auto& item : items)
+            item.hint = ui::display_keys(keymap_.shortcut_for(item.id, {}, &contexts_).value_or(""));
         return items;
     };
     spec.on_accept = [this](const ui::QuickItem* item, std::string_view) {
