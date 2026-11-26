@@ -95,7 +95,7 @@ TEST_CASE("workspace edit: strict UTF-16 ranges, ordering, overlap and UTF-8 bou
     REQUIRE(plan->size() == 2);
     CHECK((*plan)[0].range == TextRange{0, 2});
     CHECK((*plan)[1].range == TextRange{7, 11});
-    for (const auto bounds : {std::pair{2, 3}, std::pair{4, 99}}) {
+    for (const auto& bounds : {std::pair{2, 3}, std::pair{4, 99}}) {
         documents = parse_workspace_edit(changes(path, {edit(bounds.first, bounds.second)}));
         REQUIRE(documents);
         CHECK_FALSE(plan_text_edits(documents->front().edits, text, lsp::Encoding::kUtf16));

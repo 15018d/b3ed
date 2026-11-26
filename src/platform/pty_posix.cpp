@@ -53,6 +53,8 @@ bool configure(int fd) {
            ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK) >= 0;
 }
 #ifdef __FreeBSD__
+void child_changed([[maybe_unused]] int signal) noexcept {}
+
 // Отдельный reaper владеет только одним терминалом. Редактор не усыновляет чужие
 // процессы и не перечисляет PID через procfs. Весь код после fork — без выделения
 // памяти и блокировок libc; _Fork не вызывает унаследованные pthread_atfork hooks.
@@ -61,8 +63,15 @@ bool configure(int fd) {
     sigset_t signals;
     ::sigemptyset(&signals);
     for (const int signal : {SIGCHLD, SIGTERM, SIGHUP, SIGTTOU}) ::sigaddset(&signals, signal);
+    // FreeBSD отбрасывает SIGCHLD с SIG_DFL даже при блокировке сигнала.
+    // Обработчик сохраняет его для sigwaitinfo; после exec shell он сбросится.
+    struct sigaction child_action {};
+    child_action.sa_handler = child_changed;
+    child_action.sa_flags = SA_NOCLDSTOP;
+    ::sigemptyset(&child_action.sa_mask);
     int failure = 0;
     if (::sigprocmask(SIG_BLOCK, &signals, nullptr) != 0 ||
+        ::sigaction(SIGCHLD, &child_action, nullptr) != 0 ||
         ::procctl(P_PID, static_cast<id_t>(::getpid()), PROC_REAP_ACQUIRE, nullptr) != 0) failure = errno;
     const pid_t shell = failure == 0 ? ::_Fork() : -1;
     if (shell == 0) {

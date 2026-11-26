@@ -91,7 +91,8 @@ bool valid_process_result(const json::Value& value, std::size_t limit) {
     const auto* out = value.find("stdout");
     const auto* err = value.find("stderr");
     const auto* exit = value.find("exit_code");
-    const auto code = exit && exit->is_integer() ? exit->as_integer() : std::nullopt;
+    if (!exit || !exit->is_integer()) return false;
+    const auto code = exit->as_integer();
     return value.as_object() && value.as_object()->size() == 4 && code &&
         *code >= std::numeric_limits<int>::min() && *code <= std::numeric_limits<int>::max() &&
         out && out->as_string() && err && err->as_string() && out->as_string()->size() <= limit &&

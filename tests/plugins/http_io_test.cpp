@@ -196,7 +196,8 @@ TEST_CASE("plugin HTTP: HTTPS verifies the peer and supports the configured Open
     const auto input = json::write(options(server.url("/", "https")), {.indent = 0}) + '\n';
     const auto result = platform::run_owned_process({.argv = {fs::to_utf8(*executable), "--plugin-http"},
         .env = {{"SSL_CERT_FILE", fs::to_utf8(server.dir.path() / "certificate.pem")}}}, input, std::chrono::steady_clock::now() + 5s, 1048576);
-    REQUIRE(result); REQUIRE(result->exit_code == 0); const auto value = json::parse(result->out); REQUIRE(value); CHECK(value->find("ok")->as_bool() == true);
+    REQUIRE(result); INFO(result->out); INFO(result->err); REQUIRE(result->exit_code == 0);
+    const auto value = json::parse(result->out); REQUIRE(value); CHECK(value->find("ok")->as_bool() == true);
 }
 TEST_CASE("plugin HTTP: completion before the deadline survives late delivery") {
     Server server; const auto executable = fs::executable_path(); REQUIRE(executable);

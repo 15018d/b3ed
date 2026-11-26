@@ -29,7 +29,7 @@ def alive(pid):
 
 
 def children(pid):
-    result = subprocess.check_output(['ps', '-axo', 'pid=,ppid='], text=True)
+    result = subprocess.check_output(['ps', '-axo', 'pid=', '-o', 'ppid='], text=True)
     return sorted({int(child) for line in result.splitlines() for child, parent in [line.split()]
                    if int(parent) == int(pid)})
 

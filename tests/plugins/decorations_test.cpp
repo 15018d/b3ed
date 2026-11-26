@@ -37,7 +37,9 @@ TEST_CASE("plugin decorations: strict descriptors, sorted ranges and empty Lua t
     for (const auto input : {"[]", "{}", R"({"id":"../marks","ranges":[]})", R"({"id":"marks","style":"outline","ranges":[]})",
         R"({"id":"marks","color":"#ff0000","ranges":[]})", R"({"id":"marks","style":1,"ranges":[]})",
         R"({"id":"marks","ranges":[{"start":0,"finish":0}]})", R"({"id":"marks","ranges":[{"start":-1,"finish":2}]})",
-        R"({"id":"marks","ranges":[{"start":0.0,"finish":2}]})", R"({"id":"marks","ranges":[{"start":0,"finish":2,"text":"x"}]})",
+        R"({"id":"marks","ranges":[{"start":0.0,"finish":2}]})",
+        R"({"id":"marks","ranges":[{"finish":2}]})", R"({"id":"marks","ranges":[{"start":0}]})",
+        R"({"id":"marks","ranges":[{"start":null,"finish":2}]})", R"({"id":"marks","ranges":[{"start":0,"finish":"2"}]})", R"({"id":"marks","ranges":[{"start":0,"finish":2,"text":"x"}]})",
         R"({"id":"marks","ranges":[{"start":0,"finish":2},{"start":1,"finish":3}]})", R"({"id":"marks","ranges":[],"extra":true})"}) {
         value = json::parse(input); REQUIRE(value); CHECK_FALSE(parse_decorations(*value));
     }

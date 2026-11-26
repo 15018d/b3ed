@@ -40,10 +40,11 @@ Result<DecorationOperation> parse_decorations(const json::Value& value, bool cle
     for (const auto& item : *ranges->as_array()) {
         const auto* begin = item.find("start");
         const auto* finish = item.find("finish");
-        const auto start = begin ? begin->as_integer() : std::nullopt;
-        const auto end = finish ? finish->as_integer() : std::nullopt;
-        if (!item.as_object() || item.as_object()->size() != 2 || !begin || !begin->is_integer() || !finish || !finish->is_integer() ||
-            !start || !end || *start < 0 || *end <= *start || !std::in_range<std::size_t>(*end))
+        if (!item.as_object() || item.as_object()->size() != 2 || !begin || !begin->is_integer() || !finish || !finish->is_integer())
+            return Error{0, "Invalid decoration range (expected nonempty UTF-8 byte offsets)"};
+        const auto start = begin->as_integer();
+        const auto end = finish->as_integer();
+        if (!start || !end || *start < 0 || *end <= *start || !std::in_range<std::size_t>(*end))
             return Error{0, "Invalid decoration range (expected nonempty UTF-8 byte offsets)"};
         result.ranges.push_back({{static_cast<std::size_t>(*start), static_cast<std::size_t>(*end)}, style, color});
     }

@@ -4,9 +4,11 @@
 // сравнением снимков, записи существующих файлов — отдельными EVFILT_VNODE.
 #include <fcntl.h>
 #include <sys/event.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cerrno>
@@ -26,10 +28,10 @@ namespace b3ed::platform {
 namespace {
 namespace stdfs = std::filesystem;
 constexpr std::size_t kPendingLimit = 4096;
-constexpr unsigned kNotes = NOTE_WRITE | NOTE_EXTEND | NOTE_ATTRIB | NOTE_CLOSE_WRITE |
-                            NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE;
 constexpr unsigned kRemovedNotes = NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE;
 constexpr unsigned kModifiedNotes = NOTE_WRITE | NOTE_EXTEND | NOTE_CLOSE_WRITE | NOTE_ATTRIB;
+constexpr unsigned kDirectoryNotes = NOTE_WRITE | NOTE_EXTEND | NOTE_LINK | kRemovedNotes;
+constexpr unsigned kFileNotes = NOTE_ATTRIB | NOTE_CLOSE_WRITE | kRemovedNotes;
 
 bool same_inode(const struct stat& a, const struct stat& b) {
     return a.st_dev == b.st_dev && a.st_ino == b.st_ino &&
@@ -62,20 +64,26 @@ struct FileWatcher::Impl {
     std::map<stdfs::path, Directory> dirs;
     std::map<int, Subscription> subscriptions;
     std::uintptr_t generation = 0;
+    std::size_t descriptor_budget = 8192;
     std::vector<FileChange> pending;
     std::atomic<bool> stopping{false};
     std::atomic<bool> running{false};
     std::thread thread;
 
     bool subscribe(int fd, const stdfs::path& dir, const std::string& name) {
+        // Оставляем fd редактору: сохранение и запуск программ должны работать
+        // также после роста наблюдаемого каталога до системного лимита.
+        if (subscriptions.size() >= descriptor_budget) {
+            errno = EMFILE;
+            return false;
+        }
         const auto token = ++generation;
         // udata передаёт непрозрачный номер поколения; его никогда не разыменовываем.
         // NOLINTNEXTLINE(performance-no-int-to-ptr): ABI kqueue
         void* const data = reinterpret_cast<void*>(token);
         struct kevent event{};
         EV_SET(&event, static_cast<std::uintptr_t>(fd), EVFILT_VNODE, EV_ADD | EV_CLEAR,
-               name.empty() ? kNotes : kNotes & ~static_cast<unsigned>(NOTE_WRITE | NOTE_EXTEND), 0,
-               data);
+               name.empty() ? kDirectoryNotes : kFileNotes, 0, data);
         if (::kevent(queue, &event, 1, nullptr, 0, nullptr) != 0) return false;
         subscriptions.emplace(fd, Subscription{dir, name, token});
         return true;
@@ -196,11 +204,25 @@ struct FileWatcher::Impl {
                         append(FileChange::Kind::kDeleted, subscription.dir.parent_path(),
                                subscription.dir.filename().string());
                         removed.insert(subscription.dir);
-                    } else {
+                    } else if (subscription.name.empty()) {
                         dirty.insert(subscription.dir);
-                        if (!subscription.name.empty() && (event.fflags & kModifiedNotes) != 0)
+                    } else {
+                        if ((event.fflags & kModifiedNotes) != 0)
                             append(FileChange::Kind::kModified, subscription.dir,
                                    subscription.name);
+                        if ((event.fflags & kRemovedNotes) != 0) {
+                            dirty.insert(subscription.dir);
+                        } else {
+                            // Запись в существующий inode не меняет состав каталога.
+                            // Не перечитываем тысячи соседних имён на каждое сохранение.
+                            const auto dir = dirs.find(subscription.dir);
+                            if (dir != dirs.end()) {
+                                const auto entry = dir->second.entries.find(subscription.name);
+                                if (entry != dir->second.entries.end() &&
+                                    ::fstat(entry->second.fd, &entry->second.info) != 0)
+                                    append(FileChange::Kind::kOverflow, {}, {});
+                            }
+                        }
                     }
                 }
                 for (const auto& dir : removed) remove(dir);
@@ -221,6 +243,10 @@ struct FileWatcher::Impl {
 
 FileWatcher::FileWatcher(std::function<void()> notify) : impl_(std::make_unique<Impl>()) {
     impl_->notify = std::move(notify);
+    struct rlimit limit{};
+    if (::getrlimit(RLIMIT_NOFILE, &limit) == 0 && limit.rlim_cur != RLIM_INFINITY)
+        impl_->descriptor_budget =
+            static_cast<std::size_t>(std::min<rlim_t>(8192, limit.rlim_cur / 2));
     // kqueuex устанавливает CLOEXEC атомарно: fd не утекает при параллельном spawn.
     impl_->queue = ::kqueuex(KQUEUE_CLOEXEC);
     if (impl_->queue < 0) return;

@@ -102,7 +102,9 @@ bool valid_http_result(const json::Value& value, std::size_t limit) {
     const auto* ok = value.find("ok"); const auto success = ok ? ok->as_bool() : std::nullopt;
     if (!success) return false;
     if (!*success) return valid_read_result(value, 0);
-    const auto* status = value.find("status"); const auto code = status && status->is_integer() ? status->as_integer() : std::nullopt;
+    const auto* status = value.find("status");
+    if (!status || !status->is_integer()) return false;
+    const auto code = status->as_integer();
     const auto* body = value.find("body"); const auto* headers = value.find("headers");
     std::vector<platform::HttpHeader> checked;
     return value.as_object() && value.as_object()->size() == 4 && code && *code >= 100 && *code <= 599 &&

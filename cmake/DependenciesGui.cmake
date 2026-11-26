@@ -24,6 +24,11 @@ b3ed_declare_dependency(SDL3 SDL3-3.4.18.tar.gz
   9c75cf16330322c217dedd2e0609f1124f1b54b8633e763467b4684d0f4334a3
   SYSTEM)
 FetchContent_MakeAvailable(SDL3)
+if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD" AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
+  # GCC PCH требует фиксированного размещения в памяти; с ASLR FreeBSD сборка
+  # останавливается на "PCH allocation failure". Системную ASLR не меняем.
+  set_property(TARGET SDL3-static PROPERTY DISABLE_PRECOMPILE_HEADERS ON)
+endif()
 
 # ---------------------------------------------------------------- FreeType (FTL / GPLv2)
 # Только растеризация: сжатые шрифты (zlib/bzip2/brotli) и PNG-глифы пока не нужны.

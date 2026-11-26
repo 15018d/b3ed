@@ -3,10 +3,10 @@
 
 #include <doctest/doctest.h>
 
-#include <fstream>
 #include <string>
 
 #include "config/settings_file.hpp"
+#include "platform/fs.hpp"
 #include "tests/temp_dir.hpp"
 
 using namespace b3ed;
@@ -64,10 +64,10 @@ TEST_CASE("settings_file: writes files atomically, creating directories") {
     const auto path = dir.path() / "b3ed" / "settings.json";
     REQUIRE(config::write_user_setting(path, "auto_save", "after_delay"));
     REQUIRE(config::write_user_setting(path, "auto_save", "off"));
-    std::ifstream in(path);
-    const std::string text{std::istreambuf_iterator<char>(in), {}};
-    auto parsed = json::parse(text);
+    const auto text = fs::read_file(path);
+    REQUIRE(text);
+    auto parsed = json::parse(*text);
     REQUIRE(parsed);
     CHECK(*parsed->find("auto_save")->as_string() == "off");
-    CHECK(text.starts_with("// b3ed user settings"));
+    CHECK(text->starts_with("// b3ed user settings"));
 }

@@ -1,11 +1,10 @@
 # FreeBSD: сборка и нативная проверка
 
-Порт рассчитан на FreeBSD 14.4+ с GCC 14, X11 или Wayland и OpenGL.
-Платформенные модули и их тесты скомпилированы в объектные файлы для FreeBSD
-14.4 amd64: Clang, официальный sysroot, libc++ с `-fexperimental-library`, `-Werror`.
-Это не полная сборка редактора и не заменяет запуск на FreeBSD. Нативную сборку, тесты, UFS/ZFS,
-GUI и установку автор проверяет на отдельной машине. До этого подтверждённой
-платформой остаётся Linux. Другие архитектуры, включая aarch64, требуют своего прогона.
+Порт рассчитан на FreeBSD 14.4+ с GCC или Clang, X11 или Wayland и OpenGL.
+Нативная сборка и запуск проверяются на FreeBSD 14.4-RELEASE amd64 с UFS
+в QEMU/KVM; результаты и границы проверки приведены ниже. Проверка на физической
+машине автора остаётся отдельным этапом. Другие архитектуры, включая aarch64,
+и другие выпуски FreeBSD требуют своего прогона.
 
 ## Системные пакеты
 
@@ -35,7 +34,34 @@ ctest --test-dir build/release --output-on-failure
 libc++ 19 в проверенных sysroot FreeBSD 14.4/15.1 не предоставляет весь этот API.
 CMake проверяет компиляцию и линковку небольшого примера до сборки зависимостей.
 GCC 14 из `pkg` использует libstdc++ и проходит эти требования. При смене компилятора
-нужен новый каталог сборки; не переиспользуйте CMakeCache от другого тулчейна.
+или стандартной библиотеки нужен новый каталог сборки; не переиспользуйте старые
+CMakeCache и объектные файлы.
+
+### Clang с отдельной libc++
+
+Clang разрешён наравне с GCC. В нативном прогоне проверены базовый Clang 19.1.7
+и libc++/libc++abi 21.1.8, собранные в отдельный префикс без замены системных библиотек.
+Для уже установленного согласованного набора библиотек, например `$HOME/libcxx21`:
+
+```sh
+env CC=cc CXX=c++ \
+  CXXFLAGS="-nostdinc++ -isystem $HOME/libcxx21/include/c++/v1" \
+  LDFLAGS="-L$HOME/libcxx21/lib -Wl,-rpath,$HOME/libcxx21/lib" \
+  cmake --preset release -B build/freebsd-clang -DB3ED_WERROR=ON
+cmake --build build/freebsd-clang -j 4
+ctest --test-dir build/freebsd-clang --output-on-failure
+```
+
+Префикс в примере не устанавливается скриптом зависимостей. Заголовки и библиотеки
+должны принадлежать одному выпуску libc++; путь к ним нужен и после установки
+бинарника. Установка одного `llvm21` не гарантирует обновления базовой libc++.
+Если подходящий набор уже выбран тулчейном по умолчанию, дополнительные флаги не нужны.
+Исходники и инструкция libc++ — [LLVM](https://releases.llvm.org/19.1.0/projects/libcxx/docs/BuildingLibcxx.html).
+Сборка самого b3ed по-прежнему использует локальные архивы зависимостей.
+
+На FreeBSD с GCC у встроенного SDL отключены PCH: при системной ASLR GCC 14
+останавливался с `PCH allocation failure`. Это настройка сборки SDL, ASLR системы
+и исполняемого редактора остаётся включённой.
 
 Для машины с малой памятью уменьшите `-j` и задайте `-DB3ED_LINK_JOBS=1`.
 Без GUI: отдельный каталог с `-DB3ED_BUILD_GUI=OFF`; он проверяет ядро, плагины,
@@ -55,6 +81,9 @@ GCC 14 из `pkg` использует libstdc++ и проходит эти тр
 
 Kqueue требует открытого дескриптора для каждого наблюдаемого обычного файла, а не
 только каталога. Проверяйте лимит `ulimit -n` в sh или `limit descriptors` в tcsh.
+Наблюдатель занимает не более половины мягкого `RLIMIT_NOFILE` и не более 8192
+дескрипторов подписок; остальным операциям редактора остаётся запас. Изменение
+содержимого существующего файла обрабатывается без повторного обхода каталога.
 При нехватке fd или прав `watch()` сообщает отказ; проверка внешних изменений при
 возврате фокуса сохраняется. Закрытые каталоги дерева не наблюдаются рекурсивно.
 Для очень больших раскрытых каталогов может понадобиться увеличить лимит через
@@ -70,6 +99,59 @@ inode, расширенные атрибуты не копируются — т�
 имени. Это не межпроцессный compare-and-swap; не следует считать такой fallback
 строго атомарной операцией «заменить только существующий» или «не перезаписать».
 При доступном `renameat2` используются `RENAME_EXCHANGE` / `RENAME_NOREPLACE`.
+
+## Результаты нативного прогона
+
+26 ноября 2026: официальный образ FreeBSD 14.4-RELEASE amd64, UFS, QEMU/KVM,
+4 vCPU, обычная учётная запись; сборки с `B3ED_WERROR=ON`.
+Пакеты установлены `scripts/install-deps-freebsd.sh`. Для Clang использован
+отдельный префикс libc++/libc++abi 21.1.8, системная libc++ не заменялась.
+
+| Проверка | Результат |
+|---|---|
+| GCC 14.2.0, Release без GUI | 613 тестов прошли |
+| Clang 19.1.7 / libc++ 21.1.8, Release без GUI | 613 тестов прошли |
+| GCC и Clang, Release с GUI | По 790 тестов прошли |
+| Clang, Debug ASan/UBSan без GUI | 613 тестов прошли |
+| Clang, TSan: kqueue, PTY и owned processes | 23 теста прошли, сообщений TSan нет |
+| GCC, Debug ASan/UBSan без GUI | 612 из 613; сбой TLS описан ниже |
+| GCC, установка | Файлы, компоненты, лицензии, `DESTDIR`, перенос дерева, CLI, Lua и снимок GUI прошли |
+| Clang, установка | Те же проверки прошли, включая запуск с отдельной libc++ |
+| X11/Xvfb, `terminal.sh` и `plugin_processes.sh` | Все 24 и 11 сценариев прошли |
+| X11/Xvfb, `plugins.sh` | Первые четыре сценария прошли; ложный конфликт UFS на `plugins_palette`, см. ниже |
+
+Нативные проверки выявили и подтвердили исправления: ожидание `SIGCHLD` после
+естественного выхода shell; наблюдение за записью файла без чтения его каталога;
+запас дескрипторов для сохранения и запуска программ при росте каталога.
+Оба новых сценария kqueue сначала воспроизвели ошибки старого backend, затем
+прошли после исправления. Атомарная замена файла повторена 50 раз без сбоя.
+GUI работает через Xvfb/X11 и Mesa llvmpipe; это проверка программного рендеринга.
+
+Ограничение проверенного GCC ASan: с системным OpenSSL 3.0.16 локальный TLS 1.3
+возвращает `SSL connect error`. Ошибка воспроизведена отдельным маленьким клиентом
+OpenSSL без кода b3ed (`tls13_generate_secret: internal error`). Обычный GCC и
+Clang ASan проходят тот же сценарий. Такой GCC-прогон не считается полностью
+успешным; для полной проверки ASan/UBSan используйте проверенный Clang-тулчейн.
+В первом полном Clang ASan-прогоне при одновременных сборках не прошли два
+теста больших сообщений плагина; по отдельности и при повторном полном прогоне
+они прошли без изменения таймаутов и без сообщений санитайзера.
+
+**Открытая ошибка UFS:** при повторных атомарных сохранениях `plugins.sh` стабильно
+останавливается на `plugins_palette`: плагин отклоняет правку с сообщением
+`A file changed on disk; reload it before applying edits`. Трассировка показала
+изменение `ctime` уже после собственного сохранения, при прежних inode, размере
+и `mtime`, без внешней записи. Это согласуется с отложенными обновлениями числа
+ссылок UFS soft updates: `handle_workitem_remove` выставляет `IN_CHANGE`.
+С исходным backend kqueue до текущих исправлений ошибка также воспроизводится.
+Дополнительный `fsync` опубликованного файла не устранил ошибку и в код не включён.
+Сравнение ревизий пока консервативно: правка отклоняется, данные не перезаписываются.
+Нужно отдельно разработать проверку содержимого при смене только метаданных,
+с сохранением обнаружения внешней записи с восстановленным `mtime` и без чтения
+большого файла в UI-потоке. Проверка порта не считается полностью завершённой.
+
+На Linux все 788 тестов прошли в GCC/Clang ASan/UBSan, Release и TSan.
+Остаются отдельные проверки ZFS, физической графики, нативного Wayland, IME,
+clipboard/drag-and-drop рабочего стола, других версий ОС и архитектур.
 
 ## Проверки на машине автора
 
@@ -90,9 +172,16 @@ cmake --version
    ```sh
    env CC=gcc14 CXX=g++14 cmake --preset debug -B build/freebsd-asan -DB3ED_WERROR=ON
    cmake --build build/freebsd-asan -j 4
-   ctest --test-dir build/freebsd-asan --output-on-failure
+   proccontrol -m aslr -s disable ctest --test-dir build/freebsd-asan --output-on-failure
    python3 tools/checks/installation.py build/release
    ```
+
+   GCC 14 ASan на проверенной FreeBSD отказывается запускаться с ASLR.
+   `proccontrol` меняет режим только запуска проверки и её потомков; системные
+   настройки и обычный Release-запуск редактора не меняются. Для проверенного
+   Clang ASan такой launcher не понадобился.
+   Полный успешный прогон ASan/UBSan выполнен с Clang-тулчейном из раздела выше:
+   используйте `--preset debug` и отдельный каталог сборки.
 
    Проверка установки сравнивает полный набор файлов, компоненты и лицензии,
    переносит дерево с префиксом с пробелами, запускает CLI, Lua-плагин и снимок GUI.
@@ -131,8 +220,8 @@ cmake --version
 
 GCC 14 для FreeBSD поставляет ASan/UBSan, но не TSan. Для отдельной проверки TSan
 нужен Clang с совместимой полной C++20-библиотекой и compiler-rt для архитектуры.
-Не смешивайте ASan и TSan. Linux-прогон TSan проверяет общий код; поток kqueue всё ещё
-требует нативной проверки. Отсутствующий runtime нельзя считать успешным тестом.
+Не смешивайте ASan и TSan. Linux-прогон TSan проверяет общий код; поток kqueue
+нужно проверять нативно. Отсутствующий runtime нельзя считать успешным тестом.
 `tools/checks/offline_build.py` использует Linux seccomp и на FreeBSD не запускается;
 проверка чистой сборки без сети на FreeBSD выполняется отдельно в подготовленной
 машине/jail с установленными пакетами и отключённой внешней сетью.
@@ -149,9 +238,12 @@ GCC 14 для FreeBSD поставляет ASan/UBSan, но не TSan. Для о
   [kqueue(2)](https://man.freebsd.org/cgi/man.cgi?query=kqueue&sektion=2),
   [procctl(2)](https://man.freebsd.org/cgi/man.cgi?query=procctl&sektion=2),
   [forkpty(3)](https://man.freebsd.org/cgi/man.cgi?query=forkpty&sektion=3),
+  [proccontrol(1)](https://man.freebsd.org/cgi/man.cgi?query=proccontrol&sektion=1),
   [cpuset(1)](https://man.freebsd.org/cgi/man.cgi?query=cpuset&sektion=1).
 - [rename(2), ветка stable/14](https://github.com/freebsd/freebsd-src/blob/stable/14/lib/libc/sys/rename.2)
   и [заголовки flags stable/15](https://github.com/freebsd/freebsd-src/blob/stable/15/sys/sys/fcntl.h).
+- [Отложенные удаления UFS](https://github.com/freebsd/freebsd-src/blob/releng/14.4/sys/ufs/ffs/ffs_softdep.c)
+  и [обновление времён inode](https://github.com/freebsd/freebsd-src/blob/releng/14.4/sys/ufs/ufs/ufs_vnops.c).
 - [X11](https://docs.freebsd.org/en/books/handbook/x11/) и
   [Wayland](https://docs.freebsd.org/en/books/handbook/wayland/).
 - [Ограничения libc++ 19](https://releases.llvm.org/19.1.0/projects/libcxx/docs/UsingLibcxx.html).

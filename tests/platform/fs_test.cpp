@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <random>
+#include <sstream>
 #include <string>
 #include <thread>
 
@@ -22,7 +23,10 @@ namespace {
 
 std::string slurp(const stdfs::path& p) {
     std::ifstream in(p, std::ios::binary);
-    return {std::istreambuf_iterator<char>(in), {}};
+    REQUIRE(in.is_open());
+    std::ostringstream out;
+    out << in.rdbuf();
+    return out.str();
 }
 
 std::size_t count_entries(const stdfs::path& dir) {

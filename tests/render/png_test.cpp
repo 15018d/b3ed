@@ -77,7 +77,7 @@ std::vector<std::uint8_t> decode(const std::string& png, int& w, int& h) {
 }  // namespace
 
 TEST_CASE("png: roundtrip small and multi-block images") {
-    for (const auto [w, h] : {std::pair{1, 1}, std::pair{3, 2}, std::pair{200, 150}}) {
+    for (const auto& [w, h] : {std::pair{1, 1}, std::pair{3, 2}, std::pair{200, 150}}) {
         std::vector<std::uint8_t> px(static_cast<std::size_t>(w * h * 4));
         for (std::size_t i = 0; i < px.size(); ++i) px[i] = static_cast<std::uint8_t>((i * 7) ^ (i >> 3));
         const std::string png = render::encode_png(w, h, px);
