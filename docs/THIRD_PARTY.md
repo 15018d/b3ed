@@ -16,7 +16,7 @@ GUI — [cmake/DependenciesGui.cmake](../cmake/DependenciesGui.cmake) (толь�
 
 | Компонент | Версия | Лицензия | Где используется | Как зафиксирован |
 |---|---|---|---|---|
-| [PCRE2](https://github.com/PCRE2Project/pcre2) (с [sljit](https://github.com/zherczeg/sljit)) | 10.45 | BSD-3-Clause | `b3ed_core`: регулярные выражения | архив релиза + SHA-256; подпись GPG проверена |
+| [PCRE2](https://github.com/PCRE2Project/pcre2) (с [sljit](https://github.com/zherczeg/sljit)) | 10.45 | BSD-3-Clause WITH PCRE2-exception | `b3ed_core`: регулярные выражения | архив релиза + SHA-256; подпись GPG проверена |
 | [SDL3](https://github.com/libsdl-org/SDL) | 3.4.18 | Zlib | `b3ed_window`: окно, ввод, OpenGL-контекст | архив + SHA-256; подпись GPG проверена |
 | [FreeType](https://freetype.org) | 2.15.0 | FTL (BSD-подобная) / GPLv2 | `b3ed_render`: растеризация глифов | архив + SHA-256; подпись GPG проверена |
 | [HarfBuzz](https://github.com/harfbuzz/harfbuzz) | 14.6.0 | MIT | `b3ed_render`: шейпинг текста | архив + SHA-256 (релизы не подписываются) |
@@ -34,6 +34,12 @@ GUI — [cmake/DependenciesGui.cmake](../cmake/DependenciesGui.cmake) (толь�
 | [libcurl](https://curl.se/download.html) | 8.23.0 | curl (MIT-подобная) | `b3ed_platform`: только HTTP-помощник доверенных плагинов | официальный архив + SHA-256; подпись Daniel Stenberg проверена |
 | [OpenSSL](https://openssl-library.org/) | системная, 3.x и новее | Apache-2.0 | libcurl: TLS и системное доверие | пакет дистрибутива (`libssl-dev`), динамическая линковка |
 | [doctest](https://github.com/doctest/doctest) | 2.4.12 | MIT | только тесты | локальный архив тега + SHA-256 |
+
+`cmake --install` устанавливает тексты лицензий, уведомления и общий указатель
+`THIRD-PARTY-NOTICES.txt` в `share/licenses/b3ed` (с учётом `CMAKE_INSTALL_DATADIR`).
+Они входят в компонент `Runtime` вместе с бинарником; собственные SDK и библиотеки
+зависимостей не устанавливаются. Покрытие проверяет `tools/checks/installation.py`.
+Состав и правила — [cmake/Install.cmake](../cmake/Install.cmake).
 
 Все лицензии совместимы с GPL-3.0-or-later (FreeType используем под FTL). При распространении
 бинарных сборок тексты лицензий PCRE2, sljit, SDL3, FreeType (FTL), HarfBuzz,

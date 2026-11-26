@@ -29,6 +29,15 @@ cmake --build --preset release
 
 Можно передать путь к файлу или папке; без аргументов откроется последняя сессия.
 
+Установка для текущего пользователя — бинарник, ярлык, иконки и лицензии:
+
+```bash
+cmake --install build/release --prefix "$HOME/.local"
+```
+
+Добавьте `~/.local/bin` в `PATH`. Системная установка, `DESTDIR` и проверки —
+[INSTALL.md](docs/INSTALL.md).
+
 Состав локальных архивов, проверка сборки без сети и порядок обновления —
 [third_party/README.md](third_party/README.md). Системные заголовки и библиотеки
 Linux (X11/Wayland, OpenGL, fontconfig, OpenSSL) нужно установить заранее.

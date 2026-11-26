@@ -6,18 +6,6 @@ if(B3ED_BUILD_GUI)
                               app_project.cpp app_session.cpp app_settings.cpp app_views.cpp app_plugin_ui.cpp app_plugin_completions.cpp app_plugin_panels.cpp app_plugin_decorations.cpp main_layout.cpp)
   target_link_libraries(b3ed PRIVATE b3ed_window b3ed_render b3ed_ui b3ed_syntax b3ed_lsp b3ed_plugin_languages)
   target_compile_definitions(b3ed PRIVATE B3ED_HAS_GUI=1)
-  # Только интеграция рабочего стола; исполняемый файл должен быть доступен в PATH.
-  include(GNUInstallDirs)
-  install(FILES "${PROJECT_SOURCE_DIR}/resources/app/org.b3ed.editor.desktop"
-    DESTINATION "${CMAKE_INSTALL_DATADIR}/applications" COMPONENT DesktopIntegration)
-  install(FILES "${PROJECT_SOURCE_DIR}/resources/app/b3ed.svg"
-    DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
-    RENAME org.b3ed.editor.svg COMPONENT DesktopIntegration)
-  foreach(size 16 24 32 48 64 128 256 512)
-    install(FILES "${PROJECT_SOURCE_DIR}/resources/app/png/${size}.png"
-      DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/${size}x${size}/apps"
-      RENAME org.b3ed.editor.png COMPONENT DesktopIntegration)
-  endforeach()
 endif()
 b3ed_link_sanitizer_support(b3ed)
 b3ed_set_warnings(b3ed)

@@ -73,6 +73,11 @@ Ninja по умолчанию использует все ядра; ограни
 сборка не использует сеть и кеш загрузок. Лимит линковок — `B3ED_LINK_JOBS=2`.
 Обоснования настроек — [cmake/BuildSpeed.cmake](cmake/BuildSpeed.cmake).
 
+Установка и лицензии — `cmake/Install.cmake`; проверка `DESTDIR`, компонентов и
+установленного бинарника — `python3 tools/checks/installation.py build/release`.
+Полная проверка чистой сборки без сети и кешей — `python3 tools/checks/offline_build.py`
+(Linux; нужен новый каталог проверки). Инструкции — [tools/checks](tools/checks/README.md).
+
 Снимок окна: `b3ed файл --exec type:текст --screenshot out.png`.
 `B3ED_LOG=debug` показывает этапы запуска. Состав CI — [.forgejo/workflows/ci.yml](.forgejo/workflows/ci.yml).
 

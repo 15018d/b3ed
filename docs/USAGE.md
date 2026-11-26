@@ -505,13 +505,13 @@ Ctrl+Z после восстановления возвращает диск о�
 
 ## Ярлык приложения
 
-Установите бинарник в `PATH`, затем desktop-файл и значки:
+Установите бинарник, лицензии, desktop-файл и значки одной командой:
 
 ```bash
-install -Dm755 build/release/src/app/b3ed "$HOME/.local/bin/b3ed"
-cmake --install build/release --prefix "$HOME/.local" --component DesktopIntegration
+cmake --install build/release --prefix "$HOME/.local"
 ```
 
 `~/.local/bin` должен быть в `PATH`. Ассоциации файлов не меняются. Desktop-файл
 обеспечивает значок Wayland-композиторам без протокола передачи значка окна.
 Исходник и перегенерация PNG — [resources/app](../resources/app/README.md).
+Компоненты установки и `DESTDIR` — [INSTALL.md](INSTALL.md).

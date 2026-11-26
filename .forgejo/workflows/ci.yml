@@ -90,7 +90,7 @@ jobs:
         run: B3ED_E2E_PIN_MESA=1 python3 tools/e2e/wayland.py build/debug/src/app/b3ed
 
   linux-min:
-    name: linux-gcc13 (minimum supported compiler)
+    name: linux-gcc13 (offline build and installation)
     runs-on: codeberg-medium
     container:
       image: ubuntu:24.04
@@ -99,15 +99,14 @@ jobs:
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            ca-certificates git cmake ninja-build g++-13 $GUI_PACKAGES
+            ca-certificates git cmake ninja-build g++-13 $GUI_PACKAGES \
+            desktop-file-utils xvfb xauth libgl1-mesa-dri
       - name: Checkout
         run: eval "$CHECKOUT"
-      - name: Build and test
+      - name: Clean offline build, tests and installed editor
         working-directory: src
         run: |
-          CC=gcc-13 CXX=g++-13 cmake --preset release -DB3ED_WERROR=ON
-          cmake --build --preset release
-          ctest --test-dir build/release --output-on-failure
+          CC=gcc-13 CXX=g++-13 python3 tools/checks/offline_build.py --jobs 4
 
   clang-tidy:
     runs-on: codeberg-medium

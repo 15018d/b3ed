@@ -21,8 +21,9 @@ python3 tools/icons/generate.py   # нужен rsvg-convert из librsvg
 ## Интеграция рабочего стола
 
 `org.b3ed.editor` объединяет SDL app id, desktop-файл, значок, X11 WM_CLASS
-и Wayland app_id. Компонент `DesktopIntegration` устанавливает desktop-файл
-и SVG/PNG в hicolor; бинарник устанавливается отдельно, ассоциации не меняются.
+и Wayland app_id. Полная установка включает бинарник, лицензии, desktop-файл
+и SVG/PNG в hicolor. Компонент `Runtime` содержит бинарник с лицензиями,
+`DesktopIntegration` — только ярлык и значки. Ассоциации не меняются.
 Команды — [руководство](../../docs/USAGE.md#ярлык-приложения).
 
 X11 получает значок через SDL, Wayland — через `xdg_toplevel_icon_v1` или

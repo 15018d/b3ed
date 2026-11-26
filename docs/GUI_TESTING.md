@@ -13,6 +13,9 @@ tools/e2e/run.sh build/debug/src/app/b3ed
 
 Отдельные наборы запускаются из корня: `bash tools/e2e/<имя>.sh [бинарник]`,
 Python-сценарии — `python3 tools/e2e/<имя>.py [бинарник]`.
+Установленный редактор, CLI, встроенные ресурсы и GUI проверяет
+`python3 tools/checks/installation.py build/release`; полный прогон без сети —
+[tools/checks](../tools/checks/README.md).
 Где поддержан фильтр: `B3ED_E2E_FILTER=rename_foreign_unsaved bash tools/e2e/rename.sh`.
 
 | Область | Наборы в `tools/e2e/` |
