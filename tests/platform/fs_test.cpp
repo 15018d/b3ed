@@ -158,8 +158,10 @@ TEST_CASE("fs: bounded reads reject FIFOs and devices without waiting for a prod
     CHECK(std::chrono::steady_clock::now() - before < std::chrono::seconds(1));
     const auto device = fs::read_file_bounded("/dev/zero", 1024);
     REQUIRE_FALSE(device); CHECK(device.error().code == fs::kErrorNotRegular);
+#ifdef __linux__
     const auto proc = fs::read_file_bounded("/proc/self/status", 1);
     REQUIRE_FALSE(proc); CHECK(proc.error().code == fs::kErrorTooLarge);
+#endif
 }
 
 TEST_CASE("fs: read_file") {

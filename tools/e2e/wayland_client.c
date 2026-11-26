@@ -4,7 +4,11 @@
 // В редактор не линкуется. Заголовки стандартных протоколов генерирует wayland.py.
 #define _POSIX_C_SOURCE 200809L
 #include <errno.h>
+#ifdef __FreeBSD__
+#include <dev/evdev/input-event-codes.h>
+#else
 #include <linux/input-event-codes.h>
+#endif
 #include <locale.h>
 #include <poll.h>
 #include <signal.h>

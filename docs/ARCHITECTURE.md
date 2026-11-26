@@ -1,6 +1,7 @@
 # Архитектура
 
-b3ed работает на Linux (X11 и Wayland). Сборка и правила разработки —
+b3ed работает на Linux (X11 и Wayland); реализация порта FreeBSD и границы
+проверки описаны в [FREEBSD.md](FREEBSD.md). Сборка и правила разработки —
 [CLAUDE.md](../CLAUDE.md), состояние и планы — [ROADMAP.md](ROADMAP.md).
 
 ## Модули

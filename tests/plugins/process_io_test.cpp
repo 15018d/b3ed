@@ -13,6 +13,7 @@
 #include "plugins/effects.hpp"
 #include "platform/fs.hpp"
 #include "tests/temp_dir.hpp"
+#include "tests/process_state.hpp"
 
 using namespace b3ed;
 using namespace b3ed::plugins;
@@ -212,10 +213,7 @@ TEST_CASE("plugin process IO: cancelled operations retain quota until native cle
 }
 
 namespace {
-bool running(int pid) {
-    std::ifstream status("/proc/" + std::to_string(pid) + "/stat"); std::string line; std::getline(status, line);
-    const auto end = line.rfind(')'); return end != std::string::npos && end + 2 < line.size() && line[end + 2] != 'Z';
-}
+
 std::vector<int> marker_pids(const std::filesystem::path& path) {
     std::ifstream marker(path); int first = 0; int second = 0; marker >> first >> second;
     return first > 0 && second > 0 ? std::vector<int>{first, second} : std::vector<int>{};
@@ -269,7 +267,7 @@ TEST_CASE("plugin process IO: a waiting process frees its host and other plugins
     const auto pids = marker_pids(loader.dir.path() / "pids");
     loader.probe("alive:1"); REQUIRE(loader.service->command("other", "test", context(), json::Object{})); loader.wait_status("other_alive");
     loader.service->cancel_tasks();
-    REQUIRE(wait_until([&] { return std::ranges::none_of(pids, running); }));
+    REQUIRE(wait_until([&] { return std::ranges::none_of(pids, test::process_running); }));
 }
 
 TEST_CASE("plugin process IO: lifecycle cancellation kills descendants and discards stale completion") {
@@ -290,7 +288,7 @@ TEST_CASE("plugin process IO: lifecycle cancellation kills descendants and disca
             const auto before = std::chrono::steady_clock::now(); loader.service.reset();
             CHECK(std::chrono::steady_clock::now() - before < 1s);
         }
-        REQUIRE(wait_until([&] { return std::ranges::none_of(pids, running); }));
+        REQUIRE(wait_until([&] { return std::ranges::none_of(pids, test::process_running); }));
         if (action == "disable") loader.reload();
         if (loader.service) {
             std::string expected = "alive:1";

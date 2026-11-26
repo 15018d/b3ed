@@ -11,6 +11,7 @@ unset WAYLAND_DISPLAY
 export SDL_VIDEO_DRIVER=x11
 B3ED=${1:-build/debug/src/app/b3ed}
 HERE=$(cd "$(dirname "$0")" && pwd)
+export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
 WORK=$(mktemp -d)
 LIVE_PID=''
 cleanup() {
@@ -301,10 +302,8 @@ echo 'ok   tasks_disable_cancels_owned_work'
 keys F9 sleep:0.4
 python3 - "$LIVE_PID" <<'PY'
 import pathlib,sys,time
-p=pathlib.Path('/proc')/sys.argv[1]/'stat'
-def ticks():
-    fields=p.read_text().rsplit(')',1)[1].split();return int(fields[11])+int(fields[12])
-before=ticks();time.sleep(0.8);assert ticks()-before<=4,'Editor busy-loops after task cancellation'
+from process_state import ticks
+before=ticks(sys.argv[1]);time.sleep(0.8);assert ticks(sys.argv[1])-before<=4,'Editor busy-loops after task cancellation'
 PY
 echo 'ok   tasks_idle_after_cancellation_has_no_polling'
 keys F6 sleep:0.2 ctrl+q

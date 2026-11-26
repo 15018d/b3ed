@@ -3,7 +3,12 @@
 
 #include <fcntl.h>
 #include <poll.h>
+#ifdef __FreeBSD__
+#include <libutil.h>
+#include <sys/procctl.h>
+#else
 #include <pty.h>
+#endif
 #include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
@@ -20,6 +25,8 @@
 #include "platform/pty.hpp"
 #include <dirent.h>
 #include <sys/syscall.h>
+
+extern char** environ;  // NOLINT(readability-redundant-declaration,cppcoreguidelines-avoid-non-const-global-variables): POSIX
 
 // POSIX ABI использует int-флаги и variadic syscall/fcntl/ioctl. readdir ниже
 // работает с локальным DIR, getenv читает окружение, которое b3ed не меняет;
@@ -45,6 +52,68 @@ bool configure(int fd) {
     return ::fcntl(fd, F_SETFD, FD_CLOEXEC) >= 0 &&
            ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK) >= 0;
 }
+#ifdef __FreeBSD__
+// Отдельный reaper владеет только одним терминалом. Редактор не усыновляет чужие
+// процессы и не перечисляет PID через procfs. Весь код после fork — без выделения
+// памяти и блокировок libc; _Fork не вызывает унаследованные pthread_atfork hooks.
+[[noreturn]] void terminal_child(const char* program, char* const* argv, char* const* env,
+                                int error_fd, const sigset_t& empty) {
+    sigset_t signals;
+    ::sigemptyset(&signals);
+    for (const int signal : {SIGCHLD, SIGTERM, SIGHUP, SIGTTOU}) ::sigaddset(&signals, signal);
+    int failure = 0;
+    if (::sigprocmask(SIG_BLOCK, &signals, nullptr) != 0 ||
+        ::procctl(P_PID, static_cast<id_t>(::getpid()), PROC_REAP_ACQUIRE, nullptr) != 0) failure = errno;
+    const pid_t shell = failure == 0 ? ::_Fork() : -1;
+    if (shell == 0) {
+        if (::setpgid(0, 0) == 0 && ::tcsetpgrp(STDIN_FILENO, ::getpid()) == 0) {
+            ::sigprocmask(SIG_SETMASK, &empty, nullptr);
+            ::execve(program, argv, env);
+        }
+        failure = errno;
+        const auto written = ::write(error_fd, &failure, sizeof(failure));
+        (void)written;
+        ::_exit(127);
+    }
+    if (shell < 0) {
+        if (failure == 0) failure = errno;
+        const auto written = ::write(error_fd, &failure, sizeof(failure));
+        (void)written;
+        ::_exit(127);
+    }
+    ::close(error_fd);  // EOF родителю — только после exec shell, а не supervisor
+    // Оба процесса пробуют setpgid: независимо от планировщика shell уже в своей
+    // foreground-группе до первого чтения. SIGTTOU у supervisor заблокирован.
+    ::setpgid(shell, shell);
+    ::tcsetpgrp(STDIN_FILENO, shell);
+    ::close(STDIN_FILENO);
+    ::close(STDOUT_FILENO);
+    ::close(STDERR_FILENO);
+    int status = 0;
+    int exit_code = 127;
+    for (;;) {
+        const pid_t waited = ::waitpid(-1, &status, WNOHANG);
+        if (waited == shell) {
+            exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+            break;
+        }
+        if (waited > 0) continue;  // усыновлённый внук завершился раньше shell
+        if (waited < 0 && errno != EINTR) break;
+        const int signal = ::sigwaitinfo(&signals, nullptr);
+        if (signal == SIGTERM || signal == SIGHUP) {
+            exit_code = 128 + signal;
+            break;
+        }
+        if (signal < 0 && errno != EINTR) break;
+    }
+    struct procctl_reaper_kill kill {};
+    kill.rk_sig = SIGKILL;
+    ::procctl(P_PID, static_cast<id_t>(::getpid()), PROC_REAP_KILL, &kill);
+    // Убираем также осиротевших внуков. Никакого waitpid(-1) в самом редакторе.
+    while (::waitpid(-1, &status, 0) >= 0 || errno == EINTR) {}
+    ::_exit(exit_code);
+}
+#endif
 }  // namespace
 struct Pty::Impl {
     Impl() = default;
@@ -115,16 +184,12 @@ Result<std::unique_ptr<Pty>> Pty::start(const ProcessOptions& options, int rows,
     if (cwd.find('\0') != std::string::npos) return Error{0, "Invalid terminal directory"};
     auto impl = std::make_unique<Impl>();
     int cancel[2] = {-1, -1};
-    if (::pipe(cancel) < 0) return error("Cannot create terminal wake pipe").error();
+    if (::pipe2(cancel, O_CLOEXEC | O_NONBLOCK) < 0) return error("Cannot create terminal wake pipe").error();
     impl->cancel_read = cancel[0];
     impl->cancel_write = cancel[1];
-    if (!configure(cancel[0]) || !configure(cancel[1]))
-        return error("Cannot configure terminal wake pipe").error();
     // Ошибки chdir/exec возвращаются родителю отдельным CLOEXEC-каналом.
     int exec_error[2] = {-1, -1};
-    if (::pipe(exec_error) < 0) return error("Cannot create terminal launch pipe").error();
-    ::fcntl(exec_error[0], F_SETFD, FD_CLOEXEC);
-    ::fcntl(exec_error[1], F_SETFD, FD_CLOEXEC);
+    if (::pipe2(exec_error, O_CLOEXEC) < 0) return error("Cannot create terminal launch pipe").error();
     winsize size{};
     size.ws_row = static_cast<unsigned short>(rows);
     size.ws_col = static_cast<unsigned short>(columns);
@@ -146,12 +211,29 @@ Result<std::unique_ptr<Pty>> Pty::start(const ProcessOptions& options, int rows,
         for (int const signal :
              {SIGINT, SIGQUIT, SIGTERM, SIGHUP, SIGPIPE, SIGTSTP, SIGTTIN, SIGTTOU})
             ::sigaction(signal, &defaults, nullptr);
-#ifdef SYS_close_range
+#ifdef __FreeBSD__
+        // Supervisor сам не делает exec: чужие fd нужно закрыть, а не только
+        // пометить CLOEXEC. Единственное исключение — канал ошибки запуска shell.
+        const auto error_fd = static_cast<unsigned>(exec_error[1]);
+        const bool lower_closed = error_fd <= 3U || ::close_range(3U, error_fd - 1U, 0) == 0;
+        const bool upper_closed = ::close_range(error_fd + 1U, ~0U, 0) == 0;
+        if (!lower_closed || !upper_closed) {
+            for (int fd = 3; fd < descriptor_limit; ++fd)
+                if (fd != exec_error[1]) ::close(fd);
+        }
+#elif defined(SYS_close_range)
         if (::syscall(SYS_close_range, 3U, ~0U, 4U) < 0)  // CLOSE_RANGE_CLOEXEC
-#endif
             for (int fd = 3; fd < descriptor_limit; ++fd) ::fcntl(fd, F_SETFD, FD_CLOEXEC);
-        if (!has_directory || ::chdir(directory_data) == 0)
+#else
+        for (int fd = 3; fd < descriptor_limit; ++fd) ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+#endif
+        if (!has_directory || ::chdir(directory_data) == 0) {
+#ifdef __FreeBSD__
+            terminal_child(program_data, argument_data, environment_data, exec_error[1], empty);
+#else
             ::execve(program_data, argument_data, environment_data);
+#endif
+        }
         const int code = errno;
         const auto count = ::write(exec_error[1], &code, sizeof code);
         (void)count;
@@ -221,6 +303,11 @@ Status Pty::resize(int rows, int columns) {
 void Pty::terminate() {
     if (impl_->pid <= 0 || impl_->terminated) return;
     impl_->terminated = true;
+#ifdef __FreeBSD__
+    // pid supervisor удерживается через WNOWAIT. Он завершит собственное дерево
+    // через PROC_REAP_KILL, включая фоновые группы и потомков с новой сессией.
+    ::kill(impl_->pid, SIGTERM);
+#else
     const pid_t foreground = ::tcgetpgrp(impl_->master);
     bool pidfds = false;
 #if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
@@ -250,6 +337,7 @@ void Pty::terminate() {
         ::kill(-foreground, SIGKILL);
     ::kill(-impl_->pid, SIGHUP);
     ::kill(-impl_->pid, SIGKILL);
+#endif
 }
 int Pty::wait() {
     siginfo_t information{};

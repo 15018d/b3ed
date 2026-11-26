@@ -11,6 +11,7 @@ unset WAYLAND_DISPLAY
 export SDL_VIDEO_DRIVER=x11
 B3ED=${1:-build/debug/src/app/b3ed}
 HERE=$(cd "$(dirname "$0")" && pwd)
+export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
 WORK=$(mktemp -d)
 LIVE_PID=''
 LOG=''
@@ -158,12 +159,8 @@ check() {
             python3 - "$LIVE_PID" <<'PY'
 from pathlib import Path
 import sys,time
-root=Path('/proc')/sys.argv[1]
-children=(root/'task'/sys.argv[1]/'children').read_text().split()
-def ticks(pid):
-    fields=(Path('/proc')/pid/'stat').read_text().rsplit(')',1)[1].split()
-    return int(fields[11])+int(fields[12])
-pids=[sys.argv[1],*children];before=sum(map(ticks,pids))
+from process_state import children,ticks
+pids=[int(sys.argv[1]),*children(sys.argv[1])];before=sum(map(ticks,pids))
 time.sleep(0.8)
 assert sum(map(ticks,pids))-before<=4,'Waiting tasks busy-loop in editor or host'
 PY

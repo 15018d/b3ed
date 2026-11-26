@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The b3ed Authors
-// Только Linux-тесты: отказ/зависание настоящего getaddrinfo в HTTP-помощнике.
+// Тесты Linux/FreeBSD: отказ/зависание настоящего getaddrinfo в HTTP-помощнике.
 #include <netdb.h>
 #include <dlfcn.h>
 #include <fcntl.h>

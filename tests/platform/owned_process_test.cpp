@@ -8,18 +8,14 @@
 #include "platform/owned_process.hpp"
 #include "platform/fs.hpp"
 #include "tests/temp_dir.hpp"
+#include "tests/process_state.hpp"
 
 using namespace b3ed;
 using namespace b3ed::platform;
 using namespace std::chrono_literals;
 
 namespace {
-bool running(int pid) {
-    std::ifstream status("/proc/" + std::to_string(pid) + "/stat");
-    std::string line; std::getline(status, line);
-    const auto end = line.rfind(')');
-    return end != std::string::npos && end + 2 < line.size() && line[end + 2] != 'Z';
-}
+
 bool wait_until(const std::function<bool()>& ready) {
     const auto deadline = std::chrono::steady_clock::now() + 5s;
     while (std::chrono::steady_clock::now() < deadline) {
@@ -89,7 +85,7 @@ TEST_CASE("owned process: timeout kills a descendant that has already closed its
         {}, std::chrono::steady_clock::now() + 1s, 0);
     REQUIRE_FALSE(result); CHECK(result.error().code == kErrorProcessTimeout);
     int child = 0; std::ifstream(marker) >> child; REQUIRE(child > 0);
-    CHECK(wait_until([&] { return !running(child); }));
+    CHECK(wait_until([&] { return !test::process_running(child); }));
 }
 
 TEST_CASE("owned process: normal leader exit also removes background descendants and inherited pipes") {
@@ -102,7 +98,7 @@ TEST_CASE("owned process: normal leader exit also removes background descendants
             close_stdio ? "sleep 30 </dev/null >/dev/null 2>&1 & printf %s $! > \"$1\"" : "sleep 30 & printf %s $! > \"$1\"", "sh", fs::to_utf8(marker)}}, {}, before + 5s, 0);
         REQUIRE(result); CHECK(result->exit_code == 0); CHECK(std::chrono::steady_clock::now() - before < 2s);
         int child = 0; std::ifstream(marker) >> child; REQUIRE(child > 0);
-        CHECK(wait_until([&] { return !running(child); }));
+        CHECK(wait_until([&] { return !test::process_running(child); }));
     }
 }
 
@@ -134,7 +130,7 @@ TEST_CASE("owned process: cancellation sends kill even while its supervising wor
     }));
     control->cancel();
     // Работник всё ещё заблокирован в проверке; завершение не зависит от его poll.
-    CHECK(checks.load() == 3); CHECK(wait_until([&] { return !running(child); }));
+    CHECK(checks.load() == 3); CHECK(wait_until([&] { return !test::process_running(child); }));
     { const std::scoped_lock lock(mutex); released = true; condition.notify_all(); }
     worker.join(); REQUIRE(result); REQUIRE_FALSE(*result); CHECK(result->error().code == kErrorCancelled);
 }

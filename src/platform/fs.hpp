@@ -57,7 +57,8 @@ public:
     Status write(std::string_view data);
     Status commit();
     // Проверка после flush/close, непосредственно перед публикацией. create_only
-    // публикует без перезаписи; иначе цель обязана существовать. published остаётся
+    // публикует без перезаписи; иначе существование цели проверяется перед заменой (границы POSIX fallback
+    // на FreeBSD — docs/FREEBSD.md). published остаётся
     // true и при ошибке синхронизации каталога после успешной публикации.
     // kErrorPublicationUnknown требует отдельной проверки цели/backup.
     Status commit_checked(bool create_only, const std::function<Status()>& check, bool& published);
@@ -92,7 +93,7 @@ WriteOutcome write_file_checked(const std::filesystem::path& path, std::string_v
 // nullopt, если ни одна из переменных окружения не задана.
 std::optional<std::filesystem::path> config_dir();
 // Каталог состояния b3ed — то, что не настройки, но должно пережить перезапуск
-// (сессия, несохранённые правки; не создаётся): Linux — $XDG_STATE_HOME/b3ed или
+// (сессия, несохранённые правки; не создаётся): Linux/FreeBSD — $XDG_STATE_HOME/b3ed или
 // ~/.local/state/b3ed. nullopt — переменные не заданы.
 std::optional<std::filesystem::path> state_dir();
 // Домашний каталог пользователя ("~" в путях).
@@ -113,9 +114,9 @@ inline constexpr int kErrorExists = -2;
 // Создать пустой файл; уже есть — ошибка kErrorExists (O_EXCL / CREATE_NEW — без гонки).
 Status create_new_file(const std::filesystem::path& path);
 // Переименовать или переместить файл/каталог, не перезаписывая: цель есть — ошибка
-// kErrorExists (Linux — атомарно, renameat2(RENAME_NOREPLACE)).
+// kErrorExists (с renameat2 — атомарно; POSIX fallback — проверка перед rename).
 Status rename_no_replace(const std::filesystem::path& from, const std::filesystem::path& to);
-// Переместить в корзину: Linux — по спецификации freedesktop (корзина в $XDG_DATA_HOME или
+// Переместить в корзину: Linux/FreeBSD — по спецификации freedesktop (корзина в $XDG_DATA_HOME или
 // $раздел/.Trash-$uid для файлов на другом разделе; восстанавливается из файлового
 // менеджера). Ошибка — файл не тронут.
 Status move_to_trash(const std::filesystem::path& path);

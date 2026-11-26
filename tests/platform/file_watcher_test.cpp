@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "platform/file_watcher.hpp"
+#include "platform/fs.hpp"
 #include "tests/temp_dir.hpp"
 
 using namespace b3ed;
@@ -60,10 +61,7 @@ bool has(const std::vector<platform::FileChange>& changes, Kind kind, const std:
 TEST_CASE("file watcher: create, write, delete in a watched directory") {
     Waiter waiter;
     platform::FileWatcher w([&] { waiter.notify(); });
-    if (!w.available()) {
-        MESSAGE("no file watcher on this platform — skipping");
-        return;
-    }
+    REQUIRE(w.available());
     test::TempDir dir;
     REQUIRE(w.watch(dir.path()));
     REQUIRE(w.watch(dir.path()));  // повторно — без дублей
@@ -90,4 +88,37 @@ TEST_CASE("file watcher: create, write, delete in a watched directory") {
     std::ofstream(dir.path() / "c.txt") << "1";
     std::this_thread::sleep_for(200ms);
     CHECK(w.take_changes().empty());  // больше не следим
+}
+
+TEST_CASE("file watcher: existing files remain observable after atomic replacement") {
+    const test::TempDir dir;
+    const auto file = dir.path() / "file.txt";
+    std::ofstream(file) << "old";
+    Waiter waiter;
+    platform::FileWatcher watcher([&] { waiter.notify(); });
+    REQUIRE(watcher.available());
+    REQUIRE(watcher.watch(dir.path()));
+    std::ofstream(file) << "new";
+    REQUIRE(has(collect(watcher, waiter, Kind::kModified, "file.txt"), Kind::kModified, "file.txt"));
+    REQUIRE(fs::write_file_atomic(file, "replacement"));
+    REQUIRE(has(collect(watcher, waiter, Kind::kCreated, "file.txt"), Kind::kCreated, "file.txt"));
+    std::ofstream(file, std::ios::app) << "!";
+    CHECK(has(collect(watcher, waiter, Kind::kModified, "file.txt"), Kind::kModified, "file.txt"));
+}
+
+TEST_CASE("file watcher: renaming a watched directory reports its disappearance") {
+    const test::TempDir root;
+    const auto dir = root.path() / "watched";
+    std::filesystem::create_directory(dir);
+    Waiter waiter;
+    platform::FileWatcher watcher([&] { waiter.notify(); });
+    REQUIRE(watcher.available());
+    REQUIRE(watcher.watch(dir));
+    std::filesystem::rename(dir, root.path() / "moved");
+    const auto changes = collect(watcher, waiter, Kind::kDeleted, "watched");
+    REQUIRE(has(changes, Kind::kDeleted, "watched"));
+    for (const auto& change : changes)
+        if (change.name == "watched") CHECK(change.dir == root.path());
+    watcher.unwatch(dir);
+    CHECK(watcher.watched().empty());
 }

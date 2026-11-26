@@ -7,6 +7,7 @@ B3ED_E2E_AUTOSAVE_LOAD=1: редактор и два конкурирующих 
 """
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import statistics
@@ -38,7 +39,15 @@ def wait_for(predicate):
 load = []
 try:
     if os.environ.get("B3ED_E2E_AUTOSAVE_LOAD") == "1":
-        os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
+        if sys.platform.startswith("freebsd"):
+            # cpuset базовой системы меняет affinity процесса; потомки наследуют её.
+            mask = subprocess.check_output(["cpuset", "-g", "-p", str(os.getpid())], text=True)
+            first = re.search(r"mask:\s*(\d+)", mask)
+            if not first:
+                raise RuntimeError("Cannot read the current CPU affinity: " + mask)
+            subprocess.run(["cpuset", "-l", first[1], "-p", str(os.getpid())], check=True)
+        else:
+            os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
         load = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(2)]
     with tempfile.TemporaryDirectory(prefix="b3ed-auto-save-") as temporary:
         root = Path(temporary)

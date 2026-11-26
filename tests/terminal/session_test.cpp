@@ -5,9 +5,12 @@
 #include <doctest/doctest.h>
 
 #include <chrono>
+#include <fstream>
 #include <thread>
 
 #include "tests/temp_dir.hpp"
+#include "tests/process_state.hpp"
+#include "platform/fs.hpp"
 using namespace b3ed;
 using namespace b3ed::terminal;
 namespace {
@@ -105,6 +108,54 @@ TEST_CASE("terminal session: oversized paste is rejected as a whole") {
     session.close();
     wait(session, [](const Snapshot& snapshot) { return snapshot.state == State::Exited; });
 }
+TEST_CASE("terminal session: close removes background processes with closed standard streams") {
+    const test::TempDir dir;
+    const auto marker = dir.path() / "child";
+    Session session({.argv = {"python3", "-c",
+        "import subprocess,sys,time;p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'],"
+        "stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL);"
+        "open(sys.argv[1],'w').write(str(p.pid));print('READY',flush=True);time.sleep(60)", marker.string(),},},
+        10, 80, 100, [] {});
+    wait(session, [](const Snapshot& snapshot) { return text(snapshot).find("READY") != std::string::npos; });
+    int child = 0;
+    std::ifstream(marker) >> child;
+    REQUIRE(child > 0);
+    REQUIRE(test::process_running(child));
+    session.close();
+    wait(session, [](const Snapshot& snapshot) { return snapshot.state == State::Exited; });
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (test::process_running(child) && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    CHECK_FALSE(test::process_running(child));
+}
+TEST_CASE("terminal session: running terminal does not retain an editor file lock") {
+    const test::TempDir dir;
+    const auto path = dir.path() / "editor.lock";
+    auto acquired = fs::FileLock::try_lock(path);
+    REQUIRE(acquired);
+    std::optional<fs::FileLock> lock{std::move(*acquired)};
+    Session session({.argv = {"/bin/sh", "-c", "printf READY; sleep 60"}}, 10, 80, 100, [] {});
+    wait(session, [](const Snapshot& snapshot) { return text(snapshot).find("READY") != std::string::npos; });
+    lock.reset();
+    CHECK(fs::FileLock::try_lock(path));
+    session.close();
+    wait(session, [](const Snapshot& snapshot) { return snapshot.state == State::Exited; });
+}
+#ifdef __FreeBSD__
+TEST_CASE("terminal session: shell exit removes a descendant that created a new session") {
+    const test::TempDir dir;
+    const auto marker = dir.path() / "detached";
+    Session session({.argv = {"python3", "-c",
+        "import subprocess,sys;p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'],"
+        "start_new_session=True,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL);"
+        "open(sys.argv[1],'w').write(str(p.pid))", marker.string(),},}, 10, 80, 100, [] {});
+    wait(session, [](const Snapshot& snapshot) { return snapshot.state == State::Exited; });
+    int child = 0;
+    std::ifstream(marker) >> child;
+    REQUIRE(child > 0);
+    CHECK_FALSE(test::process_running(child));
+}
+#endif
 TEST_CASE("terminal session: launch errors preserve the caller and early close is safe") {
     Session failed({.argv = {"/bin/sh"}, .cwd = "/b3ed-no-such-directory"}, 10, 80, 100, [] {});
     wait(failed, [](const Snapshot& snapshot) { return snapshot.state == State::Failed; });

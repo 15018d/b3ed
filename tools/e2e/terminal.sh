@@ -11,6 +11,7 @@ unset WAYLAND_DISPLAY
 export SDL_VIDEO_DRIVER=x11
 B3ED=${1:-build/debug/src/app/b3ed}
 HERE=$(cd "$(dirname "$0")" && pwd)
+export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
 WORK=$(mktemp -d)
 LIVE_PID=''
 cleanup() {
@@ -44,9 +45,9 @@ check() {
     printf '%s' "$initial" > "$dir/sub/a.txt"
     printf "unset PROMPT_COMMAND\nPS1=''\nstty -echo\nbind 'set enable-bracketed-paste on'\n" > "$dir/bashrc"
     python3 - "$dir" "$XDG_CONFIG_HOME/b3ed/settings.json" "$mode" <<'PY'
-import json, pathlib, sys
+import json, pathlib, shutil, sys
 root = pathlib.Path(sys.argv[1])
-shell = ['/bin/bash', '--noprofile', '--rcfile', str(root / 'bashrc'), '-i']
+shell = [shutil.which('bash'), '--noprofile', '--rcfile', str(root / 'bashrc'), '-i']
 if sys.argv[3] == 'missing':
     shell = ['b3ed-no-such-terminal-shell']
 settings = {'hot_exit': False, 'auto_complete': False, 'caret_blink': False, 'terminal_shell': shell}
@@ -72,11 +73,8 @@ PY_RESIZE
     if [[ "$mode" == idle ]]; then
         python3 - "$LIVE_PID" <<'PY'
 import pathlib, sys, time
-path = pathlib.Path('/proc') / sys.argv[1] / 'stat'
-def ticks():
-    fields = path.read_text().rsplit(')', 1)[1].split()
-    return int(fields[11]) + int(fields[12])
-a = ticks(); time.sleep(2); b = ticks()
+from process_state import ticks
+a = ticks(sys.argv[1]); time.sleep(2); b = ticks(sys.argv[1])
 assert b - a <= 2, f'Idle CPU increased by {b-a} ticks'
 PY
     fi
@@ -96,9 +94,8 @@ elif expected == 'size':
     rows, cols = map(int, actual.split()); assert rows >= 12 and cols >= 60, actual
 elif expected == 'pid':
     assert actual.strip().isdigit(), actual
-    proc = pathlib.Path('/proc') / actual.strip() / 'stat'
-    if proc.exists():
-        assert proc.read_text().rsplit(')', 1)[1].split()[0] == 'Z', 'Terminal left a running job'
+    from process_state import alive
+    assert not alive(actual.strip()), 'Terminal left a running job'
 else:
     assert actual == expected, f'Expected result {expected!r}, got {actual!r}'
 editor = pathlib.Path(sys.argv[4]).read_text()

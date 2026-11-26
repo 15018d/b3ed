@@ -40,7 +40,9 @@ cmake --install build/release --prefix "$HOME/.local"
 
 Состав локальных архивов, проверка сборки без сети и порядок обновления —
 [third_party/README.md](third_party/README.md). Системные заголовки и библиотеки
-Linux (X11/Wayland, OpenGL, fontconfig, OpenSSL) нужно установить заранее.
+Linux/FreeBSD (X11/Wayland, OpenGL, fontconfig, OpenSSL) нужно установить заранее.
+Порт FreeBSD и команды нативной проверки — [FREEBSD.md](docs/FREEBSD.md);
+проверка на машине автора ещё предстоит.
 
 ## Документация
 

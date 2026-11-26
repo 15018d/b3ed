@@ -56,7 +56,7 @@ foreach(_dir ${sdl3_SOURCE_DIR} ${freetype_SOURCE_DIR} ${harfbuzz_SOURCE_DIR})
   set_property(DIRECTORY ${_dir} PROPERTY EXCLUDE_FROM_ALL TRUE)
 endforeach()
 
-# ---------------------------------------------------------------- fontconfig (системная, Linux)
+# ---------------------------------------------------------------- fontconfig (системная, Linux/FreeBSD)
 # Поиск шрифтов по имени ("monospace") — так, как это делает остальной рабочий стол.
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)

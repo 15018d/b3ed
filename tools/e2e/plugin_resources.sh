@@ -11,6 +11,7 @@ unset WAYLAND_DISPLAY
 export SDL_VIDEO_DRIVER=x11
 B3ED=${1:-build/debug/src/app/b3ed}
 HERE=$(cd "$(dirname "$0")" && pwd)
+export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
 WORK=$(mktemp -d)
 LIVE_PID=''
 cleanup() {
@@ -81,7 +82,8 @@ PY
 no_hosts() {
     python3 - "$LIVE_PID" <<'PY'
 import pathlib,sys
-assert all(not (task/'children').read_text().strip() for task in pathlib.Path(f'/proc/{sys.argv[1]}/task').iterdir()), 'assets must not start hosts'
+from process_state import children
+assert not children(sys.argv[1]), 'assets must not start hosts'
 PY
 }
 start

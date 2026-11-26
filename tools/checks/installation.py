@@ -49,12 +49,16 @@ def run_gui(args, environment, directory, timeout=45):
     try:
         output, errors = process.communicate(timeout=timeout)
     except BaseException:
-        # При таймауте останавливаем и xvfb-run, и X-сервер с редактором.
+        # Даём переносимому Xvfb-launcher убрать отдельные группы потомков.
         try:
-            os.killpg(process.pid, signal.SIGKILL)
+            os.killpg(process.pid, signal.SIGTERM)
         except ProcessLookupError:
             pass
-        output, errors = process.communicate()
+        try:
+            output, errors = process.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            output, errors = process.communicate()
         print(output, errors, file=sys.stderr)
         raise
     if process.returncode:
@@ -183,7 +187,9 @@ def smoke_install(installation):
         screenshot = work / "installed.png"
         gui_env = dict(environment, SDL_VIDEO_DRIVER="x11")
         gui_env.pop("WAYLAND_DISPLAY", None)
-        result = run_gui(["xvfb-run", "-a", "-s", "-screen 0 1600x1000x24", executable,
+        xvfb = ["xvfb-run", "-a", "-s", "-screen 0 1600x1000x24"] if shutil.which("xvfb-run") else [
+            sys.executable, Path(__file__).resolve().with_name("xvfb.py")]
+        result = run_gui([*xvfb, executable,
                           "--no-session", document, "--screenshot", screenshot], gui_env, empty)
         assert "Sanitizer" not in result.stderr and "runtime error:" not in result.stderr, result.stderr
         pixels = screenshot.read_bytes()

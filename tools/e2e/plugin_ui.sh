@@ -11,6 +11,7 @@ unset WAYLAND_DISPLAY
 export SDL_VIDEO_DRIVER=x11
 B3ED=${1:-build/debug/src/app/b3ed}
 HERE=$(cd "$(dirname "$0")" && pwd)
+export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
 WORK=$(mktemp -d)
 LIVE_PID=''
 cleanup() {
@@ -130,12 +131,8 @@ keys ctrl+Home F6 sleep:0.8
 python3 - "$LIVE_PID" <<'PY'
 import pathlib,sys,time
 pid=int(sys.argv[1])
-def ticks(p):
-    fields=pathlib.Path(f'/proc/{p}/stat').read_text().split(') ',1)[1].split()
-    return int(fields[11])+int(fields[12])
-pids=[pid]
-for task in pathlib.Path(f'/proc/{pid}/task').iterdir():
-    pids.extend(map(int,(task/'children').read_text().split()))
+from process_state import children,ticks
+pids=[pid,*children(pid)]
 before={p:ticks(p) for p in pids}; time.sleep(1)
 delta=sum(ticks(p)-t for p,t in before.items())
 assert delta <= 4, f'quick pick idle CPU: {delta} ticks in 1s, pids={pids}'

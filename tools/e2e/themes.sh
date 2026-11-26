@@ -26,10 +26,10 @@ CFG="$XDG_CONFIG_HOME/b3ed"
 printf 'def demo():\n    return 42\n' > "$WORK/project/a.py"
 printf "unset PROMPT_COMMAND\nPS1=''\nstty -echo\n" > "$WORK/bashrc"
 python3 - "$CFG/settings.json" "$WORK/bashrc" <<'PY'
-import json, sys
+import json, shutil, sys
 with open(sys.argv[1], 'w') as f:
     json.dump({'color_theme': 'dark', 'caret_blink': False, 'lsp': False, 'hot_exit': False,
-               'file_dialogs': 'builtin', 'terminal_shell': ['/bin/bash', '--noprofile', '--rcfile', sys.argv[2], '-i']}, f)
+               'file_dialogs': 'builtin', 'terminal_shell': [shutil.which('bash'), '--noprofile', '--rcfile', sys.argv[2], '-i']}, f)
 PY
 cat > "$CFG/keybindings.json" <<'JSON'
 [{"keys":["f5"],"command":"app.reload_config"},

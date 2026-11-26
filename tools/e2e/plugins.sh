@@ -11,6 +11,7 @@ unset WAYLAND_DISPLAY
 export SDL_VIDEO_DRIVER=x11
 B3ED=${1:-build/debug/src/app/b3ed}
 HERE=$(cd "$(dirname "$0")" && pwd)
+export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
 WORK=$(mktemp -d)
 LIVE_PID=''
 cleanup() {
@@ -206,7 +207,8 @@ keys F5 sleep:0.7 ctrl+a F6 sleep:0.3 ctrl+s sleep:0.3
 check_file a.txt BEFORE-TYPED:reload:reload
 python3 - "$LIVE_PID" <<'PY'
 import pathlib,sys
-assert all(not (task/'children').read_text().strip() for task in pathlib.Path(f'/proc/{sys.argv[1]}/task').iterdir()), 'disabled plugins must release hosts'
+from process_state import children
+assert not children(sys.argv[1]), 'disabled plugins must release hosts'
 PY
 python3 - "$CFG/settings.json" <<'PY'
 import json,sys,pathlib
@@ -273,12 +275,8 @@ sleep 1
 python3 - "$LIVE_PID" <<'PY'
 import pathlib,sys,time
 pid=int(sys.argv[1])
-def ticks(p):
-    fields=pathlib.Path(f'/proc/{p}/stat').read_text().split(') ',1)[1].split()
-    return int(fields[11])+int(fields[12])
-pids=[pid]
-for task in pathlib.Path(f'/proc/{pid}/task').iterdir():
-    pids.extend(map(int,(task/'children').read_text().split()))
+from process_state import children,ticks
+pids=[pid,*children(pid)]
 before={p:ticks(p) for p in pids}; time.sleep(1)
 delta=sum(ticks(p)-t for p,t in before.items())
 assert delta <= 4, f'idle CPU: {delta} ticks in 1s, pids={pids}'
@@ -288,8 +286,8 @@ echo 'ok   plugins_idle'
 keys F10 sleep:0.2
 HOST_PIDS=$(python3 - "$LIVE_PID" <<'PY'
 import pathlib,sys
-for task in pathlib.Path(f'/proc/{sys.argv[1]}/task').iterdir():
-    print((task/'children').read_text().strip())
+from process_state import children
+print(*children(sys.argv[1]))
 PY
 )
 keys ctrl+q

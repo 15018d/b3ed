@@ -2,7 +2,12 @@
 add_library(b3ed_platform STATIC
   fs_common.cpp fs_posix.cpp checked_write.cpp
   background_process.cpp owned_process.cpp process_posix.cpp pty_posix.cpp
-  http.cpp file_watcher_inotify.cpp)
+  http.cpp)
+if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+  target_sources(b3ed_platform PRIVATE file_watcher_kqueue.cpp)
+else()
+  target_sources(b3ed_platform PRIVATE file_watcher_inotify.cpp)
+endif()
 target_link_libraries(b3ed_platform PRIVATE CURL::libcurl)
 find_library(B3ED_UTIL_LIBRARY util)
 if(B3ED_UTIL_LIBRARY)

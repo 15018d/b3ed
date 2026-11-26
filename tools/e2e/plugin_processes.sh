@@ -11,6 +11,7 @@ unset WAYLAND_DISPLAY
 export SDL_VIDEO_DRIVER=x11
 B3ED=${1:-build/debug/src/app/b3ed}
 HERE=$(cd "$(dirname "$0")" && pwd)
+export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
 WORK=$(mktemp -d)
 LIVE_PID=''
 LOG=''
@@ -146,9 +147,7 @@ import sys,time
 p=Path(sys.argv[1])
 if not p.exists():sys.exit(0)
 pids=p.read_text().split()
-def alive(pid):
-    try:return (Path('/proc')/pid/'stat').read_text().rsplit(')',1)[1].split()[0]!='Z'
-    except FileNotFoundError:return False
+from process_state import alive
 deadline=time.monotonic()+4
 while any(map(alive,pids)):
     assert time.monotonic()<deadline,'Owned child processes survived cancellation/exit'
@@ -223,15 +222,8 @@ check() {
                     python3 - "$LIVE_PID" <<'PY'
 from pathlib import Path
 import sys,time
-pid=sys.argv[1];root=Path('/proc')/pid
-children=set()
-for task in (root/'task').iterdir():
-    try:children.update((task/'children').read_text().split())
-    except FileNotFoundError:pass
-pids=[pid,*children]
-def ticks(pid):
-    fields=(Path('/proc')/pid/'stat').read_text().rsplit(')',1)[1].split()
-    return int(fields[11])+int(fields[12])
+from process_state import children,ticks
+pids=[int(sys.argv[1]),*children(sys.argv[1])]
 before=sum(map(ticks,pids));time.sleep(0.8)
 assert sum(map(ticks,pids))-before<=4,'Process wait busy-loops in editor or Lua host'
 PY

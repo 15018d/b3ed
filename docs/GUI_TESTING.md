@@ -1,5 +1,7 @@
 # Проверки GUI
 
+FreeBSD: пакеты, переносимый запуск Xvfb и нативная проверка — [FREEBSD.md](FREEBSD.md).
+
 ## X11
 
 ```bash

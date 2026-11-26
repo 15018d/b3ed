@@ -11,6 +11,7 @@ unset WAYLAND_DISPLAY
 export SDL_VIDEO_DRIVER=x11
 B3ED=${1:-build/debug/src/app/b3ed}
 HERE=$(cd "$(dirname "$0")" && pwd)
+export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
 WORK=$(mktemp -d)
 LIVE_PID=''
 cleanup() {
@@ -88,10 +89,9 @@ PY
 no_server() {
     python3 - "$LIVE_PID" "$HERE/language_server.py" <<'PY'
 import pathlib,sys
-for task in pathlib.Path(f'/proc/{sys.argv[1]}/task').iterdir():
-    for pid in (task/'children').read_text().split():
-        cmd=pathlib.Path(f'/proc/{pid}/cmdline')
-        assert not cmd.exists() or b'/lsp.jsonl' not in cmd.read_bytes(), 'removed server is still alive'
+from process_state import children,command
+for pid in children(sys.argv[1]):
+    assert '/lsp.jsonl' not in command(pid), 'removed server is still alive'
 PY
 }
 "$B3ED" --no-session "$WORK/project" "$WORK/project/a.demo" > "$WORK/editor.log" 2>&1 &
