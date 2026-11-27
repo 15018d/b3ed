@@ -427,6 +427,67 @@ TEST_CASE("fs: writing into a missing directory fails cleanly") {
     CHECK_FALSE(st.error().message.empty());
 }
 
+TEST_CASE("fs: ordinary saves preserve special targets and their symlinks") {
+    const test::TempDir dir;
+    const auto fifo = dir.path() / "pipe";
+    const auto link = dir.path() / "link";
+    REQUIRE(::mkfifo(fifo.c_str(), 0600) == 0);
+    stdfs::create_symlink(fifo.filename(), link);
+    for (const auto& path : {fifo, link}) {
+        const auto saved = fs::write_file_atomic(path, "must not replace the pipe");
+        CHECK_FALSE(saved);
+        struct stat info {};
+        REQUIRE(::lstat(fifo.c_str(), &info) == 0);
+        CHECK(S_ISFIFO(info.st_mode));
+        CHECK(stdfs::is_symlink(link));
+        CHECK(count_entries(dir.path()) == 2);
+    }
+}
+
+TEST_CASE("fs: ordinary save rechecks the target type before publication") {
+    const test::TempDir dir;
+    const auto path = dir.path() / "target";
+    const auto referent = dir.path() / "referent";
+    REQUIRE(fs::write_file_atomic(referent, "untouched"));
+    {
+        auto file = fs::AtomicFile::create(path);
+        REQUIRE(file);
+        REQUIRE(file->write("replacement"));
+        SUBCASE("a FIFO appeared") {
+            REQUIRE(::mkfifo(path.c_str(), 0600) == 0);
+        }
+        SUBCASE("a directory appeared") {
+            REQUIRE(stdfs::create_directory(path));
+        }
+        SUBCASE("a symlink appeared") {
+            stdfs::create_symlink(referent.filename(), path);
+        }
+        const auto before = stdfs::symlink_status(path).type();
+        const auto saved = file->commit();
+        CHECK_FALSE(saved);
+        CHECK(stdfs::symlink_status(path).type() == before);
+        CHECK(slurp(referent) == "untouched");
+    }
+    CHECK(count_entries(dir.path()) == 2);  // staging убран и после отказа commit
+}
+
+TEST_CASE("fs: ordinary save respects permissions changed during staging") {
+    if (::geteuid() == 0) return;
+    const test::TempDir dir;
+    const auto path = dir.path() / "target";
+    REQUIRE(fs::write_file_atomic(path, "original"));
+    {
+        auto file = fs::AtomicFile::create(path);
+        REQUIRE(file);
+        REQUIRE(file->write("replacement"));
+        stdfs::permissions(path, stdfs::perms::owner_read);
+        CHECK_FALSE(file->commit());
+        CHECK(slurp(path) == "original");
+        CHECK(stdfs::status(path).permissions() == stdfs::perms::owner_read);
+    }
+    CHECK(count_entries(dir.path()) == 1);
+}
+
 TEST_CASE("fs: permissions are preserved") {
     test::TempDir dir;
     const auto path = dir.path() / "script.sh";

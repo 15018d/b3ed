@@ -9,15 +9,29 @@
 #include "workspace/file_ops.hpp"
 
 namespace b3ed {
+namespace {
+
+std::optional<std::filesystem::path> resolved_path(const std::filesystem::path& path) {
+    std::error_code error;
+    const auto absolute = std::filesystem::absolute(path, error);
+    if (error) return std::nullopt;
+    auto resolved = std::filesystem::weakly_canonical(absolute, error);
+    if (error) return std::nullopt;
+    return resolved;
+}
+
+}  // namespace
 
 bool same_file(const std::filesystem::path& a, const std::filesystem::path& b) {
+    if (a == b) return true;
     std::error_code ec;
     if (std::filesystem::equivalent(a, b, ec)) return true;
     if (!ec) return false;  // оба существуют и различны
     // Хотя бы одного ещё нет на диске (новый файл): сравниваем нормализованные пути.
-    const auto na = std::filesystem::weakly_canonical(std::filesystem::absolute(a, ec), ec);
-    const auto nb = std::filesystem::weakly_canonical(std::filesystem::absolute(b, ec), ec);
-    return na == nb;
+    const auto na = resolved_path(a);
+    if (!na) return false;
+    const auto nb = resolved_path(b);
+    return nb && *na == *nb;
 }
 
 Result<Workspace::Opened> Workspace::open(const std::filesystem::path& path) {
@@ -46,6 +60,10 @@ void Workspace::set_file_verifier(std::shared_ptr<FileVerifier> verifier) {
 }
 
 Buffer* Workspace::find(const std::filesystem::path& path) const {
+    // Обычный запрос из UI уже содержит путь буфера. Сначала сравниваем имена
+    // всех буферов без I/O; stat/canonical нужны только для поиска по алиасу.
+    for (const auto& b : buffers_)
+        if (b->path() && *b->path() == path) return b.get();
     for (const auto& b : buffers_)
         if (b->path() && same_file(*b->path(), path)) return b.get();
     return nullptr;

@@ -191,6 +191,17 @@ Status Document::serialize(const Sink& sink, bool allow_lossy) const {
         if (auto st = sink(bom_bytes(encoding_)); !st) return st;
     }
 
+    // Частый формат уже совпадает с байтами дерева: не копируем каждый кусок
+    // через два промежуточных буфера. Невалидный UTF-8 сохраняется как прежде.
+    if (encoding_ == Encoding::Utf8 && line_ending_ == LineEnding::LF) {
+        Status result;
+        text_.for_each_chunk(0, text_.size(), [&](std::string_view chunk) {
+            result = sink(chunk);
+            return static_cast<bool>(result);
+        });
+        return result;
+    }
+
     Utf8Encoder encoder(encoding_);
     std::string converted;
     std::string encoded;

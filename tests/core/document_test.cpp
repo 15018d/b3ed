@@ -345,6 +345,30 @@ TEST_CASE("document: serialize streams large text and propagates sink errors") {
     CHECK(calls == 3);  // остановились на первой ошибке
 }
 
+TEST_CASE("document: UTF-8 LF serialization preserves fragmented raw bytes and sink errors") {
+    std::string bytes(8191, 'x');
+    bytes += "é🙂\n";
+    bytes.append("\0\xFF\r", 3);
+    Document doc = Document::from_bytes(std::move(bytes));
+    REQUIRE(doc.insert(5, "inserted"));
+    const std::string expected = doc.text().text();
+    CHECK(serialize(doc) == expected);
+    doc.set_encoding(Encoding::Utf8, true);
+    CHECK(serialize(doc) == "\xEF\xBB\xBF" + expected);
+    doc.set_encoding(Encoding::Utf8, false);
+    std::size_t accepted = 0;
+    int calls = 0;
+    const auto status = doc.serialize([&](std::string_view chunk) -> Status {
+        if (++calls == 2) return Error{28, "disk full"};
+        accepted += chunk.size();
+        return {};
+    });
+    REQUIRE_FALSE(status);
+    CHECK(status.error().code == 28);
+    CHECK(calls == 2);
+    CHECK(accepted < expected.size());
+}
+
 TEST_CASE("document: read-only rejects edits, undo and redo") {
     Document doc("abc", LineEnding::LF);
     REQUIRE(doc.insert(3, "d"));

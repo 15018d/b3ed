@@ -2,6 +2,7 @@
 // Copyright (C) 2026 The b3ed Authors
 
 #include <doctest/doctest.h>
+#include <sys/stat.h>
 
 #include <format>
 #include <fstream>
@@ -555,4 +556,63 @@ TEST_CASE("buffer: opening a symlink loop returns an error instead of an empty n
     const auto path = dir.path() / "loop.txt";
     std::filesystem::create_symlink(path.filename(), path);
     CHECK_FALSE(Buffer::open(path));
+}
+
+TEST_CASE("workspace: failed path resolution never aliases unrelated buffers") {
+    const test::TempDir dir;
+    const auto first = dir.path() / "first";
+    const auto second = dir.path() / "second";
+    REQUIRE(fs::write_file_atomic(first, "keep this document"));
+    Workspace workspace;
+    const auto opened = workspace.open(first);
+    REQUIRE(opened);
+    std::filesystem::remove(first);
+    std::filesystem::create_symlink(first.filename(), first);
+    std::filesystem::create_symlink(second.filename(), second);
+    CHECK_FALSE(same_file(first, second));
+    CHECK(workspace.find(first) == opened->buffer);
+    CHECK(workspace.find(second) == nullptr);
+    CHECK_FALSE(workspace.open(second));
+    CHECK(workspace.buffers().size() == 1);
+    CHECK(opened->buffer->document().text().text() == "keep this document");
+}
+
+TEST_CASE("buffer: failed save-as to a FIFO preserves dirty state and the untitled path") {
+    const test::TempDir dir;
+    const auto path = dir.path() / "pipe";
+    REQUIRE(::mkfifo(path.c_str(), 0600) == 0);
+    Buffer buffer(std::make_shared<Document>(), 1);
+    REQUIRE(buffer.document().insert(0, "unsaved changes"));
+    CHECK_FALSE(buffer.save_as(path));
+    CHECK_FALSE(buffer.path());
+    CHECK(buffer.is_modified());
+    CHECK(buffer.document().text().text() == "unsaved changes");
+    struct stat info {};
+    REQUIRE(::lstat(path.c_str(), &info) == 0);
+    CHECK(S_ISFIFO(info.st_mode));
+}
+
+TEST_CASE("workspace: exact path lookup preserves hard-link, symlink and new-file aliases") {
+    const test::TempDir dir;
+    const auto path = dir.path() / "first";
+    const auto hard = dir.path() / "hard";
+    const auto link = dir.path() / "link";
+    REQUIRE(fs::write_file_atomic(path, "source"));
+    std::filesystem::create_hard_link(path, hard);
+    std::filesystem::create_symlink(path.filename(), link);
+    Workspace workspace;
+    const auto first = workspace.open(path);
+    REQUIRE(first);
+    for (const auto& alias : {path, hard, link}) {
+        const auto opened = workspace.open(alias);
+        REQUIRE(opened);
+        CHECK_FALSE(opened->opened);
+        CHECK(opened->buffer == first->buffer);
+    }
+    const auto fresh = dir.path() / "new";
+    const auto opened = workspace.open(fresh);
+    REQUIRE(opened);
+    CHECK(same_file(fresh, dir.path() / "sub" / ".." / "new"));
+    CHECK(workspace.find(dir.path() / "." / "new") == opened->buffer);
+    CHECK(workspace.buffers().size() == 2);
 }

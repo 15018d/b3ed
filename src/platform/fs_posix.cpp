@@ -82,6 +82,20 @@ int fsync_dir(const stdfs::path& dir) noexcept {
     return err == EINVAL || err == ENOTSUP ? 0 : err;
 }
 
+// После разрешения исходных ссылок цель должна быть обычным файлом или
+// отсутствовать. Появившуюся позже ссылку не заменяем и повторно не разрешаем.
+Result<std::optional<struct stat>> inspect_write_target(const stdfs::path& path) {
+    struct stat info {};
+    if (::lstat(path.c_str(), &info) != 0) {
+        if (errno == ENOENT) return std::optional<struct stat>{};
+        return errno_error(errno, "cannot stat", path);
+    }
+    if (!S_ISREG(info.st_mode))
+        return Error{fs::kErrorNotRegular, std::format("Not a regular file: '{}'", to_utf8(path))};
+    if (::access(path.c_str(), W_OK) != 0) return errno_error(errno, "cannot write", path);
+    return std::optional<struct stat>{info};
+}
+
 }  // namespace
 
 std::string detail::file_revision_of(const struct stat& st) {
@@ -161,12 +175,9 @@ Result<AtomicFile> AtomicFile::create(const stdfs::path& target) {
     if (!resolved) return resolved.error();
     f.target_ = std::move(*resolved);
 
-    struct stat st {};
-    const bool have_original = ::stat(f.target_.c_str(), &st) == 0;
-    if (have_original) {
-        if (S_ISDIR(st.st_mode)) return errno_error(EISDIR, "cannot write", f.target_);
-        if (::access(f.target_.c_str(), W_OK) != 0) return errno_error(errno, "cannot write", f.target_);
-    }
+    const auto checked = inspect_write_target(f.target_);
+    if (!checked) return checked.error();
+    const auto& original = *checked;
 
     std::string tmpl =
         (f.target_.parent_path() / ("." + f.target_.filename().string() + ".b3ed-XXXXXX")).string();
@@ -177,16 +188,18 @@ Result<AtomicFile> AtomicFile::create(const stdfs::path& target) {
 
     // mkostemp создаёт файл с правами 0600 — выставляем права как у оригинала
     // или как у нового файла с учётом umask.
-    auto mode = static_cast<mode_t>(st.st_mode & 07777);
-    if (!have_original) {
+    mode_t mode = 0;
+    if (original) {
+        mode = static_cast<mode_t>(original->st_mode & 07777);
+    } else {
         const auto mask = current_umask();
         if (!mask) return mask.error();
         mode = static_cast<mode_t>(0666U & ~static_cast<unsigned>(*mask));
     }
     if (::fchmod(fd, mode) != 0) return errno_error(errno, "cannot set permissions on", f.temp_);
-    if (have_original && (st.st_uid != ::geteuid() || st.st_gid != ::getegid())) {
+    if (original && (original->st_uid != ::geteuid() || original->st_gid != ::getegid())) {
         // Сохранить владельца может только root/владелец группы; неудача не критична.
-        [[maybe_unused]] const int ignored = ::fchown(fd, st.st_uid, st.st_gid);
+        [[maybe_unused]] const int ignored = ::fchown(fd, original->st_uid, original->st_gid);
     }
     return f;
 }
@@ -239,6 +252,9 @@ Status AtomicFile::commit() {
     // Ошибки отложенной записи (NFS, квоты) могут всплыть только в close().
     if (const int err = close_fd(std::exchange(fd_, -1)); err != 0)
         return errno_error(err, "cannot close", temp_);
+    // flush может быть долгим: повторно проверяем тип и право записи у имени,
+    // которое заменит rename. Это проверка перед публикацией, а не POSIX CAS.
+    if (const auto checked = inspect_write_target(target_); !checked) return checked.error();
     if (::rename(temp_.c_str(), target_.c_str()) != 0) return errno_error(errno, "cannot replace", target_);
     temp_.clear();  // временного файла больше нет — он стал целевым
 
