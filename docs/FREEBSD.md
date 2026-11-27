@@ -76,6 +76,7 @@ ctest --test-dir build/freebsd-clang --output-on-failure
 | Дочерние программы и хосты | `posix_spawn`, `pipe2`, `addchdir_np`, `addclosefrom_np`; отмена собственной process group |
 | Терминал | `forkpty` из libutil; отдельный reaper завершает задания через `PROC_REAP_KILL` и собирает потомков, включая сменивших группу/сессию |
 | Настройки, сессии, корзина | Те же XDG-каталоги и freedesktop Trash, что на Linux |
+| Чтение файлов | Общий POSIX-код: проверка открытого fd, отмена по блокам 64 КиБ, ограничение роста; согласованный снимок документа с SHA-256 |
 | Окно, буфер обмена, ввод, диалоги | Встроенный SDL3 с системными X11/Wayland и OpenGL; встроенный диалог при недоступности системного |
 | Установка | GNUInstallDirs, `--prefix`, компоненты и `DESTDIR`; отдельный формат pkg пока не добавлен |
 
@@ -157,6 +158,29 @@ GUI-наборы: 33 сценария форматирования, 23 rename, 3
 он прошёл. Таймауты и бюджет запроса не менялись.
 Остаются отдельные проверки физического пула автора, графики, нативного Wayland, IME,
 clipboard/drag-and-drop рабочего стола, других версий ОС и архитектур.
+
+### Повторная проверка чтения файлов
+
+27 ноября 2026, после добавления согласованных снимков и отмены чтения:
+
+- Linux: все 801 тест в GCC 16.2.1 / Clang 23.1.5 ASan/UBSan, Release и TSan;
+  26 GUI-сценариев истории переходов и 6 сценариев диагностики поиска.
+- FreeBSD 14.4 amd64: все 804 теста GCC/Clang Release на UFS;
+  все 627 тестов Clang ASan/UBSan без GUI на UFS и ZFS.
+- ZFS: отдельно 85 тестов файловых операций, загрузки документов/буферов и I/O
+  плагинов. `statfs` подтвердил ZFS для временных каталогов.
+- FreeBSD TSan: на UFS и ZFS по 71 тесту чтения/сверки/поиска и по 5 тестов
+  наблюдателя; сообщений о гонках нет.
+- FreeBSD X11/Xvfb: 25 сценариев истории с тестовым LSP и 6 сценариев диагностики
+  поиска. Проверка с настоящим clangd пропущена: он не установлен в VM.
+
+Проверены отмена между блоками, sparse-файл 8 ГиБ без предварительного выделения
+всего буфера, FIFO/устройства, рост/усечение/подмена файла и запись с восстановленным
+`mtime`. SHA-256 исходных байтов проверяется и для UTF-16/BOM/CRLF.
+Нагруженный прогон выявил гонку в тесте наблюдателя: очередь видна раньше callback
+пробуждения. Тест теперь ожидает callback через условную переменную; полный GCC-прогон
+и ещё 30 повторов создания/записи/удаления прошли. Новых диагностик clang-tidy
+относительно исходной ревизии нет. Пул ZFS и его file-vdev удалены после проверки.
 
 ## Проверки на машине автора
 
@@ -257,6 +281,10 @@ GCC 14 для FreeBSD поставляет ASan/UBSan, но не TSan. Для о
   [cpuset(1)](https://man.freebsd.org/cgi/man.cgi?query=cpuset&sektion=1).
 - [rename(2), ветка stable/14](https://github.com/freebsd/freebsd-src/blob/stable/14/lib/libc/sys/rename.2)
   и [заголовки flags stable/15](https://github.com/freebsd/freebsd-src/blob/stable/15/sys/sys/fcntl.h).
+- Чтение обычных файлов: [open(2)](https://github.com/freebsd/freebsd-src/blob/releng/14.4/lib/libc/sys/open.2)
+  и [read(2)](https://github.com/freebsd/freebsd-src/blob/releng/14.4/lib/libc/sys/read.2)
+  из `releng/14.4`. `O_NONBLOCK` защищает открытие FIFO, но не отменяет текущий
+  дисковый вызов; `O_NOCTTY` оставлен для общего POSIX-кода (FreeBSD его игнорирует).
 - [Отложенные удаления UFS](https://github.com/freebsd/freebsd-src/blob/releng/14.4/sys/ufs/ffs/ffs_softdep.c)
   и [обновление времён inode](https://github.com/freebsd/freebsd-src/blob/releng/14.4/sys/ufs/ufs/ufs_vnops.c).
 - [X11](https://docs.freebsd.org/en/books/handbook/x11/) и

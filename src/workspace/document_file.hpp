@@ -6,6 +6,7 @@
 // системой (platform). Сохранение атомарное — см. platform/fs.hpp.
 
 #include <filesystem>
+#include <functional>
 
 #include "core/document.hpp"
 #include "core/result.hpp"
@@ -16,11 +17,13 @@ struct LoadedDocument {
     Document document;
     LoadInfo info;
     std::string digest;
+    std::string revision;
 };
 
 // fallback — стиль переводов строк, если в файле их нет.
 Result<LoadedDocument> load_document(const std::filesystem::path& path,
-                                     LineEnding fallback = native_line_ending());
+                                     LineEnding fallback = native_line_ending(),
+                                     const std::function<bool()>& cancelled = {});
 
 struct SaveOptions {
     // Разрешить замену невыразимых в кодировке байт на U+FFFD (иначе — ошибка).

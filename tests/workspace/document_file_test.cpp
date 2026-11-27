@@ -4,11 +4,14 @@
 #include <doctest/doctest.h>
 
 #include <filesystem>
+#include <cerrno>
 #include <fstream>
 #include <sstream>
 #include <string>
 
 #include "tests/temp_dir.hpp"
+#include "platform/content_digest.hpp"
+#include "platform/fs.hpp"
 #include "workspace/document_file.hpp"
 
 using namespace b3ed;
@@ -93,4 +96,33 @@ TEST_CASE("document_file: missing file") {
     auto r = load_document(dir.path() / "nope.txt");
     REQUIRE_FALSE(r);
     CHECK(r.error().message.find("nope.txt") != std::string::npos);
+}
+
+TEST_CASE("document_file: loading preserves the raw digest and revision before decoding") {
+    const test::TempDir dir;
+    const auto path = dir.path() / "utf16.txt";
+    const std::string bytes("\xFF\xFE" "a\0\r\0\n\0", 8);
+    put(path, bytes);
+    const auto loaded = load_document(path);
+    REQUIRE(loaded);
+    CHECK(loaded->document.text().text() == "a\n");
+    CHECK(loaded->document.encoding() == Encoding::Utf16LE);
+    REQUIRE(fs::content_digest(bytes));
+    CHECK(loaded->digest == *fs::content_digest(bytes));
+    REQUIRE(fs::file_revision(path));
+    CHECK(loaded->revision == *fs::file_revision(path));
+}
+
+TEST_CASE("document_file: cancellation discards a partially read document") {
+    const test::TempDir dir;
+    const auto path = dir.path() / "cancel.txt";
+    put(path, std::string((3 * 65536) + 7, 'a'));
+    int checkpoints = 0;
+    const auto loaded = load_document(path, LineEnding::LF,
+                                       [&] { return ++checkpoints >= 3; });
+    REQUIRE_FALSE(loaded);
+    CHECK(loaded.error().code == ECANCELED);
+    const auto retry = load_document(path);
+    REQUIRE(retry);
+    CHECK(retry->document.text().size() == (3 * 65536) + 7);
 }

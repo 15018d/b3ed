@@ -34,13 +34,27 @@ std::string to_utf8(const std::filesystem::path& p);
 // Путь из UTF-8 (имена от платформы: перетаскивание файлов, диалоги).
 std::filesystem::path from_utf8(std::string_view utf8);
 
-// Читает файл целиком. Каталог или отсутствующий файл — ошибка.
+// Читает обычный файл целиком. FIFO, устройства и каталоги — ошибка.
 Result<std::string> read_file(const std::filesystem::path& path);
 // Ограниченное чтение обычного файла через проверенный открытый дескриптор.
 // Содержимое не декодируется; рост файла также ограничен. Ссылки разрешаются ОС.
 inline constexpr int kErrorTooLarge = -5;
 inline constexpr int kErrorNotRegular = -6;
-Result<std::string> read_file_bounded(const std::filesystem::path& path, std::size_t limit);
+// Отмена проверяется до открытия и между блоками; текущий системный вызов не прерывается.
+Result<std::string> read_file_bounded(const std::filesystem::path& path, std::size_t limit,
+                                      const std::function<bool()>& cancelled = {});
+
+struct FileSnapshot {
+    std::string bytes;
+    std::string revision;
+    std::string digest;
+};
+// Согласованное чтение документа: объём ограничен размером открытого файла,
+// метаданные fd и путь проверяются после чтения. Рост/усечение/подмена — конфликт.
+// SHA-256 вычисляется по тем же блокам, без второго прохода по исходным байтам.
+// Виртуальные файлы с недостоверным st_size читаются через read_file_bounded.
+Result<FileSnapshot> read_file_snapshot(const std::filesystem::path& path,
+                                         const std::function<bool()>& cancelled = {});
 
 // Временный файл, который при commit() атомарно подменяет целевой.
 // Если commit() не вызван (или не удался), деструктор удаляет временный файл.

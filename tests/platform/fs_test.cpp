@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include <filesystem>
+#include <cerrno>
 #include <fstream>
 #include <random>
 #include <sstream>
@@ -117,18 +118,28 @@ TEST_CASE("fs: checked replacement requires exact existing contents and cleans t
 
 TEST_CASE("fs: cancellation at each write stage preserves the original and removes staging files") {
     for (const bool replace : {false, true}) {
-        for (int stop_at = 1; stop_at <= 5; ++stop_at) {
+        bool completed = false;
+        // Число проверок зависит и от чтения, и от повторной сверки ctime на UFS.
+        // До первого успешного запуска отменяем по очереди каждую достигнутую точку.
+        for (int stop_at = 1; stop_at <= 64 && !completed; ++stop_at) {
             CAPTURE(replace); CAPTURE(stop_at);
             test::TempDir dir;
             const auto path = dir.path() / "cancel.txt";
             if (replace) { std::ofstream(path) << "original"; }
             int checks = 0;
             const auto result = fs::write_file_checked(path, std::string(65537, 'x'),
-                replace ? std::optional<std::string>{"original"} : std::nullopt, [&] { return ++checks == stop_at; });
+                replace ? std::optional<std::string>{"original"} : std::nullopt, [&] { return ++checks >= stop_at; });
+            if (!result.error) {
+                CHECK(result.published);
+                CHECK(checks < stop_at);
+                completed = true;
+                continue;
+            }
             REQUIRE(result.error); CHECK(result.error->code == fs::kErrorWriteCancelled); CHECK_FALSE(result.published);
             CHECK(count_entries(dir.path()) == (replace ? 1 : 0));
             if (replace) CHECK(*fs::read_file(path) == "original");
         }
+        CHECK(completed);
     }
 }
 
@@ -275,6 +286,110 @@ TEST_CASE("fs: read_file") {
     r = fs::read_file(path);
     REQUIRE(r);
     CHECK(r->empty());
+}
+
+TEST_CASE("fs: file snapshots bind binary bytes, revision and digest to one stable read") {
+    const test::TempDir dir;
+    const auto path = dir.path() / "snapshot";
+    const auto link = dir.path() / "link";
+    std::string bytes((3 * 65536) + 7, '\0');
+    std::mt19937 rng(7);
+    for (char& c : bytes) c = static_cast<char>(rng());
+    REQUIRE(fs::write_file_atomic(path, bytes));
+    std::filesystem::create_symlink(path, link);
+    const auto snapshot = fs::read_file_snapshot(link);
+    REQUIRE(snapshot);
+    CHECK(snapshot->bytes == bytes);
+    REQUIRE(fs::file_revision(path));
+    CHECK(snapshot->revision == *fs::file_revision(path));
+    REQUIRE(fs::content_digest(bytes));
+    CHECK(snapshot->digest == *fs::content_digest(bytes));
+    REQUIRE(fs::write_file_atomic(path, ""));
+    const auto empty = fs::read_file_snapshot(path);
+    REQUIRE(empty);
+    CHECK(empty->bytes.empty());
+    CHECK(empty->digest == *fs::content_digest(""));
+}
+
+TEST_CASE("fs: ordinary reads and snapshots reject FIFO and devices without a producer") {
+    const test::TempDir dir;
+    const auto pipe = dir.path() / "pipe";
+    REQUIRE(::mkfifo(pipe.c_str(), 0600) == 0);
+    for (const auto& path : {pipe, std::filesystem::path("/dev/zero"), dir.path()}) {
+        const auto plain = fs::read_file(path);
+        REQUIRE_FALSE(plain);
+        CHECK(plain.error().code == fs::kErrorNotRegular);
+        const auto snapshot = fs::read_file_snapshot(path);
+        REQUIRE_FALSE(snapshot);
+        CHECK(snapshot.error().code == fs::kErrorNotRegular);
+    }
+}
+
+TEST_CASE("fs: snapshots reject changes during reading including restored mtime") {
+    const test::TempDir dir;
+    const auto path = dir.path() / "unstable";
+    const std::string bytes((3 * 65536) + 7, 'a');
+    REQUIRE(fs::write_file_atomic(path, bytes));
+    const auto time = std::filesystem::last_write_time(path);
+    int checkpoints = 0;
+    const auto snapshot = fs::read_file_snapshot(path, [&] {
+        if (++checkpoints != 3) return false;  // открытый fd уже прочитан частично
+        SUBCASE("growth") {
+            std::ofstream(path, std::ios::app) << std::string(65536, 'b');
+        }
+        SUBCASE("truncation") {
+            std::filesystem::resize_file(path, 1);
+        }
+        SUBCASE("atomic replacement") {
+            REQUIRE(fs::write_file_atomic(path, bytes));
+        }
+        SUBCASE("in-place write with restored mtime") {
+            std::ofstream(path, std::ios::binary) << std::string(bytes.size(), 'b');
+            std::filesystem::last_write_time(path, time);
+        }
+        return false;
+    });
+    REQUIRE_FALSE(snapshot);
+    CHECK(snapshot.error().code == fs::kErrorConflict);
+}
+
+TEST_CASE("fs: reads cancel before opening and between chunks without reserving sparse size") {
+    const test::TempDir dir;
+    const auto path = dir.path() / "sparse";
+    const auto missing = fs::read_file_snapshot(path, [] { return true; });
+    REQUIRE_FALSE(missing);
+    CHECK(missing.error().code == ECANCELED);
+    REQUIRE(fs::write_file_atomic(path, ""));
+    // 8 GiB не выделяются ни на диске, ни в памяти загрузчика.
+    std::filesystem::resize_file(path, std::uintmax_t{8} * 1024 * 1024 * 1024);
+    int checkpoints = 0;
+    const auto snapshot = fs::read_file_snapshot(path, [&] { return ++checkpoints >= 3; });
+    REQUIRE_FALSE(snapshot);
+    CHECK(snapshot.error().code == ECANCELED);
+    checkpoints = 0;
+    const auto bounded = fs::read_file_bounded(path, std::string{}.max_size(),
+                                               [&] { return ++checkpoints >= 3; });
+    REQUIRE_FALSE(bounded);
+    CHECK(bounded.error().code == ECANCELED);
+    const auto cancelled = fs::read_file_bounded(path, 0, [] { return true; });
+    REQUIRE_FALSE(cancelled);
+    CHECK(cancelled.error().code == ECANCELED);
+}
+
+TEST_CASE("fs: checked writes cancel while reading expected bytes without publication") {
+    const test::TempDir dir;
+    const auto path = dir.path() / "unchanged";
+    const std::string bytes((3 * 65536) + 7, 'a');
+    REQUIRE(fs::write_file_atomic(path, bytes));
+    int checkpoints = 0;
+    const auto result = fs::write_file_checked(path, "replacement", bytes,
+                                               [&] { return ++checkpoints >= 4; });
+    REQUIRE(result.error);
+    CHECK(result.error->code == fs::kErrorWriteCancelled);
+    CHECK_FALSE(result.published);
+    REQUIRE(fs::read_file(path));
+    CHECK(*fs::read_file(path) == bytes);
+    CHECK(std::distance(std::filesystem::directory_iterator(dir.path()), {}) == 1);
 }
 
 TEST_CASE("fs: atomic write creates and replaces") {

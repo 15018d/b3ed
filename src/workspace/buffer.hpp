@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -33,7 +34,8 @@ public:
     // Файл: doc — загруженное содержимое (пустой документ для ещё не существующего файла).
     Buffer(std::shared_ptr<Document> doc, const std::filesystem::path& path);
     // Открыть файл с диска; несуществующий — пустой буфер, файл создастся при сохранении.
-    static Result<std::unique_ptr<Buffer>> open(const std::filesystem::path& path);
+    static Result<std::unique_ptr<Buffer>> open(const std::filesystem::path& path,
+                                                const std::function<bool()>& cancelled = {});
 
     Buffer(const Buffer&) = delete;
     Buffer& operator=(const Buffer&) = delete;

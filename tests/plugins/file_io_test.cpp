@@ -352,9 +352,15 @@ TEST_CASE("plugin file IO: cancelling a writer after staging removes its tempora
     auto gate = std::make_shared<WriteGate>(); ReleaseWriteGate release{gate};
     auto wakes = std::make_shared<std::atomic<int>>(0);
     const auto request = parse_write_request(write_options(path, "new", "original"), true); REQUIRE(request);
-    auto calls = std::make_shared<int>(0);
-    auto writer = FileWrite::start(*request, [wakes] { ++*wakes; }, [gate, calls] {
-        if (++*calls == 4) gate->wait();
+    auto writer = FileWrite::start(*request, [wakes] { ++*wakes; }, [gate, path, size = request->text.size()] {
+        // Ждём записанный staging-файл, а не определённое число проверок отмены:
+        // чтение исходника тоже проверяет отмену между своими блоками.
+        for (const auto& entry : std::filesystem::directory_iterator(path.parent_path())) {
+            if (entry.path() != path && entry.is_regular_file() && entry.file_size() == size) {
+                gate->wait();
+                break;
+            }
+        }
         return false;
     }); REQUIRE(writer);
     REQUIRE(wait_until([&] { return gate->entered.load() == 1; }));

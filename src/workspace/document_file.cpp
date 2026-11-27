@@ -4,6 +4,7 @@
 #include "workspace/document_file.hpp"
 
 #include <format>
+#include <cerrno>
 #include <string>
 #include <utility>
 
@@ -12,14 +13,15 @@
 
 namespace b3ed {
 
-Result<LoadedDocument> load_document(const std::filesystem::path& path, LineEnding fallback) {
-    auto bytes = fs::read_file(path);
-    if (!bytes) return bytes.error();
-    auto digest = fs::content_digest(*bytes);
-    if (!digest) return digest.error();
+Result<LoadedDocument> load_document(const std::filesystem::path& path, LineEnding fallback,
+                                     const std::function<bool()>& cancelled) {
+    auto file = fs::read_file_snapshot(path, cancelled);
+    if (!file) return file.error();
+    if (cancelled && cancelled()) return Error{ECANCELED, "Loading cancelled"};
     LoadInfo info;
-    Document doc = Document::from_bytes(std::move(*bytes), &info, fallback);
-    return LoadedDocument{std::move(doc), info, std::move(*digest)};
+    Document doc = Document::from_bytes(std::move(file->bytes), &info, fallback);
+    if (cancelled && cancelled()) return Error{ECANCELED, "Loading cancelled"};
+    return LoadedDocument{std::move(doc), info, std::move(file->digest), std::move(file->revision)};
 }
 
 Result<std::string> save_document(Document& doc, const std::filesystem::path& path,

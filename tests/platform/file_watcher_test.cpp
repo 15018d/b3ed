@@ -38,9 +38,9 @@ struct Waiter {
         ++notified;
         cv.notify_all();
     }
-    int count() {  // поток наблюдателя пишет счётчик под мьютексом — и читать под ним
-        const std::scoped_lock lock(m);
-        return notified;
+    bool wait() {
+        std::unique_lock lock(m);
+        return cv.wait_for(lock, 3s, [this] { return notified > 0; });
     }
 };
 
@@ -81,7 +81,8 @@ TEST_CASE("file watcher: create, write, delete in a watched directory") {
     CHECK(has(changes, Kind::kCreated, "a.txt"));
     CHECK(has(changes, Kind::kModified, "a.txt"));
     CHECK(changes.front().dir == dir.path());
-    CHECK(waiter.count() >= 1);
+    // Очередь уже может быть видна до вызова notify() вне мьютекса наблюдателя.
+    CHECK(waiter.wait());
 
     std::filesystem::rename(dir.path() / "a.txt", dir.path() / "b.txt");  // атомарное сохранение так и выглядит
     changes = collect(w, waiter, Kind::kCreated, "b.txt");

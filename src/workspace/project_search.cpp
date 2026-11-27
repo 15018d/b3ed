@@ -104,7 +104,8 @@ std::optional<FileHits> search_file(const Finder& finder, const std::filesystem:
     if (const auto it = open.find(path); it != open.end()) {
         text = it->second;
     } else {
-        auto bytes = fs::read_file_bounded(path, ProjectSearch::kMaxFileSize);
+        auto bytes = fs::read_file_bounded(path, ProjectSearch::kMaxFileSize,
+                                           [&stop] { return stop.stop_requested(); });
         if (stop.stop_requested()) return std::nullopt;
         if (!bytes) {
             if (bytes.error().code == fs::kErrorTooLarge)

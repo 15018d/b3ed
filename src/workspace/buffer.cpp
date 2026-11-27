@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <format>
 #include <utility>
 
@@ -55,7 +56,9 @@ std::shared_ptr<FileVerifier::Ticket> Buffer::disk_verification() const {
     return disk_check_ && !disk_check_->resolved ? disk_check_->ticket : nullptr;
 }
 
-Result<std::unique_ptr<Buffer>> Buffer::open(const std::filesystem::path& path) {
+Result<std::unique_ptr<Buffer>> Buffer::open(const std::filesystem::path& path,
+                                            const std::function<bool()>& cancelled) {
+    if (cancelled && cancelled()) return Error{ECANCELED, "Loading cancelled"};
     const auto before = fs::file_revision(path);
     if (!before) return before.error();
     if (!*before) {
@@ -64,11 +67,11 @@ Result<std::unique_ptr<Buffer>> Buffer::open(const std::filesystem::path& path) 
             return Error{0, std::format("{} appeared while opening", fs::to_utf8(path))};
         return buffer;  // создастся при сохранении
     }
-    auto loaded = load_document(path);
+    auto loaded = load_document(path, native_line_ending(), cancelled);
     if (!loaded) return Error{loaded.error()};
     auto buffer = std::make_unique<Buffer>(std::make_shared<Document>(std::move(loaded->document)), path);
     buffer->disk_digest_ = std::move(loaded->digest);
-    if (buffer->disk_revision() != *before || buffer->changed_on_disk())
+    if (loaded->revision != *before || buffer->disk_revision() != *before || buffer->changed_on_disk())
         return Error{0, std::format("{} changed while loading", fs::to_utf8(path))};
     if (loaded->info.binary) {
         buffer->load_warning_ = std::format("{} looks like a binary file", fs::to_utf8(path.filename()));
@@ -214,7 +217,8 @@ Status Buffer::reload() {
     if (!loaded) return Error{loaded.error()};
     const auto after = fs::file_revision(path);
     if (!after) return after.error();
-    if (*before != *after) return Error{0, std::format("{} changed while loading", name())};
+    if (loaded->revision != *before || *before != *after)
+        return Error{0, std::format("{} changed while loading", name())};
     if (auto st = replace_text(loaded->document.text().text()); !st) return st;
     doc_->set_line_ending(loaded->document.line_ending());
     doc_->set_encoding(loaded->document.encoding(), loaded->document.has_bom());

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 add_library(b3ed_platform STATIC
-  fs_common.cpp fs_posix.cpp checked_write.cpp content_digest.cpp
+  fs_common.cpp fs_posix.cpp file_read_posix.cpp checked_write.cpp content_digest.cpp
   background_process.cpp owned_process.cpp process_posix.cpp pty_posix.cpp
   http.cpp)
 if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")

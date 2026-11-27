@@ -3,13 +3,12 @@
 // Проверяемая публикация: отдельные создание/замена, контроль исходной версии и отмена.
 #include "platform/fs.hpp"
 #include <algorithm>
+#include <cerrno>
 #include <map>
 #include <memory>
 #include <mutex>
 #ifdef __FreeBSD__
 #include <sys/stat.h>
-
-#include <cerrno>
 
 #include "platform/content_digest.hpp"
 #endif
@@ -115,8 +114,10 @@ WriteOutcome write_file_checked(const std::filesystem::path& path, std::string_v
             const auto before = file_revision(target);
             if (!before) return before.error();
             if (!*before) return Error{kErrorConflict, "File disappeared before reading"};
-            const auto original = read_file_bounded(target, expected->size());
+            const auto original = read_file_bounded(target, expected->size(), cancelled);
             if (!original) {
+                if (original.error().code == ECANCELED)
+                    return Error{kErrorWriteCancelled, "File write cancelled before publication"};
                 if (original.error().code == kErrorTooLarge || original.error().code == kErrorNotRegular)
                     return Error{kErrorConflict, "File contents differ from expected_text"};
                 return original.error();

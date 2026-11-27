@@ -82,14 +82,14 @@ int fsync_dir(const stdfs::path& dir) noexcept {
     return err == EINVAL || err == ENOTSUP ? 0 : err;
 }
 
-std::string revision_of(const struct stat& st) {
+}  // namespace
+
+std::string detail::file_revision_of(const struct stat& st) {
     const auto modified = st.st_mtim;
     const auto changed = st.st_ctim;
     return std::format("posix1:{}:{}:{}:{}:{}:{}:{}", st.st_dev, st.st_ino, st.st_size,
                        modified.tv_sec, modified.tv_nsec, changed.tv_sec, changed.tv_nsec);
 }
-
-}  // namespace
 
 Result<std::optional<std::string>> file_revision(const stdfs::path& path) {
     struct stat st {};
@@ -99,7 +99,7 @@ Result<std::optional<std::string>> file_revision(const stdfs::path& path) {
         return errno_error(error, "cannot stat", path);
     }
     if (!S_ISREG(st.st_mode)) return errno_error(EINVAL, "not a regular file", path);
-    return std::optional<std::string>{revision_of(st)};
+    return std::optional<std::string>{detail::file_revision_of(st)};
 }
 
 Result<std::optional<std::string>> verified_file_revision(const stdfs::path& path,
@@ -140,86 +140,16 @@ Result<std::optional<std::string>> verified_file_revision(const stdfs::path& pat
     }
     struct stat after{};
     if (::fstat(fd, &after) != 0) return errno_error(errno, "cannot stat", path);
-    if (remaining != 0 || revision_of(before) != revision_of(after))
+    if (remaining != 0 || detail::file_revision_of(before) != detail::file_revision_of(after))
         return std::optional<std::string>{};
     const auto actual = digest->finish();
     if (!actual) return actual.error();
     if (*actual != expected) return std::optional<std::string>{};
     const auto revision = file_revision(path);
     if (!revision) return revision.error();
-    if (*revision != std::optional<std::string>{revision_of(after)})
+    if (*revision != std::optional<std::string>{detail::file_revision_of(after)})
         return std::optional<std::string>{};
     return *revision;
-}
-
-Result<std::string> read_file(const stdfs::path& path) {
-    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);  // NOLINT(cppcoreguidelines-pro-type-vararg): POSIX API
-    if (fd < 0) return errno_error(errno, "cannot open", path);
-
-    struct stat st {};
-    if (::fstat(fd, &st) != 0) {
-        const int err = errno;
-        close_fd(fd);
-        return errno_error(err, "cannot stat", path);
-    }
-    if (S_ISDIR(st.st_mode)) {
-        close_fd(fd);
-        return errno_error(EISDIR, "cannot open", path);
-    }
-
-    // st_size — лишь подсказка: файл может расти, а у /proc-файлов он равен 0.
-    std::string data;
-    data.resize(st.st_size > 0 ? static_cast<std::size_t>(st.st_size) : 4096);
-    std::size_t len = 0;
-    for (;;) {
-        if (len == data.size()) data.resize(data.size() * 2);
-        const ssize_t n = ::read(fd, data.data() + len, data.size() - len);
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            const int err = errno;
-            close_fd(fd);
-            return errno_error(err, "cannot read", path);
-        }
-        if (n == 0) break;
-        len += static_cast<std::size_t>(n);
-    }
-    close_fd(fd);
-    data.resize(len);
-    return data;
-}
-
-Result<std::string> read_file_bounded(const stdfs::path& path, std::size_t limit) {
-    // NONBLOCK не даёт зависнуть на FIFO при подмене пути; проверяем именно открытый fd.
-    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY);  // NOLINT(cppcoreguidelines-pro-type-vararg): POSIX
-    if (fd < 0) return errno_error(errno, "cannot open", path);
-    struct stat info {};
-    if (::fstat(fd, &info) != 0) {
-        const int error = errno; close_fd(fd); return errno_error(error, "cannot stat", path);
-    }
-    if (!S_ISREG(info.st_mode)) {
-        close_fd(fd); return Error{kErrorNotRegular, "Not a regular file"};
-    }
-    if (std::cmp_greater(info.st_size, limit)) {
-        close_fd(fd); return Error{kErrorTooLarge, "File exceeds the read limit"};
-    }
-    std::string result;
-    std::array<char, 65536> buffer{};
-    for (;;) {
-        const auto remaining = limit - result.size();
-        const auto chunk = remaining < buffer.size() ? remaining + 1 : buffer.size();
-        const auto count = ::read(fd, buffer.data(), chunk);
-        if (count < 0) {
-            if (errno == EINTR) continue;
-            const int error = errno; close_fd(fd); return errno_error(error, "cannot read", path);
-        }
-        if (count == 0) break;
-        if (std::cmp_greater(count, remaining)) {
-            close_fd(fd); return Error{kErrorTooLarge, "File exceeds the read limit"};
-        }
-        result.append(buffer.data(), static_cast<std::size_t>(count));
-    }
-    close_fd(fd);
-    return result;
 }
 
 // ------------------------------------------------------------------ AtomicFile

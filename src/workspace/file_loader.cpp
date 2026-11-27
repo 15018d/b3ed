@@ -52,7 +52,7 @@ Result<FileLoader::Buffers> FileLoader::load(const Job& job, const std::stop_tok
             if (existing->path() && std::filesystem::equivalent(*existing->path(), path, error))
                 return Error{0, "The same file appears under multiple paths"};
         }
-        auto buffer = Buffer::open(path);
+        auto buffer = Buffer::open(path, [&] { return stop.stop_requested() || sequence_ != job.sequence; });
         if (!buffer) return buffer.error();
         if (warnings_ == WarningPolicy::kReject && !(*buffer)->load_warning().empty())
             return Error{0, (*buffer)->load_warning()};
