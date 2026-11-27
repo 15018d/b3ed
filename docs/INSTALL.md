@@ -1,6 +1,6 @@
 # Сборка и установка
 
-Linux с X11 или Wayland; порт FreeBSD 14.4+ проверен на 14.4 amd64/UFS в VM.
+Linux с X11 или Wayland; порт FreeBSD 14.4+ проверен на 14.4 amd64 с UFS/ZFS в VM.
 Требования FreeBSD, выбор компилятора и границы проверки — [FREEBSD.md](FREEBSD.md).
 
 ## Сборка

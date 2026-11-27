@@ -48,6 +48,11 @@ void EditorApp::check_external_change(Buffer& b) {
         return;
     }
     if (!b.changed_on_disk()) return;  // наше собственное сохранение или ничего не изменилось
+    Buffer* target = &b;
+    if (defer_disk_action(std::span(&target, 1), [this, id = b.id()] {
+            if (auto* buffer = workspace_.find(id)) check_external_change(*buffer);
+        }))
+        return;
     if (!b.is_modified()) {
         if (auto st = b.reload(); !st) {
             set_status(st.error().message, true);
@@ -61,6 +66,45 @@ void EditorApp::check_external_change(Buffer& b) {
                            "restores), {} overwrites it",
                            b.name(), key_hint("app.revert_file"), key_hint("app.save")),
                true);
+}
+
+bool EditorApp::defer_disk_action(std::span<Buffer* const> buffers, std::function<void()> action) {
+    std::vector<std::shared_ptr<FileVerifier::Ticket>> tickets;
+    for (const auto* buffer : buffers)
+        if (auto ticket = buffer->disk_verification()) tickets.push_back(std::move(ticket));
+    if (tickets.empty()) return false;
+    if (disk_actions_.size() >= 128) {
+        show_error("Too many pending file verifications");
+        return true;
+    }
+    disk_actions_.push_back({std::move(tickets), std::move(action)});
+    platform_->wake();  // результат мог быть готов ещё до добавления callback
+    return true;
+}
+
+void EditorApp::poll_disk_actions() {
+    auto actions = std::exchange(disk_actions_, {});
+    for (auto& action : actions) {
+        if (std::ranges::all_of(action.tickets, [](const auto& ticket) { return ticket->ready(); }))
+            action.apply();
+        else
+            disk_actions_.push_back(std::move(action));
+    }
+}
+
+void EditorApp::auto_save_buffer(Buffer& buffer) {
+    const auto version = buffer.document().version();
+    const auto mode = buffer.auto_save().mode();
+    report_auto_save(buffer.auto_save_now(Clock::now(), composing(buffer)));
+    Buffer* target = &buffer;
+    (void)defer_disk_action(std::span(&target, 1), [this, id = buffer.id(), version, mode] {
+        if (auto* current = workspace_.find(id); current && current->auto_save().enabled() &&
+                                                 current->auto_save().mode() == mode &&
+                                                 current->document().version() == version) {
+            const auto due = current->auto_save().deadline();
+            if (!due || *due <= Clock::now()) auto_save_buffer(*current);
+        }
+    });
 }
 
 void EditorApp::revert_file() {

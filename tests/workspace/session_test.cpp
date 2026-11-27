@@ -334,21 +334,31 @@ TEST_CASE("session: optional file revisions distinguish legacy, absent and exist
     for (const auto& revision : {std::optional<std::string>{}, std::optional<std::string>{""},
                                  std::optional<std::string>{"posix1:1:2:3:4:5:6:7"}}) {
         Session s = sample();
-        s.buffers[0].unsaved->disk_revision = revision;
+        auto text = s.buffers[0].unsaved.value_or(SessionText{});
+        text.disk_revision = revision;
+        text.disk_digest = std::string(64, 'a');
+        s.buffers[0].unsaved = std::move(text);
         std::vector<std::string> warnings;
         const auto restored = session_from_json(session_to_json(s), warnings);
         REQUIRE(restored);
         CHECK(warnings.empty());
         REQUIRE(restored->buffers[0].unsaved);
-        CHECK(restored->buffers[0].unsaved->disk_revision == revision);
+        const auto restored_text = restored->buffers[0].unsaved.value_or(SessionText{});
+        CHECK(restored_text.disk_revision == revision);
+        CHECK(restored_text.disk_digest == std::string(64, 'a'));
     }
     Session s = sample();
-    s.buffers[0].unsaved->disk_revision = std::string(513, 'x');
+    auto text = s.buffers[0].unsaved.value_or(SessionText{});
+    text.disk_revision = std::string(513, 'x');
+    text.disk_digest = std::string(64, 'z');
+    s.buffers[0].unsaved = std::move(text);
     std::vector<std::string> warnings;
     const auto bounded = session_from_json(session_to_json(s), warnings);
     REQUIRE(bounded);
     REQUIRE(bounded->buffers[0].unsaved);
-    CHECK_FALSE(bounded->buffers[0].unsaved->disk_revision);
+    const auto bounded_text = bounded->buffers[0].unsaved.value_or(SessionText{});
+    CHECK_FALSE(bounded_text.disk_revision);
+    CHECK_FALSE(bounded_text.disk_digest);
 }
 
 TEST_CASE("session: search history roundtrips flags, replacements and paths with bounds") {

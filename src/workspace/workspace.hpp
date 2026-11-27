@@ -30,6 +30,8 @@ public:
     // Новый безымянный буфер (номер — наименьший свободный).
     Buffer& new_untitled(std::string_view text = {});
     Buffer& add(std::unique_ptr<Buffer> buffer);
+    void set_file_verifier(std::shared_ptr<FileVerifier> verifier);
+    const std::shared_ptr<FileVerifier>& file_verifier() const noexcept { return verifier_; }
 
     Buffer* find(const std::filesystem::path& path) const;
     Buffer* find(std::uint64_t id) const;
@@ -55,6 +57,7 @@ public:
     std::optional<Buffer::Clock::time_point> next_auto_save() const;
 
 private:
+    std::shared_ptr<FileVerifier> verifier_;
     std::vector<std::unique_ptr<Buffer>> buffers_;
     std::vector<std::filesystem::path> closed_;  // последний — в конце
     AutoSave::Mode mode_ = AutoSave::Mode::kOff;

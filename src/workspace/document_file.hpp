@@ -15,6 +15,7 @@ namespace b3ed {
 struct LoadedDocument {
     Document document;
     LoadInfo info;
+    std::string digest;
 };
 
 // fallback — стиль переводов строк, если в файле их нет.
@@ -27,7 +28,10 @@ struct SaveOptions {
 };
 
 // Сохраняет документ в его текущем формате и при успехе помечает его сохранённым.
-// При любой ошибке файл на диске остаётся прежним, а документ — изменённым.
-Status save_document(Document& doc, const std::filesystem::path& path, const SaveOptions& options = {});
+// Возвращает SHA-256 записанных исходных байтов без повторного чтения файла.
+// При ошибке документ не помечается сохранённым. Сбой синхронизации каталога
+// возможен уже после публикации файла (см. AtomicFile).
+Result<std::string> save_document(Document& doc, const std::filesystem::path& path,
+                                  const SaveOptions& options = {});
 
 }  // namespace b3ed

@@ -87,6 +87,7 @@ struct SessionText {
     bool disk_missing = false;
     // nullopt — старая сессия (только mtime), пустая строка — файла изначально не было.
     std::optional<std::string> disk_revision = std::nullopt;
+    std::optional<std::string> disk_digest = std::nullopt;
 };
 
 struct SessionBuffer {

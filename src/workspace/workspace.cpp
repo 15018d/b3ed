@@ -35,9 +35,14 @@ Buffer& Workspace::new_untitled(std::string_view text) {
 }
 
 Buffer& Workspace::add(std::unique_ptr<Buffer> buffer) {
+    buffer->set_file_verifier(verifier_);
     buffer->auto_save().configure(mode_, delay_);
     buffers_.push_back(std::move(buffer));
     return *buffers_.back();
+}
+void Workspace::set_file_verifier(std::shared_ptr<FileVerifier> verifier) {
+    verifier_ = std::move(verifier);
+    for (const auto& buffer : buffers_) buffer->set_file_verifier(verifier_);
 }
 
 Buffer* Workspace::find(const std::filesystem::path& path) const {

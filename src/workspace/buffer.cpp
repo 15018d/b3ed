@@ -40,6 +40,20 @@ Buffer::Buffer(std::shared_ptr<Document> doc, const std::filesystem::path& path)
     update_disk_revision();
     connect_document();
 }
+Buffer::~Buffer() {
+    cancel_disk_check();
+}
+void Buffer::cancel_disk_check() const {
+    if (disk_check_) disk_check_->ticket->cancel();
+    disk_check_.reset();
+}
+void Buffer::set_file_verifier(const std::shared_ptr<FileVerifier>& verifier) {
+    cancel_disk_check();
+    file_verifier_ = verifier;
+}
+std::shared_ptr<FileVerifier::Ticket> Buffer::disk_verification() const {
+    return disk_check_ && !disk_check_->resolved ? disk_check_->ticket : nullptr;
+}
 
 Result<std::unique_ptr<Buffer>> Buffer::open(const std::filesystem::path& path) {
     const auto before = fs::file_revision(path);
@@ -53,6 +67,7 @@ Result<std::unique_ptr<Buffer>> Buffer::open(const std::filesystem::path& path) 
     auto loaded = load_document(path);
     if (!loaded) return Error{loaded.error()};
     auto buffer = std::make_unique<Buffer>(std::make_shared<Document>(std::move(loaded->document)), path);
+    buffer->disk_digest_ = std::move(loaded->digest);
     if (buffer->disk_revision() != *before || buffer->changed_on_disk())
         return Error{0, std::format("{} changed while loading", fs::to_utf8(path))};
     if (loaded->info.binary) {
@@ -79,10 +94,43 @@ std::string Buffer::name() const {
 bool Buffer::changed_on_disk() const {
     if (!path_) return false;
     const auto revision = fs::file_revision(*path_);
-    return disk_missing_ || !revision || *revision != disk_revision_;
+    if (disk_missing_ || !revision) {
+        cancel_disk_check();
+        return true;
+    }
+    if (*revision == disk_revision_) {
+        cancel_disk_check();
+        return false;
+    }
+    if (!*revision || !disk_digest_) {
+        cancel_disk_check();
+        return true;
+    }
+    const auto verifier = file_verifier_.lock();
+    if (!verifier) {
+        cancel_disk_check();
+        return true;
+    }
+    if (disk_check_) {
+        if (disk_check_->ticket->ready()) {
+            const auto result = disk_check_->ticket->result();
+            if (result && *result && *result == *revision) {
+                disk_revision_ = *result;
+                cancel_disk_check();
+                return false;
+            }
+            disk_check_->resolved = true;
+        }
+        if (disk_check_->candidate == *revision) return true;
+        cancel_disk_check();
+    }
+    if (auto ticket = verifier->submit(*path_, *disk_digest_))
+        disk_check_ = DiskCheck{*revision, std::move(ticket), false};
+    return true;
 }
 
 void Buffer::update_disk_revision() {
+    cancel_disk_check();
     if (!path_) return;
     // Ошибку не принимаем за известное отсутствие файла; последующая проверка
     // либо снова сообщит конфликт, либо сравнит с последней известной версией.
@@ -92,8 +140,9 @@ void Buffer::update_disk_revision() {
 Status Buffer::save() {
     if (!path_) return Error{0, std::format("{} has no file name", name())};
     const std::filesystem::path path = *path_;
-    if (auto st = save_document(*doc_, path); !st) return st;
-    after_save(path);
+    auto digest = save_document(*doc_, path);
+    if (!digest) return digest.error();
+    after_save(path, std::move(*digest));
     return {};
 }
 
@@ -104,17 +153,19 @@ void Buffer::set_path(const std::filesystem::path& path) {
 }
 
 Status Buffer::save_as(const std::filesystem::path& path) {
-    if (auto st = save_document(*doc_, path); !st) return st;
+    auto digest = save_document(*doc_, path);
+    if (!digest) return digest.error();
     path_ = absolute_path(path);
     untitled_number_ = 0;
     display_name_.clear();
-    after_save(*path_);
+    after_save(*path_, std::move(*digest));
     return {};
 }
 
-void Buffer::after_save(const std::filesystem::path& path) {
+void Buffer::after_save(const std::filesystem::path& path, std::string digest) {
     disk_mtime_ = fs::modification_time(path);
     update_disk_revision();
+    disk_digest_ = std::move(digest);
     disk_missing_ = false;
     auto_save_.on_saved();
     saved_.emit(path);
@@ -129,6 +180,7 @@ bool Buffer::deleted_on_disk() const {
 
 bool Buffer::check_disk_deletion() {
     if (!deleted_on_disk()) return false;
+    cancel_disk_check();
     disk_missing_ = true;
     auto_save_.on_disk_conflict();
     return true;
@@ -169,13 +221,17 @@ Status Buffer::reload() {
     doc_->mark_saved();
     disk_mtime_ = fs::modification_time(path);
     disk_revision_ = *after;
+    disk_digest_ = std::move(loaded->digest);
+    cancel_disk_check();
     disk_missing_ = false;
     auto_save_.on_saved();  // с диском совпадаем: конфликт и ожидание сняты
     return {};
 }
 
-Status Buffer::restore_unsaved(std::string_view text, LineEnding line_ending, Encoding encoding, bool bom,
-                               bool disk_missing, std::optional<std::string> disk_revision) {
+Status Buffer::restore_unsaved(std::string_view text, LineEnding line_ending, Encoding encoding,
+                               bool bom, bool disk_missing,
+                               std::optional<std::string> disk_revision,
+                               std::optional<std::string> disk_digest) {
     if (auto st = replace_text(text); !st) return st;
     doc_->seal_undo_group();  // следующий набор — отдельный шаг: Ctrl+Z сначала отменит его
     doc_->set_line_ending(line_ending);
@@ -183,10 +239,13 @@ Status Buffer::restore_unsaved(std::string_view text, LineEnding line_ending, En
     // Сохраняем исходную версию, поверх которой пользователь правил текст. Иначе
     // второй перезапуск принял бы конфликтную версию диска за уже согласованную.
     if (disk_revision) {
+        cancel_disk_check();
+        disk_digest_ = std::move(disk_digest);
         if (disk_revision->empty()) disk_revision_.reset();
         else disk_revision_ = std::move(*disk_revision);
     }
     if (disk_missing && path_) {
+        cancel_disk_check();
         disk_missing_ = true;
         auto_save_.on_disk_conflict();
     }
@@ -209,16 +268,24 @@ Buffer::AutoSaveOutcome Buffer::auto_save_now(Clock::time_point now, bool compos
     }
     const std::filesystem::path path = *path_;
     if (changed_on_disk()) {
+        if (disk_verification()) {
+            auto_save_.wait_for_io();
+            return {AutoSaveResult::kPostponed};
+        }
         auto_save_.on_disk_conflict();
-        return {AutoSaveResult::kConflict,
-                std::format("Auto Save paused: {} was changed on disk by another program. Ctrl+S overwrites it",
-                            fs::to_utf8(path.filename()))};
+        return {
+            AutoSaveResult::kConflict,
+            std::format(
+                "Auto Save paused: {} was changed on disk by another program. Ctrl+S overwrites it",
+                fs::to_utf8(path.filename())),
+        };
     }
-    if (auto st = save_document(*doc_, path); !st) {
+    auto digest = save_document(*doc_, path);
+    if (!digest) {
         auto_save_.on_save_failed();  // одно сообщение; повтор — после следующей правки
-        return {AutoSaveResult::kFailed, "Auto Save failed: " + st.error().message};
+        return {AutoSaveResult::kFailed, "Auto Save failed: " + digest.error().message};
     }
-    after_save(path);
+    after_save(path, std::move(*digest));
     return {AutoSaveResult::kSaved};
 }
 

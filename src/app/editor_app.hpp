@@ -442,6 +442,9 @@ private:
     // ================================================================ автосохранение
     void configure_auto_save();
     void report_auto_save(const Buffer::AutoSaveOutcome& outcome);
+    void auto_save_buffer(Buffer& buffer);
+    bool defer_disk_action(std::span<Buffer* const> buffers, std::function<void()> action);
+    void poll_disk_actions();
     bool write_setting(std::string_view key, const json::Value& value);
     void toggle_auto_save();
 
@@ -581,6 +584,7 @@ private:
         std::function<bool()> valid;
         EditCompletion complete;
         std::uint64_t sequence = 0;
+        std::optional<FileLoader::Buffers> loaded = std::nullopt;
     };
     EditContext capture_edit_context(LspServer& server, std::uint64_t source) const;
     void start_workspace_edit(std::vector<lsp::DocumentEdit> edits, EditContext context,
@@ -604,6 +608,9 @@ private:
     void lsp_format(bool selection_only);
     void cancel_formatting(bool report);
     void formatting_poll();
+    struct FormatRequest;
+    void apply_formatting(const std::shared_ptr<FormatRequest>& request,
+                          std::vector<TextReplacement> edits);
     void lsp_hover();
     void lsp_goto_diagnostic(int direction);
     void lsp_show_log();
@@ -669,6 +676,11 @@ private:
     // Порядок важен: буферы переживают виды (виджеты держат их документы, а соединения
     // on_saved — указатель на приложение).
     Workspace workspace_;
+    struct DiskAction {
+        std::vector<std::shared_ptr<FileVerifier::Ticket>> tickets;
+        std::function<void()> apply;
+    };
+    std::vector<DiskAction> disk_actions_;
     std::unique_ptr<terminal::Session> terminal_session_;
     std::vector<std::unique_ptr<terminal::Session>> retired_terminals_;
     NavigationHistory navigation_history_;

@@ -108,6 +108,13 @@ std::optional<std::filesystem::file_time_type> modification_time(const std::file
 // Версию можно хранить в сессии и сравнивать после перезапуска на той же платформе.
 Result<std::optional<std::string>> file_revision(const std::filesystem::path& path);
 
+// Только фоновый вызов. Сверяет SHA-256 обычного файла потоково, с отменой между
+// кусками и проверкой метаданных до/после чтения. nullopt — содержимое/версия
+// изменились. Ошибки I/O не принимаются за совпадение. Симлинки разрешаются.
+Result<std::optional<std::string>> verified_file_revision(const std::filesystem::path& path,
+                                                          std::string_view expected,
+                                                          const std::function<bool()>& cancelled);
+
 // ---- операции с файлами дерева проекта
 // Код ошибки «цель уже существует» (у операций, которые ничего не перезаписывают).
 inline constexpr int kErrorExists = -2;

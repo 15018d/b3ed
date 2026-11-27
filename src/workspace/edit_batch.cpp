@@ -16,8 +16,11 @@ Status apply_edit_batch(std::span<BufferEdit> batch) {
         if (document.version() != edit.version)
             return Error{0, "A document changed while preparing edits"};
         if (document.read_only()) return Error{0, "A document is read-only"};
-        if (edit.buffer->changed_on_disk())
+        if (edit.buffer->changed_on_disk()) {
+            if (edit.buffer->disk_verification())
+                return Error{kDiskVerificationPending, "Verifying file contents"};
             return Error{0, "A file changed on disk; reload it before applying edits"};
+        }
         std::size_t end = 0;
         for (const auto& replacement : edit.replacements) {
             if (replacement.range.end < replacement.range.start || replacement.range.start < end ||

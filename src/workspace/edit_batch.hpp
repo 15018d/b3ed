@@ -16,6 +16,7 @@ struct BufferEdit {
     std::vector<TextReplacement> replacements;
     SelectionSet selections;
 };
+inline constexpr int kDiskVerificationPending = -10;
 Status apply_edit_batch(std::span<BufferEdit> batch);
 
 }  // namespace b3ed

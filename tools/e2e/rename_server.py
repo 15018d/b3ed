@@ -72,6 +72,9 @@ while True:
             continue
         uri = params["textDocument"]["uri"]
         source = documents[uri][0]
+        if mode == "metadata":
+            path = Path(unquote(urlsplit(uri).path))
+            path.chmod(path.stat().st_mode ^ 0o100)
         if mode == "sync" and not source.startswith("// unsaved\n"):
             send(request, None)
             continue

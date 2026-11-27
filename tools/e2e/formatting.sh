@@ -78,6 +78,7 @@ PY
     echo "ok   $name"
 }
 check format_document normal "$FORMATTED" "$OTHER" F6 sleep:1
+check format_metadata metadata "${FORMATTED}X" "$OTHER" ctrl+End text:X F6 sleep:1
 check format_selection normal "$SELECTION" "$OTHER" ctrl+Home End shift+Home F7 sleep:1
 check format_selection_utf8 selection_utf8 "$SELECTION" "$OTHER" ctrl+Home End shift+Home F7 sleep:1
 check format_empty_selection normal "$INITIAL" "$OTHER" F7 sleep:1

@@ -76,38 +76,58 @@ void EditorApp::lsp_format(bool selection_only) {
                        if (!current || formatting_ != current) return;
                        formatting_poll();
                        if (formatting_ != current) return;
-                       formatting_.reset();  // применение своей правки больше не считается отменой
                        if (!result) {
+                           formatting_.reset();
                            set_status(std::format("Format: {}", error), true);
                            return;
                        }
                        auto plan = lsp::plan_formatting(*result, text, encoding);
                        if (!plan) {
+                           formatting_.reset();
                            set_status(std::format("Format: {}", plan.error().message), true);
                            return;
                        }
                        if (plan->empty()) {
+                           formatting_.reset();
                            set_status("No formatting changes", false);
                            return;
                        }
-                       Buffer* buffer = workspace_.find(current->source.buffer);
-                       ui::EditorWidget* view = group_->active();
-                       if (!buffer || !view) return;
-                       BufferEdit edit{
-                           buffer,
-                           current->source.version,
-                           std::move(*plan),
-                           view->controller().selections(),
-                       };
-                       if (const auto status = apply_edit_batch(std::span(&edit, 1)); !status) {
-                           set_status(std::format("Format: {}", status.error().message), true);
-                           return;
-                       }
-                       if (host_->focus() == view) view->controller().reveal_primary();
-                       set_status(current->selection_only ? "Selection formatted (one undo step)"
-                                                          : "Document formatted (one undo step)",
-                                  false);
+                       apply_formatting(current, std::move(*plan));
                    });
+}
+
+void EditorApp::apply_formatting(const std::shared_ptr<FormatRequest>& request,
+                                 std::vector<TextReplacement> edits) {
+    if (formatting_ != request) return;
+    formatting_poll();
+    if (formatting_ != request) return;
+    Buffer* buffer = workspace_.find(request->source.buffer);
+    auto* view = group_->active();
+    if (!buffer || !view) return;
+    BufferEdit edit{
+        buffer,
+        request->source.version,
+        std::move(edits),
+        view->controller().selections(),
+    };
+    const auto status = apply_edit_batch(std::span(&edit, 1));
+    if (!status && status.error().code == kDiskVerificationPending) {
+        Buffer* target = buffer;
+        (void)defer_disk_action(std::span(&target, 1),
+                                [this, request, pending = std::move(edit.replacements)]() mutable {
+                                    apply_formatting(request, std::move(pending));
+                                });
+        return;
+    }
+    formatting_.reset();
+    if (!status) {
+        set_status(std::format("Format: {}", status.error().message), true);
+        return;
+    }
+    if (host_->focus() == view) view->controller().reveal_primary();
+    set_status(request->selection_only ? "Selection formatted (one undo step)"
+                                       : "Document formatted (one undo step)",
+               false);
 }
 
 }  // namespace b3ed::app

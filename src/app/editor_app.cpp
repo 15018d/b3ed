@@ -26,6 +26,7 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
     build_widgets();
     plugin_decorations_.on_changed = [this](std::uint64_t buffer) { refresh_plugin_decorations(buffer); };
     // Фоновые потоки будят цикл событий через Platform::wake (потокобезопасно).
+    workspace_.set_file_verifier(std::make_shared<FileVerifier>([p = platform_] { p->wake(); }));
     watcher_ = std::make_unique<platform::FileWatcher>([p = platform_] { p->wake(); });
     index_ = std::make_unique<FileIndex>([p = platform_] { p->wake(); });
     search_ = std::make_unique<ProjectSearch>([p = platform_] { p->wake(); });
@@ -270,6 +271,7 @@ void EditorApp::after_events() {
     navigation_poll();
     symbols_poll();
     workspace_edit_poll();
+    poll_disk_actions();
     code_actions_poll();
     lsp_flush();
     completion_after_events();
@@ -343,7 +345,7 @@ void EditorApp::on_timers() {
     const auto now = Clock::now();
     host_->tick(now);
     for (const auto& b : workspace_.buffers())
-        if (b->auto_save().due(now)) report_auto_save(b->auto_save_now(now, composing(*b)));
+        if (b->auto_save().due(now)) auto_save_buffer(*b);
     if (session_due_ && now >= *session_due_) {
         session_due_.reset();
         session_->submit(capture_session());

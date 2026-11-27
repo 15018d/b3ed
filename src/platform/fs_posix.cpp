@@ -10,9 +10,9 @@
 #include <sys/sysctl.h>
 #endif
 
-#include <cerrno>
-#include <array>
 #include <algorithm>
+#include <array>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -21,6 +21,7 @@
 #include <system_error>
 #include <utility>
 
+#include "platform/content_digest.hpp"
 #include "platform/fs.hpp"
 #include "platform/fs_internal.hpp"
 
@@ -81,6 +82,13 @@ int fsync_dir(const stdfs::path& dir) noexcept {
     return err == EINVAL || err == ENOTSUP ? 0 : err;
 }
 
+std::string revision_of(const struct stat& st) {
+    const auto modified = st.st_mtim;
+    const auto changed = st.st_ctim;
+    return std::format("posix1:{}:{}:{}:{}:{}:{}:{}", st.st_dev, st.st_ino, st.st_size,
+                       modified.tv_sec, modified.tv_nsec, changed.tv_sec, changed.tv_nsec);
+}
+
 }  // namespace
 
 Result<std::optional<std::string>> file_revision(const stdfs::path& path) {
@@ -91,10 +99,57 @@ Result<std::optional<std::string>> file_revision(const stdfs::path& path) {
         return errno_error(error, "cannot stat", path);
     }
     if (!S_ISREG(st.st_mode)) return errno_error(EINVAL, "not a regular file", path);
-    const auto modified = st.st_mtim;
-    const auto changed = st.st_ctim;
-    return std::optional<std::string>{std::format("posix1:{}:{}:{}:{}:{}:{}:{}", st.st_dev,
-        st.st_ino, st.st_size, modified.tv_sec, modified.tv_nsec, changed.tv_sec, changed.tv_nsec)};
+    return std::optional<std::string>{revision_of(st)};
+}
+
+Result<std::optional<std::string>> verified_file_revision(const stdfs::path& path,
+                                                          std::string_view expected,
+                                                          const std::function<bool()>& cancelled) {
+    if (!valid_content_digest(expected)) return Error{EINVAL, "Invalid file content digest"};
+    // Не открываем FIFO как блокирующий поток и не читаем бесконечно растущий файл.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX API
+    const int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return errno_error(errno, "cannot open", path);
+    // NOLINTNEXTLINE(cppcoreguidelines-special-member-functions): локальный guard fd
+    struct Close {
+        int fd;
+        ~Close() { close_fd(fd); }
+    };
+    const Close guard{fd};
+    struct stat before{};
+    if (::fstat(fd, &before) != 0) return errno_error(errno, "cannot stat", path);
+    if (!S_ISREG(before.st_mode) || before.st_size < 0)
+        return errno_error(EINVAL, "not a regular file", path);
+    auto digest = ContentDigest::create();
+    if (!digest) return digest.error();
+    std::array<char, 65536> bytes{};
+    off_t remaining = before.st_size;
+    for (;;) {
+        if (cancelled && cancelled()) return Error{ECANCELED, "File verification cancelled"};
+        const auto count = ::read(fd, bytes.data(), bytes.size());
+        if (count < 0) {
+            if (errno == EINTR) continue;
+            return errno_error(errno, "cannot read", path);
+        }
+        if (count == 0) break;
+        if (count > remaining) return std::optional<std::string>{};
+        remaining -= count;
+        if (const auto status = digest->update({bytes.data(), static_cast<std::size_t>(count)});
+            !status)
+            return status.error();
+    }
+    struct stat after{};
+    if (::fstat(fd, &after) != 0) return errno_error(errno, "cannot stat", path);
+    if (remaining != 0 || revision_of(before) != revision_of(after))
+        return std::optional<std::string>{};
+    const auto actual = digest->finish();
+    if (!actual) return actual.error();
+    if (*actual != expected) return std::optional<std::string>{};
+    const auto revision = file_revision(path);
+    if (!revision) return revision.error();
+    if (*revision != std::optional<std::string>{revision_of(after)})
+        return std::optional<std::string>{};
+    return *revision;
 }
 
 Result<std::string> read_file(const stdfs::path& path) {

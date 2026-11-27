@@ -135,6 +135,33 @@ echo 'ok   plugins_atomic_undo_redo'
 keys ctrl+a 'text:palette' ctrl+a ctrl+shift+p 'text:Lua Demo: Uppercase' sleep:0.3 Return sleep:0.5 ctrl+s sleep:0.3
 check_file a.txt PALETTE
 echo 'ok   plugins_palette'
+
+# Смена только метаданных не блокирует правки: исходные байты сверяются в фоне.
+keys ctrl+a text:metadata ctrl+a
+python3 - "$WORK/project/a.txt" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+p.chmod(p.stat().st_mode ^ 0o100)
+PY
+keys F6 sleep:0.5 ctrl+s sleep:0.3
+check_file a.txt METADATA
+echo 'ok   plugins_metadata_only_change'
+
+# Даже с восстановленным mtime другая запись не становится исходной версией.
+keys ctrl+a text:local ctrl+a
+python3 - "$WORK/project/a.txt" <<'PY'
+import os, pathlib, sys
+p = pathlib.Path(sys.argv[1]); before = p.stat()
+p.write_text('external')
+os.utime(p, ns=(before.st_atime_ns, before.st_mtime_ns))
+PY
+keys F6 sleep:0.5
+check_file a.txt external
+log_has 'A file changed on disk; reload it before applying edits'
+keys ctrl+s sleep:0.3
+check_file a.txt local
+echo 'ok   plugins_external_change_with_restored_mtime'
+
 keys ctrl+a text:menu ctrl+a alt+l Down Return sleep:0.5 ctrl+s sleep:0.3
 check_file a.txt MENU
 echo 'ok   plugins_deferred_menu'

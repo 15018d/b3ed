@@ -7,6 +7,7 @@
 #include <string>
 #include <utility>
 
+#include "platform/content_digest.hpp"
 #include "platform/fs.hpp"
 
 namespace b3ed {
@@ -14,12 +15,17 @@ namespace b3ed {
 Result<LoadedDocument> load_document(const std::filesystem::path& path, LineEnding fallback) {
     auto bytes = fs::read_file(path);
     if (!bytes) return bytes.error();
+    auto digest = fs::content_digest(*bytes);
+    if (!digest) return digest.error();
     LoadInfo info;
     Document doc = Document::from_bytes(std::move(*bytes), &info, fallback);
-    return LoadedDocument{std::move(doc), info};
+    return LoadedDocument{std::move(doc), info, std::move(*digest)};
 }
 
-Status save_document(Document& doc, const std::filesystem::path& path, const SaveOptions& options) {
+Result<std::string> save_document(Document& doc, const std::filesystem::path& path,
+                                  const SaveOptions& options) {
+    auto digest = fs::ContentDigest::create();
+    if (!digest) return digest.error();
     auto file = fs::AtomicFile::create(path);
     if (!file) return file.error();
 
@@ -29,6 +35,7 @@ Status save_document(Document& doc, const std::filesystem::path& path, const Sav
     buffer.reserve(kFlushAt + (std::size_t{8} * 1024));
     const Status st = doc.serialize(
         [&](std::string_view chunk) -> Status {
+            if (auto status = digest->update(chunk); !status) return status;
             buffer.append(chunk);
             if (buffer.size() < kFlushAt) return {};
             Status w = file->write(buffer);
@@ -38,12 +45,14 @@ Status save_document(Document& doc, const std::filesystem::path& path, const Sav
         options.allow_lossy);
     if (!st) return Error{st.error().code, std::format("cannot save '{}': {}", fs::to_utf8(path), st.error().message)};
     if (!buffer.empty()) {
-        if (auto w = file->write(buffer); !w) return w;
+        if (const auto w = file->write(buffer); !w) return w.error();
     }
-    if (auto c = file->commit(); !c) return c;
+    auto fingerprint = digest->finish();
+    if (!fingerprint) return fingerprint.error();
+    if (const auto c = file->commit(); !c) return c.error();
 
     doc.mark_saved();
-    return {};
+    return std::move(*fingerprint);
 }
 
 }  // namespace b3ed

@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The b3ed Authors
 
+#include "platform/fs.hpp"
+
 #include <doctest/doctest.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <filesystem>
 #include <fstream>
@@ -10,13 +14,60 @@
 #include <string>
 #include <thread>
 
-#include "platform/fs.hpp"
+#include "platform/content_digest.hpp"
 #include "tests/temp_dir.hpp"
 
-#include <sys/stat.h>
-#include <unistd.h>
-
 using namespace b3ed;
+
+TEST_CASE("fs: content digests use SHA-256 and preserve binary chunk boundaries") {
+    const auto empty = fs::content_digest("");
+    REQUIRE(empty);
+    CHECK(*empty == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    const auto abc = fs::content_digest("abc");
+    REQUIRE(abc);
+    CHECK(*abc == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    auto chunked = fs::ContentDigest::create();
+    REQUIRE(chunked);
+    REQUIRE(chunked->update("a"));
+    REQUIRE(chunked->update(""));
+    REQUIRE(chunked->update("bc"));
+    const auto chunks = chunked->finish();
+    REQUIRE(chunks);
+    CHECK(*chunks == *abc);
+    const auto binary = fs::content_digest(std::string("a\0b", 3));
+    const auto plain = fs::content_digest("a");
+    REQUIRE(binary);
+    REQUIRE(plain);
+    CHECK(*binary != *plain);
+}
+
+TEST_CASE("fs: content verification rejects changed bytes, unstable reads and nonregular files") {
+    const test::TempDir dir;
+    const auto path = dir.path() / "raw";
+    const std::string bytes("UTF8\0binary\r\n", 13);
+    REQUIRE(fs::write_file_atomic(path, bytes));
+    const auto hash = fs::content_digest(bytes);
+    REQUIRE(hash);
+    const auto verified = fs::verified_file_revision(path, *hash, {});
+    REQUIRE(verified);
+    CHECK(*verified == *fs::file_revision(path));
+    const auto mtime = std::filesystem::last_write_time(path);
+    std::ofstream(path, std::ios::binary) << "changed bytes";
+    std::filesystem::last_write_time(path, mtime);
+    const auto changed = fs::verified_file_revision(path, *hash, {});
+    REQUIRE(changed);
+    CHECK_FALSE(*changed);
+    CHECK_FALSE(fs::verified_file_revision(dir.path(), *hash, {}));
+    CHECK_FALSE(fs::verified_file_revision(path, *hash, [] { return true; }));
+    REQUIRE(fs::write_file_atomic(path, bytes));
+    bool replaced = false;
+    const auto unstable = fs::verified_file_revision(path, *hash, [&] {
+        if (!std::exchange(replaced, true)) REQUIRE(fs::write_file_atomic(path, "replacement"));
+        return false;
+    });
+    REQUIRE(unstable);
+    CHECK_FALSE(*unstable);
+}
 namespace stdfs = std::filesystem;
 
 namespace {
@@ -111,6 +162,39 @@ TEST_CASE("fs: checked replacement detects external changes during staging with 
     REQUIRE(changed.error); CHECK(changed.error->code == fs::kErrorConflict); CHECK_FALSE(changed.published);
     CHECK(*fs::read_file(path) == "external"); CHECK(count_entries(dir.path()) == 1);
 }
+
+#ifdef __FreeBSD__
+TEST_CASE("fs: checked writes tolerate delayed ctime but reject changed permissions") {
+    for (const bool permissions : {false, true}) {
+        const test::TempDir dir;
+        const auto path = dir.path() / "checked";
+        std::ofstream(path) << "old";
+        const auto stamp = stdfs::last_write_time(path);
+        int checks = 0;
+        const auto outcome = fs::write_file_checked(path, "new", std::string("old"), [&] {
+            if (++checks == 3) {
+                if (permissions)
+                    stdfs::permissions(path, stdfs::perms::owner_exec, stdfs::perm_options::add);
+                else
+                    stdfs::last_write_time(path, stamp);
+            }
+            return false;
+        });
+        if (permissions) {
+            REQUIRE(outcome.error);
+            CHECK(outcome.error.value_or(Error{}).code == fs::kErrorConflict);
+            CHECK_FALSE(outcome.published);
+            CHECK(*fs::read_file(path) == "old");
+        } else {
+            const auto error = outcome.error.value_or(Error{});
+            INFO(error.message);
+            CHECK_FALSE(outcome.error);
+            CHECK(outcome.published);
+            CHECK(*fs::read_file(path) == "new");
+        }
+    }
+}
+#endif
 
 TEST_CASE("fs: checked writes reject leaf symlinks and special files while preserving hard links") {
     test::TempDir dir;

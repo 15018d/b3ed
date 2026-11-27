@@ -70,6 +70,7 @@ PY
     echo "ok   $name"
 }
 check rename_multi normal "$RENAMED" "$RENAMED_OTHER" F2 sleep:0.5 text:name Return sleep:1.5
+check rename_metadata metadata $'// unsaved\n'"$RENAMED" "$RENAMED_OTHER" ctrl+Home 'text:// unsaved' Return Right Right Right Right F2 sleep:0.5 text:name Return sleep:1.5
 check rename_plain plain "$RENAMED" "$RENAMED_OTHER" F2 sleep:0.5 text:name Return sleep:1.5
 check rename_direct direct "$RENAMED" "$RENAMED_OTHER" F2 text:name Return sleep:1.5
 check rename_default prepare_default "$RENAMED" "$RENAMED_OTHER" F2 sleep:0.5 text:name Return sleep:1.5

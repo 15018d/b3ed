@@ -10,6 +10,7 @@
 #include <iterator>
 #include <utility>
 
+#include "platform/content_digest.hpp"
 #include "platform/fs.hpp"
 
 namespace b3ed {
@@ -244,6 +245,7 @@ json::Value session_to_json(const Session& s) {
             if (u->disk_mtime) t.set("disk_mtime", *u->disk_mtime);
             if (u->disk_missing) t.set("disk_missing", true);
             if (u->disk_revision) t.set("disk_revision", *u->disk_revision);
+            if (u->disk_digest) t.set("disk_digest", *u->disk_digest);
             o.set("unsaved", std::move(t));
         }
         buffers.emplace_back(std::move(o));
@@ -316,6 +318,10 @@ Result<Session> session_from_json(const json::Value& v, std::vector<std::string>
                     if (const auto* revision = u->find("disk_revision"); revision && revision->as_string() &&
                         revision->as_string()->size() <= 512)
                         t.disk_revision = *revision->as_string();
+                    if (const auto* digest = u->find("disk_digest");
+                        digest && digest->as_string() &&
+                        fs::valid_content_digest(*digest->as_string()))
+                        t.disk_digest = *digest->as_string();
                     out.unsaved = std::move(t);
                 }
             }

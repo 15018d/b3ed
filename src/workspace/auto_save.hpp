@@ -48,6 +48,7 @@ public:
     void on_disk_conflict();               // файл изменён на диске — пауза до ручного сохранения
     // Отложить попытку (например, идёт композиция IME): повторить через delay.
     void postpone(Clock::time_point now);
+    void wait_for_io() noexcept { deadline_.reset(); }
 
     // ---- решение
     bool due(Clock::time_point now) const noexcept { return deadline_ && now >= *deadline_; }

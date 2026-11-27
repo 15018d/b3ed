@@ -67,14 +67,25 @@ void EditorApp::workspace_edit_poll() {
         old.complete(Error{0, "Workspace edit cancelled"}, 0);
         return;
     }
-    auto ready = workspace_edit_loader_->take();
-    if (!ready || ready->sequence != workspace_edit_->sequence) return;
-    auto operation = std::move(*workspace_edit_);
-    workspace_edit_.reset();
-    if (!ready->result) {
-        operation.complete(ready->result.error(), 0);
-        return;
+    if (!workspace_edit_->loaded) {
+        auto ready = workspace_edit_loader_->take();
+        if (!ready || ready->sequence != workspace_edit_->sequence) return;
+        if (!ready->result) {
+            const auto complete = std::move(workspace_edit_->complete);
+            workspace_edit_.reset();
+            complete(ready->result.error(), 0);
+            return;
+        }
+        workspace_edit_->loaded = std::move(*ready->result);
+        for (auto& buffer : *workspace_edit_->loaded)
+            buffer->set_file_verifier(workspace_.file_verifier());
     }
+    auto& operation = *workspace_edit_;
+    const auto fail = [&](const Error& error) {
+        const auto complete = std::move(operation.complete);
+        workspace_edit_.reset();
+        complete(error, 0);
+    };
     std::vector<BufferEdit> batch;
     for (const auto& edit : operation.edits) {
         Buffer* buffer = workspace_.find(edit.path);
@@ -84,28 +95,26 @@ void EditorApp::workspace_edit_poll() {
                 revision->second.text != buffer->document().version() ||
                 (!revision->second.lsp && buffer->is_modified()) ||
                 (edit.version && revision->second.lsp != edit.version)) {
-                operation.complete(
-                    Error{0, "An edited document changed or is not synchronized with this server"},
-                    0);
+                fail(
+                    Error{0, "An edited document changed or is not synchronized with this server"});
                 return;
             }
         } else {
             if (edit.version) {
-                operation.complete(Error{0, "The server returned a version for a closed document"},
-                                   0);
+                fail(Error{0, "The server returned a version for a closed document"});
                 return;
             }
-            for (const auto& loaded : *ready->result)
+            for (const auto& loaded : *operation.loaded)
                 if (loaded->path() && *loaded->path() == edit.path) buffer = loaded.get();
         }
         if (!buffer) {
-            operation.complete(Error{0, "An edited file is no longer available"}, 0);
+            fail(Error{0, "An edited file is no longer available"});
             return;
         }
         auto plan =
             lsp::plan_text_edits(edit.edits, buffer->document().text(), operation.context.encoding);
         if (!plan) {
-            operation.complete(plan.error(), 0);
+            fail(plan.error());
             return;
         }
         const auto views = views_of(*buffer);
@@ -115,24 +124,27 @@ void EditorApp::workspace_edit_poll() {
             {buffer, buffer->document().version(), std::move(*plan), std::move(selections)});
     }
     if (const auto status = apply_edit_batch(batch); !status) {
-        operation.complete(status, 0);
+        if (status.error().code == kDiskVerificationPending) return;
+        fail(status.error());
         return;
     }
-    for (auto& loaded : *ready->result) {
+    auto applied = std::move(operation);
+    workspace_edit_.reset();
+    for (auto& loaded : *applied.loaded) {
         Buffer& buffer = workspace_.add(std::move(loaded));
         if (buffer.is_modified()) buffer.auto_save().on_edit(Clock::now());
         open_view(buffer);
     }
     for (const auto& edit : batch)
         if (views_of(*edit.buffer).empty()) open_view(*edit.buffer);
-    if (const Buffer* source = workspace_.find(operation.context.source))
+    if (const Buffer* source = workspace_.find(applied.context.source))
         activate_existing_view(*source);
     // Новые вкладки не должны уводить фокус из панели ожидающего действия.
     if (quick_->is_open())
         host_->set_focus(&quick_->input());
     else
         host_->set_focus(group_->active());
-    operation.complete({}, batch.size());
+    applied.complete({}, batch.size());
 }
 
 }  // namespace b3ed::app

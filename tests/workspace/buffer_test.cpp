@@ -6,8 +6,10 @@
 #include <format>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include "platform/content_digest.hpp"
 #include "platform/fs.hpp"
 #include "tests/temp_dir.hpp"
 #include "workspace/workspace.hpp"
@@ -15,6 +17,101 @@
 using namespace b3ed;
 using namespace std::chrono_literals;
 using R = Buffer::AutoSaveResult;
+
+namespace {
+bool verified_change(const Buffer& buffer) {
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
+    for (;;) {
+        const bool changed = buffer.changed_on_disk();
+        if (!buffer.disk_verification()) return changed;
+        if (std::chrono::steady_clock::now() >= deadline) {
+            FAIL("File verification timed out");
+            return true;
+        }
+        std::this_thread::sleep_for(1ms);
+    }
+}
+}  // namespace
+
+TEST_CASE("buffer: background verification accepts metadata changes but protects original bytes") {
+    const test::TempDir dir;
+    const auto path = dir.path() / "saved.txt";
+    REQUIRE(fs::write_file_atomic(path, "original"));
+    const auto verifier = std::make_shared<FileVerifier>(nullptr);
+    auto opened = Buffer::open(path);
+    REQUIRE(opened);
+    auto& buffer = **opened;
+    buffer.set_file_verifier(verifier);
+    const auto original = buffer.disk_digest();
+    REQUIRE(original);
+    REQUIRE(buffer.document().replace(0, 8, "local"));
+    std::filesystem::permissions(path, std::filesystem::perms::owner_exec,
+                                 std::filesystem::perm_options::add);
+    CHECK_FALSE(verified_change(buffer));
+    CHECK(buffer.document().text().text() == "local");
+    CHECK(buffer.disk_digest() == original);
+    buffer.auto_save().configure(AutoSave::Mode::kAfterDelay, 1ms);
+    std::filesystem::permissions(path, std::filesystem::perms::owner_exec,
+                                 std::filesystem::perm_options::remove);
+    CHECK(buffer.auto_save_now(Buffer::Clock::now(), false).result == R::kPostponed);
+    CHECK_FALSE(buffer.auto_save().conflict());
+    CHECK_FALSE(buffer.auto_save().deadline());
+    CHECK_FALSE(verified_change(buffer));
+    CHECK(buffer.auto_save_now(Buffer::Clock::now(), false).result == R::kSaved);
+    const auto mtime = std::filesystem::last_write_time(path);
+    std::ofstream(path) << "other";
+    std::filesystem::last_write_time(path, mtime);
+    CHECK(verified_change(buffer));
+    REQUIRE(buffer.document().insert(5, "!"));
+    buffer.auto_save().configure(AutoSave::Mode::kAfterDelay, 1ms);
+    CHECK(buffer.auto_save_now(Buffer::Clock::now(), false).result == R::kConflict);
+    CHECK(*fs::read_file(path) == "other");
+    REQUIRE(buffer.save());
+    CHECK_FALSE(verified_change(buffer));
+    const auto expected = fs::content_digest("local!");
+    REQUIRE(expected);
+    CHECK(buffer.disk_digest() == std::optional<std::string>{*expected});
+}
+
+TEST_CASE(
+    "buffer: saved raw digest survives format changes and recovery without trusting foreign "
+    "contents") {
+    const test::TempDir dir;
+    const auto path = dir.path() / "utf16.txt";
+    const auto doc = std::make_shared<Document>("first\nsecond\n", LineEnding::CRLF);
+    doc->set_encoding(Encoding::Utf16LE, true);
+    Buffer saved(doc, path);
+    REQUIRE(saved.save());
+    const auto raw = fs::read_file(path);
+    REQUIRE(raw);
+    CHECK(saved.disk_digest() == fs::content_digest(*raw).value());
+    const auto verifier = std::make_shared<FileVerifier>(nullptr);
+    const auto revision = saved.disk_revision();
+    const auto digest = saved.disk_digest();
+    auto recovered = Buffer::open(path);
+    REQUIRE(recovered);
+    (*recovered)->set_file_verifier(verifier);
+    REQUIRE((*recovered)
+                ->restore_unsaved("draft", LineEnding::LF, Encoding::Utf8, false, false, revision,
+                                  digest));
+    std::filesystem::permissions(path, std::filesystem::perms::owner_exec,
+                                 std::filesystem::perm_options::add);
+    CHECK_FALSE(verified_change(**recovered));
+    REQUIRE(fs::write_file_atomic(path, "foreign"));
+    auto again = Buffer::open(path);
+    REQUIRE(again);
+    (*again)->set_file_verifier(verifier);
+    REQUIRE((*again)->restore_unsaved("draft", LineEnding::LF, Encoding::Utf8, false, false,
+                                      revision, digest));
+    CHECK(verified_change(**again));
+    auto legacy = Buffer::open(path);
+    REQUIRE(legacy);
+    (*legacy)->set_file_verifier(verifier);
+    REQUIRE((*legacy)->restore_unsaved("draft", LineEnding::LF, Encoding::Utf8, false, false,
+                                       revision));
+    CHECK((*legacy)->changed_on_disk());
+    CHECK_FALSE((*legacy)->disk_verification());
+}
 
 namespace {
 

@@ -223,6 +223,11 @@ void EditorApp::poll_plugins() {
     }
 }
 void EditorApp::apply_plugin_edit_commands(const plugins::Update& update, plugins::Effects plan) {
+    if (update.generation != plugin_generation_ ||
+        (update.automatic && ((update.document && update.document->cancelled) ||
+                              (update.task && update.task->cancelled) ||
+                              (update.resource && update.resource->cancelled))))
+        return;
     const auto* captured = update.context.find("text");
     Buffer* buffer = workspace_.find(static_cast<std::uint64_t>(integer(update.context, "buffer")));
     if (!plan.edits.empty() || !plan.commands.empty()) {
@@ -266,6 +271,15 @@ void EditorApp::apply_plugin_edit_commands(const plugins::Update& update, plugin
         const auto old_depth = std::exchange(plugin_depth_, update.depth + 1);
         const auto status = apply_edit_batch(std::span(&edit, 1));
         plugin_depth_ = old_depth;
+        if (!status && status.error().code == kDiskVerificationPending) {
+            plan.edits = std::move(edit.replacements);
+            Buffer* target = buffer;
+            (void)defer_disk_action(std::span(&target, 1),
+                                    [this, update, plan = std::move(plan)]() mutable {
+                                        apply_plugin_edit_commands(update, std::move(plan));
+                                    });
+            return;
+        }
         if (!status) { finish_plugin_form(update, {}, 0, status.error().message, true); plugin_log(update.plugin + ": " + status.error().message, true); return; }
     }
     for (const auto& message : plan.logs) plugin_log(update.plugin + ": " + message);

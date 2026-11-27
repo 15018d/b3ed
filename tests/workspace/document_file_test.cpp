@@ -77,7 +77,7 @@ TEST_CASE("document_file: failed save keeps both file and modified state") {
     doc.set_encoding(Encoding::Utf16LE, true);  // невалидный UTF-8 не выразить в UTF-16
     REQUIRE(doc.insert(0, "!"));
 
-    const Status st = save_document(doc, path);
+    const auto st = save_document(doc, path);
     REQUIRE_FALSE(st);
     CHECK(st.error().message.find("keep.txt") != std::string::npos);
     CHECK(slurp(path) == "original");

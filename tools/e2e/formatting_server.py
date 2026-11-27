@@ -6,6 +6,8 @@ import json
 import re
 import sys
 import time
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 mode = sys.argv[1]
 texts = {}
@@ -51,6 +53,9 @@ while True:
         texts[params["textDocument"]["uri"]] = params["contentChanges"][-1]["text"]
     elif method in ("textDocument/formatting", "textDocument/rangeFormatting"):
         requests += 1
+        if mode == "metadata":
+            path = Path(unquote(urlsplit(params['textDocument']['uri']).path))
+            path.chmod(path.stat().st_mode ^ 0o100)
         if mode in ("delay", "supersede", "external"):
             time.sleep(0.8)
         if mode == "error":
