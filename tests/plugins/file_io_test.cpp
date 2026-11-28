@@ -128,6 +128,7 @@ struct Loader {
         REQUIRE(service->command("files", "test", context(version), std::move(args))); wait_status(expected);
     }
 };
+#ifndef _WIN32
 std::string shell_quote(std::string_view text) {
     std::string result = "'";
     for (const char c : text) { if (c == '\'') result += "'\\''"; else result += c; }
@@ -149,6 +150,14 @@ std::filesystem::path fake_reader(test::TempDir& dir) {
     std::filesystem::permissions(path, std::filesystem::perms::owner_all);
     return path;
 }
+#else
+std::filesystem::path fake_reader(test::TempDir& dir) {
+    const auto executable = fs::executable_path(); REQUIRE(executable);
+    const auto copy = dir.path() / "b3ed-test-reader.exe";
+    std::filesystem::copy_file(*executable, copy);
+    return copy;
+}
+#endif
 
 namespace {
 json::Value write_options(const std::filesystem::path& path, std::string text, std::optional<std::string> expected = std::nullopt) {
@@ -509,7 +518,7 @@ TEST_CASE("plugin file IO: service reads outside the plugin root and preserves i
 
 TEST_CASE("plugin file IO: a full-size file survives worst-case JSON escaping and protected Lua delivery") {
     test::TempDir dir;
-    const auto path = dir.path() / "nul.txt";
+    const auto path = dir.path() / "null-bytes.txt";
     const std::string contents(kMaxReadBytes, '\0');
     { std::ofstream(path, std::ios::binary) << contents; }
     const auto executable = fs::executable_path(); REQUIRE(executable);
@@ -517,7 +526,7 @@ TEST_CASE("plugin file IO: a full-size file survives worst-case JSON escaping an
     auto wakes = std::make_shared<std::atomic<int>>(0);
     auto read = FileRead::start(*executable, *request, [wakes] { ++*wakes; }); REQUIRE(read);
     REQUIRE(wait_until([&] { return wakes->load() > 0; }));
-    const auto response = (*read)->take(); REQUIRE(response.find("ok")->as_bool() == true);
+    const auto response = (*read)->take(); INFO(json::write(response)); REQUIRE(response.find("ok")->as_bool() == true);
     CHECK(text_value(response) == contents);
     VM vm(R"(b3ed.register_command('test',function(ctx,args)
         b3ed.start_task({id='read'},function() local r=b3ed.read_text_file(args);assert(r.ok);return #r.text end,
@@ -543,7 +552,13 @@ TEST_CASE("plugin file IO: symlinks and parent components retain normal filesyst
     const auto outside = dir.path() / "outside";
     std::filesystem::create_directories(base);
     std::filesystem::create_directories(outside / "sub");
-    std::filesystem::create_directory_symlink(outside / "sub", base / "link");
+    std::error_code symlink_error;
+    std::filesystem::create_directory_symlink(outside / "sub", base / "link", symlink_error);
+#ifdef _WIN32
+    if (symlink_error) { MESSAGE("Symlink test requires Windows Developer Mode or privilege"); return; }
+#else
+    REQUIRE_FALSE(symlink_error);
+#endif
     { std::ofstream(base / "file") << "wrong"; std::ofstream(outside / "file") << "correct"; }
     json::Object value; value.set("path", "link/../file"); value.set("base", fs::to_utf8(base));
     const auto request = parse_read_request(value); REQUIRE(request);

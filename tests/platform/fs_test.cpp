@@ -174,38 +174,6 @@ TEST_CASE("fs: checked replacement detects external changes during staging with 
     CHECK(*fs::read_file(path) == "external"); CHECK(count_entries(dir.path()) == 1);
 }
 
-#ifdef __FreeBSD__
-TEST_CASE("fs: checked writes tolerate delayed ctime but reject changed permissions") {
-    for (const bool permissions : {false, true}) {
-        const test::TempDir dir;
-        const auto path = dir.path() / "checked";
-        std::ofstream(path) << "old";
-        const auto stamp = stdfs::last_write_time(path);
-        int checks = 0;
-        const auto outcome = fs::write_file_checked(path, "new", std::string("old"), [&] {
-            if (++checks == 3) {
-                if (permissions)
-                    stdfs::permissions(path, stdfs::perms::owner_exec, stdfs::perm_options::add);
-                else
-                    stdfs::last_write_time(path, stamp);
-            }
-            return false;
-        });
-        if (permissions) {
-            REQUIRE(outcome.error);
-            CHECK(outcome.error.value_or(Error{}).code == fs::kErrorConflict);
-            CHECK_FALSE(outcome.published);
-            CHECK(*fs::read_file(path) == "old");
-        } else {
-            const auto error = outcome.error.value_or(Error{});
-            INFO(error.message);
-            CHECK_FALSE(outcome.error);
-            CHECK(outcome.published);
-            CHECK(*fs::read_file(path) == "new");
-        }
-    }
-}
-#endif
 
 TEST_CASE("fs: checked writes reject leaf symlinks and special files while preserving hard links") {
     test::TempDir dir;

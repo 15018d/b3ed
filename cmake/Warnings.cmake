@@ -7,6 +7,10 @@ function(b3ed_set_warnings target)
   if(B3ED_WERROR)
     target_compile_options(${target} PRIVATE -Werror)
   endif()
+  if(MINGW)
+    # Поставка не зависит от libstdc++/libgcc/libwinpthread DLL из MSYS2.
+    target_link_options(${target} PRIVATE -static)
+  endif()
   b3ed_apply_sanitizers(${target})
 endfunction()
 

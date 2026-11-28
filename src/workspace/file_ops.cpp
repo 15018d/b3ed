@@ -26,6 +26,7 @@ bool present(const stdfs::path& p) {
 }
 
 Status create_parents(const stdfs::path& p) {
+    if (const auto status = fs::check_path_support(p); !status) return status;
     std::error_code ec;
     stdfs::create_directories(p.parent_path(), ec);
     if (ec) return fs_error(ec, "cannot create", p.parent_path());
@@ -53,13 +54,30 @@ Result<stdfs::path> resolve_name(const stdfs::path& base, std::string_view typed
     if (name.empty()) return Error{0, "Type a name"};
     for (const char c : name) {
         const auto u = static_cast<unsigned char>(c);
+#ifdef _WIN32
+        const bool bad = u < 32 || std::string_view("<>\"|?*").find(c) != std::string_view::npos;
+#else
         const bool bad = u == 0;
+#endif
         if (bad) return Error{0, std::format("A file name cannot contain '{}'", u < 0x20 ? std::string("\\x") + std::format("{:02x}", u) : std::string(1, c))};
     }
     // Последний компонент — до нормализации: "x/.." после неё стал бы именем родителя.
     std::string_view trimmed = name;
-    while (trimmed.size() > 1 && trimmed.back() == '/') trimmed.remove_suffix(1);
+    const auto separator = [](char c) {
+#ifdef _WIN32
+        return c == '/' || c == '\\';
+#else
+        return c == '/';
+#endif
+    };
+    while (trimmed.size() > 1 && separator(trimmed.back())) trimmed.remove_suffix(1);
     const stdfs::path typed_path = fs::from_utf8(trimmed);
+    if (const auto status = fs::check_path_support(typed_path); !status) return status.error();
+#ifdef _WIN32
+    if (const auto colon = trimmed.find(':'); colon != std::string_view::npos &&
+        (colon != 1 || !typed_path.is_absolute() || trimmed.find(':', colon + 1) != std::string_view::npos))
+        return Error{0, "A file name cannot contain ':'"};
+#endif
     const stdfs::path last = typed_path.filename();
     if (last.empty() || last == "." || last == "..") return Error{0, std::format("'{}' is not a valid name", name)};
     return (typed_path.is_absolute() ? typed_path : base / typed_path).lexically_normal();
@@ -71,6 +89,7 @@ Status create_file(const stdfs::path& path) {
 }
 
 Status create_folder(const stdfs::path& path) {
+    if (const auto status = fs::check_path_support(path); !status) return status;
     if (present(path)) return exists_error(path);
     std::error_code ec;
     stdfs::create_directories(path, ec);
@@ -79,6 +98,8 @@ Status create_folder(const stdfs::path& path) {
 }
 
 Status duplicate(const stdfs::path& from, const stdfs::path& to) {
+    if (const auto status = fs::check_path_support(from); !status) return status;
+    if (const auto status = fs::check_path_support(to); !status) return status;
     if (present(to)) return exists_error(to);
     if (within(to, from)) return Error{0, std::format("Cannot copy '{}' into itself", fs::to_utf8(from.filename()))};
     if (auto st = create_parents(to); !st) return st;
@@ -89,6 +110,8 @@ Status duplicate(const stdfs::path& from, const stdfs::path& to) {
 }
 
 Status move(const stdfs::path& from, const stdfs::path& to) {
+    if (const auto status = fs::check_path_support(from); !status) return status;
+    if (const auto status = fs::check_path_support(to); !status) return status;
     if (from.lexically_normal() == to.lexically_normal()) return {};
     if (within(to, from)) return Error{0, std::format("Cannot move '{}' into itself", fs::to_utf8(from.filename()))};
     if (present(to)) return exists_error(to);

@@ -444,7 +444,7 @@ void EditorApp::run_find_in_files() {
 std::string EditorApp::display_path(const std::filesystem::path& p) const {
     if (project_) {
         const auto rel = p.lexically_relative(project_->root_path());
-        if (!rel.empty() && *rel.begin() != "..") return rel.generic_string();
+        if (!rel.empty() && *rel.begin() != "..") return fs::to_generic_utf8(rel);
     }
     return fs::to_utf8(p);
 }
@@ -577,7 +577,7 @@ std::string EditorApp::display_dir(const std::filesystem::path& file) const {
     if (project_) {
         const std::filesystem::path rel = dir.lexically_relative(project_->root_path());
         if (!rel.empty() && *rel.begin() != "..")
-            return rel == "." ? std::string() : rel.generic_string();
+            return rel == "." ? std::string() : fs::to_generic_utf8(rel);
     }
     return fs::to_utf8(dir);
 }

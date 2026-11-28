@@ -21,6 +21,14 @@ using namespace std::chrono_literals;
 
 namespace {
 json::Value options(const std::filesystem::path& cwd, std::vector<std::string> argv) {
+#ifdef _WIN32
+    // Python доступен и без Unix-утилит в PATH нативной Windows.
+    if (argv.front() == "cat") argv = {"python3", "-c", "import sys;sys.stdout.buffer.write(sys.stdin.buffer.read())"};
+    else if (argv.front() == "true") argv = {"python3", "-c", "pass"};
+    else if (argv.front() == "sleep") argv = {"python3", "-c", "import sys,time;time.sleep(float(sys.argv[1]))", argv.at(1)};
+    else if (argv.front() == "printf") argv = {"python3", "-c", "import sys;sys.stdout.write(sys.argv[1])", argv.at(1)};
+    if (argv.front() == "python3") argv.insert(argv.begin() + 1, {"-X", "utf8"});
+#endif
     json::Array args; for (auto& arg : argv) args.emplace_back(std::move(arg));
     json::Object value; value.set("argv", std::move(args)); value.set("cwd", fs::to_utf8(cwd)); return value;
 }
@@ -227,9 +235,15 @@ json::Value blocked_options(const std::filesystem::path& cwd) {
 
 TEST_CASE("plugin process IO: service preserves UTF-8, environment, stdin and nonzero exit") {
     Loader loader;
+#ifdef _WIN32
+    auto request = options(loader.dir.path(), {"python3", "-c",
+        "import os,sys;sys.stdout.write(sys.stdin.read()+os.environ['B3ED_VALUE']+'|'+os.environ['B3ED_SECOND']+'|'+sys.argv[1]);sys.stderr.write('err');sys.exit(3)", "$HOME;literal"});
+    json::Object env; env.set("B3ED_VALUE", "é🙂"); env.set("B3ED_SECOND", "lower"); request.as_object()->set("env", std::move(env)); request.as_object()->set("stdin", "input:");
+#else
     auto request = options(loader.dir.path(), {"python3", "-c",
         "import os,sys;sys.stdout.write(sys.stdin.read()+os.environ['B3ED_VALUE']+'|'+os.environ['b3ed_value']+'|'+sys.argv[1]);sys.stderr.write('err');sys.exit(3)", "$HOME;literal"});
     json::Object env; env.set("B3ED_VALUE", "é🙂"); env.set("b3ed_value", "lower"); request.as_object()->set("env", std::move(env)); request.as_object()->set("stdin", "input:");
+#endif
     loader.run(request); loader.wait_status("process:1:3:input:é🙂|lower|$HOME;literal:err"); loader.probe("alive:1");
     for (const auto& update : loader.updates) CHECK_FALSE(update.stopped);
 }
@@ -306,14 +320,25 @@ TEST_CASE("plugin process IO: shipped Process Report example runs its configured
     std::filesystem::copy(root / "examples/plugins/process_report", loader.dir.path() / "process_report", std::filesystem::copy_options::recursive);
     loader.reload();
     auto original = context(); original.metadata.as_object()->set("path", fs::to_utf8(loader.dir.path() / "source.txt"));
+#ifdef _WIN32
+    json::Object settings;
+    settings.set("argv", json::Array{"python3", "-X", "utf8", "-c",
+        "import sys;data=sys.stdin.buffer.read();print(data.count(b'\\n'),len(data.split()),len(data))"});
+    json::Object plugins; plugins.set("process_report", std::move(settings));
+    original.settings[0] = std::move(plugins);
+#endif
     REQUIRE(loader.service->command("process_report", "run", std::move(original), json::Object{}));
     std::string output;
-    REQUIRE(loader.wait([&](const auto& update) {
+    const bool completed = loader.wait([&](const auto& update) {
         const auto result = plan_effects(update.result, "source");
         if (!result || result->panels.empty()) return false;
         CHECK(result->panels.front().title == "Process Report"); output = result->panels.front().text; return true;
-    }));
+    });
+    std::string trace;
+    if (!completed) for (const auto& update : loader.updates) trace += json::write(update.result) + '\n';
+    REQUIRE_MESSAGE(completed, trace);
     CHECK(output.starts_with("Exit code: 0\n"));
+    CHECK(output.find('\r') == std::string::npos);
     const auto start = output.find("stdout:\n"); REQUIRE(start != std::string::npos);
     std::istringstream counts(output.substr(start + 8)); int lines = 0; int words = 0; int bytes = 0;
     counts >> lines >> words >> bytes; CHECK(lines == 0); CHECK(words == 1); CHECK(bytes == 6);

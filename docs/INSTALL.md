@@ -1,7 +1,7 @@
 # Сборка и установка
 
-Linux с X11 или Wayland; порт FreeBSD 14.4+ проверен на 14.4 amd64 с UFS/ZFS в VM.
-Требования FreeBSD, выбор компилятора и границы проверки — [FREEBSD.md](FREEBSD.md).
+Linux с X11 или Wayland и Windows 10 1809+.
+Сборка и установка Windows описаны в [WINDOWS.md](WINDOWS.md); ниже — Linux.
 
 ## Сборка
 
@@ -66,7 +66,7 @@ DESTDIR="$PWD/stage" cmake --install build/release --prefix /usr
 ```
 
 Результат будет в `stage/usr/bin` и `stage/usr/share`. Это дерево ещё не является
-пакетом `.deb`, AppImage или FreeBSD pkg: формат выпуска выбирается отдельно.
+пакетом `.deb` или AppImage: формат выпуска выбирается отдельно.
 
 ## Автоматические проверки
 

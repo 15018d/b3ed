@@ -9,3 +9,7 @@ if(B3ED_BUILD_GUI)
 endif()
 b3ed_link_sanitizer_support(b3ed)
 b3ed_set_warnings(b3ed)
+
+if(WIN32)
+  target_link_options(b3ed PRIVATE -municode)
+endif()

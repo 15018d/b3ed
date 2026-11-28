@@ -77,10 +77,21 @@ b3ed_set_warnings(b3ed_tests)
 b3ed_link_sanitizer_support(b3ed_tests)
 add_test(NAME b3ed_tests COMMAND b3ed_tests)
 target_include_directories(b3ed_tests PRIVATE ${PROJECT_SOURCE_DIR})
-add_library(b3ed_http_resolver_shim SHARED platform/http_resolver_shim.cpp)
-target_link_libraries(b3ed_http_resolver_shim PRIVATE ${CMAKE_DL_LIBS})
-add_dependencies(b3ed_tests b3ed_http_resolver_shim)
-target_compile_definitions(b3ed_tests PRIVATE B3ED_HTTP_RESOLVER_SHIM="$<TARGET_FILE:b3ed_http_resolver_shim>")
+if(WIN32)
+  # Эти сценарии проверяют POSIX shell, права Unix и LD_PRELOAD. Эквиваленты
+  # системных операций Windows находятся в platform/windows_test.cpp.
+  get_target_property(_b3ed_test_sources b3ed_tests SOURCES)
+  list(REMOVE_ITEM _b3ed_test_sources platform/fs_test.cpp platform/process_test.cpp
+    platform/owned_process_test.cpp terminal/session_test.cpp)
+  set_property(TARGET b3ed_tests PROPERTY SOURCES "${_b3ed_test_sources}")
+  target_sources(b3ed_tests PRIVATE platform/windows_test.cpp)
+  target_link_options(b3ed_tests PRIVATE -municode)
+else()
+  add_library(b3ed_http_resolver_shim SHARED platform/http_resolver_shim.cpp)
+  target_link_libraries(b3ed_http_resolver_shim PRIVATE ${CMAKE_DL_LIBS})
+  add_dependencies(b3ed_tests b3ed_http_resolver_shim)
+  target_compile_definitions(b3ed_tests PRIVATE B3ED_HTTP_RESOLVER_SHIM="$<TARGET_FILE:b3ed_http_resolver_shim>")
+endif()
 if(B3ED_BUILD_GUI)
   target_sources(b3ed_tests PRIVATE
     render/font_test.cpp

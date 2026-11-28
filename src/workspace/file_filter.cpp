@@ -86,6 +86,7 @@ bool FileFilter::excluded(std::string_view name, bool is_dir) const noexcept {
 }
 
 Result<std::vector<DirEntry>> list_directory(const std::filesystem::path& dir, const FileFilter& filter) {
+    if (const auto status = fs::check_path_support(dir); !status) return status.error();
     std::error_code ec;
     std::filesystem::directory_iterator it(dir, std::filesystem::directory_options::skip_permission_denied, ec);
     if (ec) return Error{ec.value(), std::format("{}: {}", fs::to_utf8(dir), ec.message())};
@@ -108,8 +109,11 @@ Result<std::vector<DirEntry>> list_directory(const std::filesystem::path& dir, c
 
 PathQuery split_path_query(std::string_view text, const std::filesystem::path& base) {
     std::string t(text);
+#ifdef _WIN32
+    std::ranges::replace(t, '\\', '/');
+#endif
     if (t == "~" || t.starts_with("~/")) {
-        if (const auto home = fs::home_dir()) t = fs::to_utf8(*home) + (t.size() > 1 ? t.substr(1) : std::string("/"));
+        if (const auto home = fs::home_dir()) t = fs::to_generic_utf8(*home) + (t.size() > 1 ? t.substr(1) : std::string("/"));
     }
     // Последний разделитель отделяет каталог от начала имени.
     const std::size_t sep = t.find_last_of('/');
@@ -122,8 +126,9 @@ PathQuery split_path_query(std::string_view text, const std::filesystem::path& b
         const std::string dir_text = t.substr(0, sep + 1);
         dir = fs::from_utf8(dir_text);
         name = t.substr(sep + 1);
-        if (dir.is_relative()) dir = base / dir;
+        if (fs::check_path_support(dir) && dir.is_relative()) dir = base / dir;
     }
+    if (!fs::check_path_support(dir)) return {std::move(dir), std::move(name)};
     dir = dir.lexically_normal();
     if (!dir.has_filename() && dir.has_relative_path()) dir = dir.parent_path();  // "a/b/" → "a/b"
     return {std::move(dir), std::move(name)};

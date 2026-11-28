@@ -1,6 +1,6 @@
 # Проверки GUI
 
-FreeBSD: пакеты, переносимый запуск Xvfb и нативная проверка — [FREEBSD.md](FREEBSD.md).
+Автоматизация X11/Wayland ниже относится к Linux. Проверки Windows — [WINDOWS.md](WINDOWS.md).
 
 ## X11
 

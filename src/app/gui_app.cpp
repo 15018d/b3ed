@@ -19,7 +19,7 @@ int run_gui(const GuiOptions& options) {
     if (!opts.settings_file) {
         if (const auto dir = fs::config_dir()) opts.settings_file = *dir / "settings.json";
     }
-    if (opts.settings_file) {
+    if (opts.settings_file && fs::check_path_support(*opts.settings_file)) {
         std::error_code error;
         const auto absolute = std::filesystem::absolute(*opts.settings_file, error);
         if (!error) opts.settings_file = absolute.lexically_normal();

@@ -7,17 +7,24 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#ifdef __FreeBSD__
-#include <sys/stat.h>
-
-#include "platform/content_digest.hpp"
+#ifdef _WIN32
+#include "platform/windows.hpp"
 #endif
 
 namespace b3ed::fs {
 namespace {
+struct PathLess {
+    bool operator()(const std::filesystem::path& a, const std::filesystem::path& b) const {
+#ifdef _WIN32
+        return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_LESS_THAN;
+#else
+        return a < b;
+#endif
+    }
+};
 struct WriteLocks {
     std::mutex guard;
-    std::map<std::filesystem::path, std::weak_ptr<std::mutex>> entries;
+    std::map<std::filesystem::path, std::weak_ptr<std::mutex>, PathLess> entries;
 };
 std::shared_ptr<std::mutex> write_mutex(const std::filesystem::path& path) {
     // Процессное время жизни: отложенная уборка может пережить деструкторы main.
@@ -36,21 +43,12 @@ Result<std::filesystem::file_status> target_status(const std::filesystem::path& 
     if (error && error != std::errc::no_such_file_or_directory) return Error{error.value(), error.message()};
     return status;
 }
-#ifdef __FreeBSD__
-// UFS soft updates может позднее изменить только ctime. Остальные атрибуты
-// исходного inode должны остаться прежними, включая права/владельца/флаги.
-bool same_write_metadata(const struct stat& a, const struct stat& b) {
-    return a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_gen == b.st_gen &&
-           a.st_size == b.st_size && a.st_mode == b.st_mode && a.st_uid == b.st_uid &&
-           a.st_gid == b.st_gid && a.st_nlink == b.st_nlink && a.st_flags == b.st_flags &&
-           a.st_mtim.tv_sec == b.st_mtim.tv_sec && a.st_mtim.tv_nsec == b.st_mtim.tv_nsec;
-}
-#endif
 }
 WriteOutcome write_file_checked(const std::filesystem::path& path, std::string_view text,
     const std::optional<std::string>& expected, const std::function<bool()>& cancelled) {
     WriteOutcome outcome;
     const auto run = [&]() -> Status {
+        if (const auto status = check_path_support(path); !status) return status;
         const auto cancel = [&]() -> Status {
             if (cancelled && cancelled()) return Error{kErrorWriteCancelled, "File write cancelled before publication"};
             return {};
@@ -71,45 +69,6 @@ WriteOutcome write_file_checked(const std::filesystem::path& path, std::string_v
         if (expected && !std::filesystem::is_regular_file(*status))
             return Error{kErrorConflict, "Replacement requires an existing regular file, without a symlink"};
         std::optional<std::string> revision;
-#ifdef __FreeBSD__
-        struct stat original_info{};
-        if (expected && ::lstat(target.c_str(), &original_info) != 0)
-            return Error{errno, "Cannot inspect the original file"};
-        std::optional<std::string> expected_digest;
-        const auto revalidate = [&]() -> Status {
-            if (!expected) return Error{kErrorConflict, "Missing original file contents"};
-            struct stat info{};
-            if (::lstat(target.c_str(), &info) != 0 || !S_ISREG(info.st_mode) ||
-                !same_write_metadata(original_info, info))
-                return Error{kErrorConflict, "File metadata changed before publication"};
-            if (!expected_digest) {
-                auto digest = content_digest(*expected);
-                if (!digest) return digest.error();
-                expected_digest = std::move(*digest);
-            }
-            // Единственное отложенное обновление ctime может попасть в само чтение.
-            // Повторяем сверку не более одного раза; любые другие атрибуты защищены.
-            for (int attempt = 0; attempt < 2; ++attempt) {
-                const auto verified = verified_file_revision(target, *expected_digest, cancelled);
-                if (!verified) {
-                    if (verified.error().code == ECANCELED)
-                        return Error{
-                            kErrorWriteCancelled,
-                            "File write cancelled before publication",
-                        };
-                    return verified.error();
-                }
-                if (::lstat(target.c_str(), &info) != 0 ||
-                    !same_write_metadata(original_info, info))
-                    return Error{kErrorConflict, "File metadata changed before publication"};
-                if (*verified) {
-                    revision = *verified;
-                    return {};
-                }
-            }
-            return Error{kErrorConflict, "File changed before publication"};
-        };
-#endif
         if (expected) {
             const auto before = file_revision(target);
             if (!before) return before.error();
@@ -128,11 +87,7 @@ WriteOutcome write_file_checked(const std::filesystem::path& path, std::string_v
                 return Error{kErrorConflict, "File changed since expected_text"};
             revision = *after;
             if (*before != *after) {
-#ifdef __FreeBSD__
-                if (const auto checked = revalidate(); !checked) return checked;
-#else
                 return Error{kErrorConflict, "File changed since expected_text"};
-#endif
             }
         }
         if (const auto ready = cancel(); !ready) return ready;
@@ -154,11 +109,7 @@ WriteOutcome write_file_checked(const std::filesystem::path& path, std::string_v
                 const auto current = file_revision(target);
                 if (!current) return current.error();
                 if (*current != revision) {
-#ifdef __FreeBSD__
-                    if (const auto checked = revalidate(); !checked) return checked;
-#else
                     return Error{kErrorConflict, "File changed before publication"};
-#endif
                 }
             }
             // После потенциально долгих stat/read/flush отмена проверяется снова.

@@ -76,7 +76,7 @@ std::optional<std::string_view> EditorApp::detect_language(const Buffer& b) cons
             if (const std::string* id = value.as_string()) associations.emplace_back(pattern, *id);
     const TextSnapshot& text = b.document().text();
     const std::string first_line = text.substr(0, std::min<std::size_t>(text.line_end(0), 256));
-    const std::filesystem::path name = b.path() ? *b.path() : std::filesystem::path(b.name());
+    const std::filesystem::path name = b.path() ? *b.path() : fs::from_utf8(b.name());
     return syntax_languages().detect(name, first_line, associations);
 }
 
@@ -231,7 +231,7 @@ std::optional<std::filesystem::path> EditorApp::menu_file() const {
 void EditorApp::open_config_file(const std::optional<std::filesystem::path>& file,
                                  std::string_view template_text) {
     if (!file) {
-        set_status("No configuration directory (XDG_CONFIG_HOME / HOME is not set)", true);
+        set_status("Cannot locate the user configuration directory", true);
         return;
     }
     std::error_code ec;

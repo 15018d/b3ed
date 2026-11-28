@@ -131,7 +131,7 @@ Result<Child> spawn_child(const ProcessOptions& options, bool own_group = false,
     if (configured_actions == 0 && launch_gate >= 0) configured_actions = ::posix_spawn_file_actions_adddup2(&actions, launch_gate, 3);
     if (configured_actions == 0 && launch_status >= 0) configured_actions = ::posix_spawn_file_actions_adddup2(&actions, launch_status, 4);
     // Чужие дескрипторы без O_CLOEXEC (соединение с X-сервером и т. п.) потомку не нужны.
-#if defined(__FreeBSD__) || (defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 34)))
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 34))
     if (configured_actions == 0) configured_actions = ::posix_spawn_file_actions_addclosefrom_np(&actions, launch_gate >= 0 ? 5 : STDERR_FILENO + 1);
 #endif
     if (configured_actions == 0 && !options.cwd.empty()) configured_actions = ::posix_spawn_file_actions_addchdir_np(&actions, options.cwd.c_str());

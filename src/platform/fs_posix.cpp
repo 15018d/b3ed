@@ -6,9 +6,6 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#ifdef __FreeBSD__
-#include <sys/sysctl.h>
-#endif
 
 #include <algorithm>
 #include <array>
@@ -29,17 +26,9 @@ namespace b3ed::fs {
 
 Result<std::filesystem::path> executable_path() {
     std::string buffer(32768, '\0');
-#ifdef __FreeBSD__
-    const std::array mib{CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, -1};
-    auto size = buffer.size();
-    if (::sysctl(mib.data(), static_cast<unsigned>(mib.size()), buffer.data(), &size, nullptr, 0) != 0 || size < 2)
-        return Error{errno, "Cannot locate the editor executable"};
-    buffer.resize(size - 1);  // sysctl возвращает строку вместе с завершающим нулём
-#else
     const auto size = ::readlink("/proc/self/exe", buffer.data(), buffer.size());
     if (size < 0 || static_cast<std::size_t>(size) == buffer.size()) return Error{0, "Cannot locate the editor executable"};
     buffer.resize(static_cast<std::size_t>(size));
-#endif
     return from_utf8(buffer);
 }
 namespace {
@@ -56,21 +45,12 @@ int close_fd(int fd) noexcept { return ::close(fd) == 0 || errno == EINTR ? 0 : 
 
 // Текущая umask без её изменения (umask(2) меняет её глобально и не потокобезопасно).
 Result<mode_t> current_umask() {
-#ifdef __FreeBSD__
-    const std::array mib{CTL_KERN, KERN_PROC, KERN_PROC_UMASK, 0};
-    unsigned short mask = 022;
-    auto size = sizeof(mask);
-    if (::sysctl(mib.data(), static_cast<unsigned>(mib.size()), &mask, &size, nullptr, 0) == 0)
-        return static_cast<mode_t>(mask);
-    return Error{errno, "Cannot read the process file creation mask"};
-#else
     std::ifstream status("/proc/self/status");
     std::string line;
     while (std::getline(status, line)) {
         if (line.starts_with("Umask:")) return static_cast<mode_t>(std::strtoul(line.c_str() + 6, nullptr, 8));
     }
     return mode_t{022};  // procfs недоступна — типичное значение Linux
-#endif
 }
 
 int fsync_dir(const stdfs::path& dir) noexcept {
@@ -280,23 +260,10 @@ Status AtomicFile::commit_checked(bool create_only, const std::function<Status()
     } else {
         // EXCHANGE не создаст исчезнувшую цель. Старый inode остаётся под нашим
         // временным именем до уборки; hard links сохраняют прежнее содержимое.
-#if defined(__linux__) || defined(RENAME_EXCHANGE)
         if (::renameat2(AT_FDCWD, temp_.c_str(), AT_FDCWD, target_.c_str(), RENAME_EXCHANGE) != 0) {
             if (errno == ENOENT) return Error{kErrorConflict, "File disappeared before replacement"};
             return errno_error(errno, "cannot replace", target_);
         }
-#else
-        // FreeBSD 14/15 без renameat2: повторная проверка существования перед
-        // POSIX rename. Как и проверка содержимого выше, это не межпроцессный CAS.
-        struct stat st {};
-        if (::lstat(target_.c_str(), &st) != 0) {
-            if (errno == ENOENT) return Error{kErrorConflict, "File disappeared before replacement"};
-            return errno_error(errno, "cannot stat", target_);
-        }
-        if (!S_ISREG(st.st_mode)) return Error{kErrorConflict, "File type changed before replacement"};
-        if (::rename(temp_.c_str(), target_.c_str()) != 0) return errno_error(errno, "cannot replace", target_);
-        temp_.clear();
-#endif
     }
     published = true;
     if (!temp_.empty() && ::unlink(temp_.c_str()) != 0) return errno_error(errno, "cannot remove temporary file", temp_);

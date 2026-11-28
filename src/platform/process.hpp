@@ -11,7 +11,7 @@
 // Process — долгоживущий процесс (языковой сервер): stdout и stderr читают свои потоки и
 // отдают данные колбэками (на этих потоках), запись в stdin — блокирующая (вызывающий —
 // свой поток-писатель), завершение — колбэком. Деструктор убивает процесс и ждёт потоки.
-// Запуск — через posix_spawnp.
+// Linux: posix_spawnp; Windows: CreateProcessW и Job Object.
 
 #include <cstddef>
 #include <functional>
@@ -74,7 +74,7 @@ public:
     // закрыл stdin или завершился.
     Status write(std::string_view data);
     void close_stdin();
-    void kill();  // завершить немедленно (SIGKILL)
+    void kill();  // завершить немедленно
     bool running() const;
 
     struct Impl;

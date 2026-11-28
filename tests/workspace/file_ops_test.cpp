@@ -15,14 +15,26 @@ using namespace b3ed;
 namespace stdfs = std::filesystem;
 
 TEST_CASE("file ops: typed names") {
+#ifdef _WIN32
+    const stdfs::path base = "C:/p/src";
+#else
     const stdfs::path base = "/p/src";
-    CHECK(file_ops::resolve_name(base, "a.txt").value() == stdfs::path("/p/src/a.txt"));
-    CHECK(file_ops::resolve_name(base, "  sub/b.txt ").value() == stdfs::path("/p/src/sub/b.txt"));
-    CHECK(file_ops::resolve_name(base, "../c.txt").value() == stdfs::path("/p/c.txt"));
-    CHECK(file_ops::resolve_name(base, "dir/").value() == stdfs::path("/p/src/dir"));
+#endif
+    CHECK(file_ops::resolve_name(base, "a.txt").value() == base / "a.txt");
+    CHECK(file_ops::resolve_name(base, "  sub/b.txt ").value() == base / "sub/b.txt");
+    CHECK(file_ops::resolve_name(base, "../c.txt").value() == base.parent_path() / "c.txt");
+    CHECK(file_ops::resolve_name(base, "dir/").value() == base / "dir");
+#ifdef _WIN32
+    CHECK(file_ops::resolve_name(base, "D:/abs/d.txt").value() == stdfs::path("D:/abs/d.txt"));
+    CHECK(file_ops::resolve_name(base, "dir\\").value() == base / "dir");
+    CHECK_FALSE(file_ops::resolve_name(base, R"(a<>:"|?*)"));
+    CHECK_FALSE(file_ops::resolve_name(base, "a:stream"));
+    CHECK_FALSE(file_ops::resolve_name(base, "C:/a:stream"));
+#else
     CHECK(file_ops::resolve_name(base, "/abs/d.txt").value() == stdfs::path("/abs/d.txt"));
     CHECK(file_ops::resolve_name(base, "dir\\").value() == base / "dir\\");
     CHECK(file_ops::resolve_name(base, R"(a<>:"|?*)").value() == base / R"(a<>:"|?*)");
+#endif
     CHECK_FALSE(file_ops::resolve_name(base, ""));
     CHECK_FALSE(file_ops::resolve_name(base, "   "));
     CHECK_FALSE(file_ops::resolve_name(base, ".."));

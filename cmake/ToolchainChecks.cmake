@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 The b3ed Authors
-# Проверяем библиотеку C++, а не только версию компилятора: libc++ базовой
-# FreeBSD может ещё не содержать floating-point from_chars и std::jthread.
+# Проверяем библиотеку C++, а не только версию компилятора.
 include(CheckCXXSourceCompiles)
 find_package(Threads REQUIRED)
 set(CMAKE_REQUIRED_LIBRARIES Threads::Threads)
@@ -21,6 +20,5 @@ unset(CMAKE_REQUIRED_LIBRARIES)
 if(NOT B3ED_CXX20_LIBRARY_SUPPORTED)
   message(FATAL_ERROR
     "b3ed needs a C++20 standard library with std::jthread, std::format and floating-point std::from_chars. "
-    "Use GCC 13+ or a recent complete libc++. On FreeBSD, install gcc14 and configure a fresh build directory "
-    "with CC=gcc14 CXX=g++14 (see docs/FREEBSD.md).")
+    "Use GCC 13+ or a recent complete libc++; Windows: MSYS2 UCRT64 (see docs/WINDOWS.md).")
 endif()

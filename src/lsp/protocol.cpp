@@ -75,10 +75,23 @@ Result<std::optional<json::Value>> MessageReader::next() {
 
 std::string uri_from_path(const std::filesystem::path& path) {
     std::error_code ec;
-    const std::string p = fs::to_utf8(std::filesystem::absolute(path, ec).lexically_normal());
+#ifdef _WIN32
+    // libstdc++ пока не распознаёт UNC root-name; нормализация теряет сервер.
+    const auto native = fs::to_generic_utf8(path);
+    const std::string p = native.starts_with("//") ? native
+        : fs::to_generic_utf8(std::filesystem::absolute(path, ec).lexically_normal());
+#else
+    const std::string p = fs::to_generic_utf8(std::filesystem::absolute(path, ec).lexically_normal());
+#endif
     static constexpr std::string_view kHex = "0123456789ABCDEF";
     std::string out = "file://";
-    for (const char ch : p) {
+#ifdef _WIN32
+    if (!p.starts_with("//")) out += '/';
+    const std::string_view encoded = p.starts_with("//") ? std::string_view(p).substr(2) : std::string_view(p);
+#else
+    const std::string_view encoded = p;
+#endif
+    for (const char ch : encoded) {
         const auto c = static_cast<unsigned char>(ch);
         const bool safe = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
                           std::string_view("/-._~:").find(ch) != std::string_view::npos;
@@ -98,6 +111,9 @@ std::optional<std::filesystem::path> path_from_uri(std::string_view uri) {
     uri.remove_prefix(7);
     const std::size_t slash = uri.find('/');  // file://host/path — хост пропускаем
     if (slash == std::string_view::npos) return std::nullopt;
+#ifdef _WIN32
+    const auto host = uri.substr(0, slash);
+#endif
     uri.remove_prefix(slash);
     std::string out;
     for (std::size_t i = 0; i < uri.size(); ++i) {
@@ -108,6 +124,10 @@ std::optional<std::filesystem::path> path_from_uri(std::string_view uri) {
             out.push_back(uri[i]);
         }
     }
+#ifdef _WIN32
+    if (!host.empty() && host != "localhost") out = "//" + std::string(host) + out;
+    else if (out.size() >= 3 && out[0] == '/' && out[2] == ':') out.erase(0, 1);
+#endif
     return fs::from_utf8(out);
 }
 

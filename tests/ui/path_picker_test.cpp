@@ -114,6 +114,7 @@ TEST_CASE("path picker: save as — typed name first, existing file marked") {
     CHECK(*p.picked == dir.path() / "n");
 }
 
+#ifndef _WIN32
 TEST_CASE("path picker: backslash belongs to the file or directory name") {
     test::TempDir dir;
     const auto folder = dir.path() / "src\\";
@@ -128,3 +129,14 @@ TEST_CASE("path picker: backslash belongs to the file or directory name") {
     p.enter();
     CHECK(p.picked == folder / "file\\.txt");
 }
+#else
+TEST_CASE("path picker: backslash navigates native Windows paths") {
+    test::TempDir dir;
+    touch(dir.path() / "src" / "file.txt");
+    Picker p(PathPickerMode::kOpenFile, dir.path());
+    p.query = fs::to_utf8(dir.path()) + "\\src\\file";
+    REQUIRE(labels(p.items()) == std::vector<std::string>{"file.txt"});
+    p.enter();
+    CHECK(p.picked == dir.path() / "src" / "file.txt");
+}
+#endif

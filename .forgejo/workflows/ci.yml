@@ -66,6 +66,45 @@ jobs:
             xvfb xauth libgl1-mesa-dri libxtst6 python3
           B3ED_E2E_STARTUP=4 tools/e2e/run.sh build/debug/src/app/b3ed  # сам запускается под xvfb-run
 
+  windows-cross:
+    name: Windows x64 (MinGW and Wine platform tests)
+    runs-on: codeberg-medium
+    container:
+      image: ubuntu:26.04
+    env:
+      LC_ALL: C.UTF-8
+      WINEDEBUG: -all
+      WINEARCH: win64
+      WINEPREFIX: /tmp/b3ed-wine
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            ca-certificates git cmake ninja-build g++-mingw-w64-x86-64-posix \
+            wine64 xvfb xauth
+      - name: Checkout
+        run: eval "$CHECKOUT"
+      - name: Build editor and tests
+        working-directory: src
+        run: |
+          cmake -S . -B build/windows-cross -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/mingw-w64.cmake \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo -DB3ED_WERROR=ON
+          cmake --build build/windows-cross -j 4
+          cmake --install build/windows-cross --prefix "$PWD/build/windows-install"
+      - name: Platform tests and installed executable (Wine)
+        working-directory: src
+        # ConPTY проверяется только нативно; Wine явно пропускает этот сценарий.
+        run: |
+          if command -v wine >/dev/null 2>&1; then
+            wine_command=wine
+          else
+            wine_command=/usr/lib/wine/wine64
+          fi
+          xvfb-run -a "$wine_command" build/windows-cross/tests/b3ed_tests.exe --test-case='Windows*'
+          xvfb-run -a "$wine_command" build/windows-install/bin/b3ed.exe --version
+
   wayland:
     name: native Wayland (virtual KWin)
     runs-on: codeberg-medium

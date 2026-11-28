@@ -141,21 +141,6 @@ TEST_CASE("terminal session: running terminal does not retain an editor file loc
     session.close();
     wait(session, [](const Snapshot& snapshot) { return snapshot.state == State::Exited; });
 }
-#ifdef __FreeBSD__
-TEST_CASE("terminal session: shell exit removes a descendant that created a new session") {
-    const test::TempDir dir;
-    const auto marker = dir.path() / "detached";
-    Session session({.argv = {"python3", "-c",
-        "import subprocess,sys;p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'],"
-        "start_new_session=True,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL);"
-        "open(sys.argv[1],'w').write(str(p.pid))", marker.string(),},}, 10, 80, 100, [] {});
-    wait(session, [](const Snapshot& snapshot) { return snapshot.state == State::Exited; });
-    int child = 0;
-    std::ifstream(marker) >> child;
-    REQUIRE(child > 0);
-    CHECK_FALSE(test::process_running(child));
-}
-#endif
 TEST_CASE("terminal session: launch errors preserve the caller and early close is safe") {
     Session failed({.argv = {"/bin/sh"}, .cwd = "/b3ed-no-such-directory"}, 10, 80, 100, [] {});
     wait(failed, [](const Snapshot& snapshot) { return snapshot.state == State::Failed; });

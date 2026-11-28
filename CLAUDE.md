@@ -5,9 +5,9 @@
 
 ## Суть
 
-Редактор кода C++20 для Linux (X11 и Wayland), GPL-3.0-or-later.
-Порт FreeBSD 14.4+ проверяется нативно в VM; окружение, результаты и оставшиеся
-проверки на машине автора — [FREEBSD.md](docs/FREEBSD.md).
+Редактор кода C++20 для Linux (X11 и Wayland) и Windows 10 1809+, GPL-3.0-or-later.
+Сборка Windows — MinGW-w64 UCRT64 из MSYS2, инструкции и границы проверки —
+[WINDOWS.md](docs/WINDOWS.md).
 SDL3/OpenGL, FreeType/HarfBuzz, tree-sitter, отдельные Lua-хосты.
 Ближайшая цель — повседневная работа, Markdown с предпросмотром и первый релиз.
 Общий C ABI отложен; крупные IDE-инструменты развиваются по потребности как расширения.

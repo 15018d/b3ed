@@ -15,8 +15,8 @@ namespace b3ed::render {
 Result<FontSet> FontSet::load(const std::string& query, float size_px) {
     std::error_code ec;
     std::optional<FontFile> file;
-    if (std::filesystem::is_regular_file(query, ec)) {
-        file = FontFile{query, 0};
+    if (std::filesystem::is_regular_file(fs::from_utf8(query), ec)) {
+        file = FontFile{fs::from_utf8(query), 0};
     } else {
         file = find_font(query);
     }
@@ -26,7 +26,7 @@ Result<FontSet> FontSet::load(const std::string& query, float size_px) {
 
     FontSet set;
     // Для поиска запасных шрифтов нужен стиль, а не путь: путь → «monospace».
-    set.query_ = std::filesystem::is_regular_file(query, ec) ? "monospace" : query;
+    set.query_ = std::filesystem::is_regular_file(fs::from_utf8(query), ec) ? "monospace" : query;
     set.size_px_ = size_px;
     set.by_path_.emplace(fs::to_utf8(file->path) + "#" + std::to_string(file->face_index), 0);
     set.fonts_.push_back(std::make_unique<Font>(std::move(*font)));
@@ -37,7 +37,7 @@ Result<FontSet> FontSet::load(const std::string& query, float size_px) {
 FontSet::Index FontSet::font_for(char32_t cp) {
     if (primary().has_glyph(cp)) return 0;
     if (const auto it = by_cp_.find(cp); it != by_cp_.end()) return it->second;
-    // Уже загруженные запасные шрифты проверяем до похода в fontconfig.
+    // Уже загруженные запасные шрифты проверяем до обращения к системе.
     for (std::size_t i = 1; i < fonts_.size(); ++i) {
         if (fonts_[i]->has_glyph(cp)) {
             const auto idx = static_cast<Index>(i);

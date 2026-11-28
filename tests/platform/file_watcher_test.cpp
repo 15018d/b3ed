@@ -15,11 +15,6 @@
 #include "platform/file_watcher.hpp"
 #include "platform/fs.hpp"
 #include "platform/owned_process.hpp"
-#ifdef __FreeBSD__
-#include <fcntl.h>
-#include <sys/resource.h>
-#include <unistd.h>
-#endif
 #include "tests/temp_dir.hpp"
 
 using namespace b3ed;
@@ -115,6 +110,7 @@ TEST_CASE("file watcher: existing files remain observable after atomic replaceme
     CHECK(has(collect(watcher, waiter, Kind::kModified, "file.txt"), Kind::kModified, "file.txt"));
 }
 
+#ifndef _WIN32
 TEST_CASE("file watcher: renaming a watched directory reports its disappearance") {
     const test::TempDir root;
     const auto dir = root.path() / "watched";
@@ -149,55 +145,5 @@ TEST_CASE("file watcher: writing an existing file does not require listing its d
     CHECK_FALSE(has(changes, Kind::kOverflow, ""));
 }
 
-#ifdef __FreeBSD__
-TEST_CASE("file watcher: descriptor budget leaves room for saving and subprocesses") {
-    // Меняем процессный лимит только в отдельном executable, не у других тестов.
-    // NOLINTNEXTLINE(concurrency-mt-unsafe): только чтение окружения
-    const auto* limited = std::getenv("B3ED_TEST_WATCHER_LIMIT");
-    if (limited == nullptr) {
-        const auto executable = fs::executable_path();
-        REQUIRE(executable);
-        const auto result = platform::run_owned_process(
-            {
-                .argv =
-                    {
-                        executable->string(),
-                        "--test-case=file watcher: descriptor budget leaves room for saving and "
-                        "subprocesses",
-                    },
-                .env =
-                    {
-                        {"B3ED_TEST_WATCHER_LIMIT", "1"},
-                    },
-            },
-            {}, std::chrono::steady_clock::now() + 15s, 32768);
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().message));
-        INFO(result->out);
-        INFO(result->err);
-        CHECK(result->exit_code == 0);
-        return;
-    }
-    struct rlimit limit{};
-    REQUIRE(::getrlimit(RLIMIT_NOFILE, &limit) == 0);
-    limit.rlim_cur = std::min<rlim_t>(128, limit.rlim_cur);
-    REQUIRE(::setrlimit(RLIMIT_NOFILE, &limit) == 0);
-    const test::TempDir root;
-    const auto staged = root.path() / "staged";
-    const auto watched = root.path() / "watched";
-    std::filesystem::create_directory(staged);
-    std::filesystem::create_directory(watched);
-    for (int i = 0; i < 256; ++i) std::ofstream(staged / std::to_string(i)) << i;
-    Waiter waiter;
-    platform::FileWatcher watcher([&] { waiter.notify(); });
-    REQUIRE(watcher.available());
-    REQUIRE(watcher.watch(watched));
-    for (int i = 0; i < 256; ++i)
-        std::filesystem::rename(staged / std::to_string(i), watched / std::to_string(i));
-    CHECK(has(collect(watcher, waiter, Kind::kOverflow, ""), Kind::kOverflow, ""));
-    CHECK(fs::write_file_atomic(root.path() / "saved", "user data"));
-    const auto result = platform::run_owned_process({.argv = {"true"}}, {},
-                                                    std::chrono::steady_clock::now() + 5s, 1024);
-    REQUIRE(result);
-    CHECK(result->exit_code == 0);
-}
+
 #endif

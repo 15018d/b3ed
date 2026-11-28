@@ -208,8 +208,14 @@ TEST_CASE(
     "project search: directory links and dangling links are reported without following cycles") {
     test::TempDir dir;
     put(dir.path() / "good.txt", "needle\n");
-    std::filesystem::create_directory_symlink(".", dir.path() / "loop");
-    std::filesystem::create_symlink("missing", dir.path() / "dangling");
+    if (!test::create_test_symlink(".", dir.path() / "loop", true)) {
+        MESSAGE("Symlink creation is unavailable in this environment");
+        return;
+    }
+    if (!test::create_test_symlink("missing", dir.path() / "dangling")) {
+        MESSAGE("Symlink creation is unavailable in this environment");
+        return;
+    }
     ProjectSearch::Stats stats;
     CHECK(run(dir.path(), {.pattern = "needle"}, "", {}, &stats).size() == 1);
     CHECK(stats.skipped_other == 1);

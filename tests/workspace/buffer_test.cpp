@@ -2,7 +2,9 @@
 // Copyright (C) 2026 The b3ed Authors
 
 #include <doctest/doctest.h>
+#ifndef _WIN32
 #include <sys/stat.h>
+#endif
 
 #include <format>
 #include <fstream>
@@ -46,14 +48,12 @@ TEST_CASE("buffer: background verification accepts metadata changes but protects
     const auto original = buffer.disk_digest();
     REQUIRE(original);
     REQUIRE(buffer.document().replace(0, 8, "local"));
-    std::filesystem::permissions(path, std::filesystem::perms::owner_exec,
-                                 std::filesystem::perm_options::add);
+    test::change_file_metadata(path, true);
     CHECK_FALSE(verified_change(buffer));
     CHECK(buffer.document().text().text() == "local");
     CHECK(buffer.disk_digest() == original);
     buffer.auto_save().configure(AutoSave::Mode::kAfterDelay, 1ms);
-    std::filesystem::permissions(path, std::filesystem::perms::owner_exec,
-                                 std::filesystem::perm_options::remove);
+    test::change_file_metadata(path, false);
     CHECK(buffer.auto_save_now(Buffer::Clock::now(), false).result == R::kPostponed);
     CHECK_FALSE(buffer.auto_save().conflict());
     CHECK_FALSE(buffer.auto_save().deadline());
@@ -95,8 +95,7 @@ TEST_CASE(
     REQUIRE((*recovered)
                 ->restore_unsaved("draft", LineEnding::LF, Encoding::Utf8, false, false, revision,
                                   digest));
-    std::filesystem::permissions(path, std::filesystem::perms::owner_exec,
-                                 std::filesystem::perm_options::add);
+    test::change_file_metadata(path, true);
     CHECK_FALSE(verified_change(**recovered));
     REQUIRE(fs::write_file_atomic(path, "foreign"));
     auto again = Buffer::open(path);
@@ -475,7 +474,10 @@ TEST_CASE("buffer: a filesystem error is not reported as external deletion") {
     REQUIRE(opened);
     Buffer& b = **opened;
     REQUIRE(std::filesystem::remove(path));
-    std::filesystem::create_symlink(path.filename(), path);
+    if (!test::create_test_symlink(path.filename(), path)) {
+        MESSAGE("Symlink creation is unavailable in this environment");
+        return;
+    }
     CHECK_FALSE(b.deleted_on_disk());
     CHECK_FALSE(b.check_disk_deletion());
     CHECK_FALSE(b.disk_missing());
@@ -554,7 +556,10 @@ TEST_CASE("buffer: recovery retains the original disk revision across repeated r
 TEST_CASE("buffer: opening a symlink loop returns an error instead of an empty new file") {
     test::TempDir dir;
     const auto path = dir.path() / "loop.txt";
-    std::filesystem::create_symlink(path.filename(), path);
+    if (!test::create_test_symlink(path.filename(), path)) {
+        MESSAGE("Symlink creation is unavailable in this environment");
+        return;
+    }
     CHECK_FALSE(Buffer::open(path));
 }
 
@@ -567,8 +572,14 @@ TEST_CASE("workspace: failed path resolution never aliases unrelated buffers") {
     const auto opened = workspace.open(first);
     REQUIRE(opened);
     std::filesystem::remove(first);
-    std::filesystem::create_symlink(first.filename(), first);
-    std::filesystem::create_symlink(second.filename(), second);
+    if (!test::create_test_symlink(first.filename(), first)) {
+        MESSAGE("Symlink creation is unavailable in this environment");
+        return;
+    }
+    if (!test::create_test_symlink(second.filename(), second)) {
+        MESSAGE("Symlink creation is unavailable in this environment");
+        return;
+    }
     CHECK_FALSE(same_file(first, second));
     CHECK(workspace.find(first) == opened->buffer);
     CHECK(workspace.find(second) == nullptr);
@@ -577,6 +588,7 @@ TEST_CASE("workspace: failed path resolution never aliases unrelated buffers") {
     CHECK(opened->buffer->document().text().text() == "keep this document");
 }
 
+#ifndef _WIN32
 TEST_CASE("buffer: failed save-as to a FIFO preserves dirty state and the untitled path") {
     const test::TempDir dir;
     const auto path = dir.path() / "pipe";
@@ -591,6 +603,7 @@ TEST_CASE("buffer: failed save-as to a FIFO preserves dirty state and the untitl
     REQUIRE(::lstat(path.c_str(), &info) == 0);
     CHECK(S_ISFIFO(info.st_mode));
 }
+#endif
 
 TEST_CASE("workspace: exact path lookup preserves hard-link, symlink and new-file aliases") {
     const test::TempDir dir;
@@ -599,7 +612,10 @@ TEST_CASE("workspace: exact path lookup preserves hard-link, symlink and new-fil
     const auto link = dir.path() / "link";
     REQUIRE(fs::write_file_atomic(path, "source"));
     std::filesystem::create_hard_link(path, hard);
-    std::filesystem::create_symlink(path.filename(), link);
+    if (!test::create_test_symlink(path.filename(), link)) {
+        MESSAGE("Symlink creation is unavailable in this environment");
+        return;
+    }
     Workspace workspace;
     const auto first = workspace.open(path);
     REQUIRE(first);

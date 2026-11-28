@@ -318,14 +318,14 @@ ui::EditorWidget& EditorApp::open_view(Buffer& b, std::optional<std::size_t> ind
         if (!buffer) return variables;
         const auto path = buffer->path().value_or(std::filesystem::path{});
         variables["TM_FILENAME"] = buffer->name();
-        variables["TM_FILENAME_BASE"] = std::filesystem::path(buffer->name()).stem().string();
-        variables["TM_DIRECTORY"] = path.parent_path().string();
-        variables["TM_FILEPATH"] = path.string();
+        variables["TM_FILENAME_BASE"] = fs::to_utf8(fs::from_utf8(buffer->name()).stem());
+        variables["TM_DIRECTORY"] = fs::to_utf8(path.parent_path());
+        variables["TM_FILEPATH"] = fs::to_utf8(path);
         if (project_) {
             const auto root = project_->root_path();
-            variables["WORKSPACE_FOLDER"] = root.string();
-            variables["WORKSPACE_NAME"] = root.filename().string();
-            variables["RELATIVE_FILEPATH"] = path.lexically_relative(root).string();
+            variables["WORKSPACE_FOLDER"] = fs::to_utf8(root);
+            variables["WORKSPACE_NAME"] = fs::to_utf8(root.filename());
+            variables["RELATIVE_FILEPATH"] = fs::to_utf8(path.lexically_relative(root));
         }
         return variables;
     });

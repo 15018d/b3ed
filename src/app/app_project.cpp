@@ -7,6 +7,10 @@ namespace b3ed::app {
 
 // Открыть папку по команде пользователя: у папки своя сессия — окно переключается на неё.
 void EditorApp::open_folder(const std::filesystem::path& path) {
+    if (const auto status = fs::check_path_support(path); !status) {
+        report_problem(status.error().message);
+        return;
+    }
     std::error_code ec;
     if (!std::filesystem::is_directory(path, ec)) {
         report_problem(std::format("{}: not a folder", fs::to_utf8(path)));
@@ -41,6 +45,10 @@ std::optional<std::filesystem::path> EditorApp::project_settings_file() const {
 
 // Папка проекта в окне: настройки проекта (до дерева — его фильтр из них), дерево, индекс.
 void EditorApp::set_project(const std::filesystem::path& path) {
+    if (const auto status = fs::check_path_support(path); !status) {
+        report_problem(status.error().message);
+        return;
+    }
     std::error_code ec;
     if (!std::filesystem::is_directory(path, ec)) {
         report_problem(std::format("{}: not a folder", fs::to_utf8(path)));
@@ -373,7 +381,7 @@ void EditorApp::copy_target_path(bool relative) {
     std::string text = fs::to_utf8(*target);
     if (relative && project_) {
         const auto rel = target->lexically_relative(project_->root_path());
-        if (!rel.empty() && *rel.begin() != "..") text = rel.generic_string();
+        if (!rel.empty() && *rel.begin() != "..") text = fs::to_generic_utf8(rel);
     }
     clipboard_.set_text(text);
     set_status(std::format("Copied {}", text), false);
@@ -386,7 +394,7 @@ void EditorApp::find_in_folder() {
     if (project_) {
         const auto rel = dir->lexically_relative(project_->root_path());
         if (!rel.empty() && *rel.begin() != "..")
-            where = rel == "." ? std::string() : rel.generic_string() + "/";
+            where = rel == "." ? std::string() : fs::to_generic_utf8(rel) + "/";
     }
     show_find(ui::FindMode::kFindInFiles);
     layout_->find_panel().set_text(ui::FindPanel::Field::kWhere, where);

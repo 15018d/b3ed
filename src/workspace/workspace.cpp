@@ -7,11 +7,13 @@
 #include <utility>
 
 #include "workspace/file_ops.hpp"
+#include "platform/fs.hpp"
 
 namespace b3ed {
 namespace {
 
 std::optional<std::filesystem::path> resolved_path(const std::filesystem::path& path) {
+    if (!fs::check_path_support(path)) return std::nullopt;
     std::error_code error;
     const auto absolute = std::filesystem::absolute(path, error);
     if (error) return std::nullopt;

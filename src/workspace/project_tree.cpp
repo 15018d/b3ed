@@ -13,6 +13,14 @@ namespace b3ed {
 
 ProjectTree::ProjectTree(const std::filesystem::path& root, FileFilter filter)
     : root_(std::make_unique<Node>()), filter_(std::move(filter)) {
+    if (const auto status = fs::check_path_support(root); !status) {
+        root_->path = root;
+        root_->name = fs::to_utf8(root);
+        root_->is_dir = true;
+        root_->loaded = true;
+        root_->error = status.error().message;
+        return;
+    }
     std::error_code ec;
     std::filesystem::path abs = std::filesystem::absolute(root, ec).lexically_normal();
     if (!abs.has_filename() && abs.has_relative_path()) abs = abs.parent_path();

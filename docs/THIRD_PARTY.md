@@ -30,10 +30,15 @@ GUI — [cmake/DependenciesGui.cmake](../cmake/DependenciesGui.cmake) (толь�
 | [Lua](https://www.lua.org/ftp/) | 5.4.9 | MIT | `b3ed_plugins`: отдельная VM на процесс плагина, ограниченные стандартные библиотеки | официальный архив + опубликованный SHA-256 `2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6` |
 | [Font Awesome Free Solid](https://github.com/FortAwesome/Font-Awesome/tree/6.7.2) | 6.7.2 | SIL OFL 1.1 (TTF) | `b3ed_ui`: встроенные значки дерева, общий атлас глифов | оригинальный TTF в `resources/fonts`, SHA-256 при конфигурации |
 | [Unicode UCD](https://www.unicode.org/Public/18.0.0/ucd/) | 18.0.0 | Unicode-3.0 | `b3ed_core`: свойства графем; conformance fixture только в тестах | производная таблица и официальный тест, генератор с SHA-256 — [tools/unicode](../tools/unicode/README.md) |
-| fontconfig | системная | MIT | `b3ed_render`: поиск шрифтов | пакет дистрибутива |
+| fontconfig | системная | MIT | `b3ed_render`: поиск шрифтов (Linux) | пакет дистрибутива |
 | [libcurl](https://curl.se/download.html) | 8.23.0 | curl (MIT-подобная) | `b3ed_platform`: только HTTP-помощник доверенных плагинов | официальный архив + SHA-256; подпись Daniel Stenberg проверена |
-| [OpenSSL](https://openssl-library.org/) | системная, 3.x и новее | Apache-2.0 | libcurl: TLS и системное доверие | пакет дистрибутива (`libssl-dev`), динамическая линковка |
+| [OpenSSL](https://openssl-library.org/) | системная, 3.x и новее | Apache-2.0 | Linux: libcurl TLS и SHA-256 файлов | пакет дистрибутива (`libssl-dev`), динамическая линковка |
 | [doctest](https://github.com/doctest/doctest) | 2.4.12 | MIT | только тесты | локальный архив тега + SHA-256 |
+
+Windows использует системные DirectWrite, Schannel и CNG вместо fontconfig/OpenSSL.
+Рантаймы GCC и MinGW-w64/winpthreads линкуются статически; уведомления:
+[GCC runtime exception](GCC-RUNTIME-LICENSE.txt), [MinGW-w64](MINGW-RUNTIME-LICENSE.txt),
+[winpthreads](WINPTHREADS-LICENSE.txt). Они устанавливаются только на Windows.
 
 `cmake --install` устанавливает тексты лицензий, уведомления и общий указатель
 `THIRD-PARTY-NOTICES.txt` в `share/licenses/b3ed` (с учётом `CMAKE_INSTALL_DATADIR`).

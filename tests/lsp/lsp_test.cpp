@@ -2,6 +2,7 @@
 // Copyright (C) 2026 The b3ed Authors
 
 #include <doctest/doctest.h>
+#include "platform/fs.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -56,9 +57,17 @@ TEST_CASE("lsp: message framing survives any split") {
 }
 
 TEST_CASE("lsp: URIs and positions") {
+#ifdef _WIN32
+    const auto p = fs::from_utf8("C:/tmp/b3ed dir/файл#1.c");
+#else
     const std::filesystem::path p = "/tmp/b3ed dir/файл#1.c";
+#endif
     const std::string uri = uri_from_path(p);
+#ifdef _WIN32
+    CHECK(uri == "file:///C:/tmp/b3ed%20dir/%D1%84%D0%B0%D0%B9%D0%BB%231.c");
+#else
     CHECK(uri == "file:///tmp/b3ed%20dir/%D1%84%D0%B0%D0%B9%D0%BB%231.c");
+#endif
     CHECK(path_from_uri(uri) == p);
     CHECK(path_from_uri("file://localhost/a/b") == std::filesystem::path("/a/b"));
     CHECK_FALSE(path_from_uri("https://example.com/x"));

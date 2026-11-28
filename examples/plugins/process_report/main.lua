@@ -3,6 +3,11 @@
 -- Анализ снимка внешней программой; пользователь задаёт argv только в своём конфиге.
 local api = require("b3ed")
 
+-- Панели принимают LF; внешние программы Windows обычно возвращают CRLF.
+local function display_text(text)
+    return (text:gsub("\r\n", "\n"):gsub("\r", "\n"))
+end
+
 api.register_command("run", function(ctx, args)
     local cwd = args.cwd or (ctx.path and ctx.path:match("^(.*[/\\])[^/\\]+$"))
     if not ctx.text or not cwd then
@@ -24,7 +29,7 @@ api.register_command("run", function(ctx, args)
         else
             local result = answer.value
             api.show_panel({id = "report", title = "Process Report",
-                text = "Exit code: " .. result.exit_code .. "\n\nstdout:\n" .. result.stdout .. "\n\nstderr:\n" .. result.stderr})
+                text = "Exit code: " .. result.exit_code .. "\n\nstdout:\n" .. display_text(result.stdout) .. "\n\nstderr:\n" .. display_text(result.stderr)})
         end
     end)
 end)

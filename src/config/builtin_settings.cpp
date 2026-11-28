@@ -38,7 +38,7 @@ const SettingsSchema& builtin_schema() {
         // ---- шрифт и отображение
         s.add({.key = "font_face",
                .default_value = "monospace",
-               .description = "Font family (fontconfig name) or a path to a font file."});
+               .description = "Font family[:bold|italic] or a path to a font file."});
         s.add({.key = "font_size",
                .default_value = 15.0,
                .description = "Font size in logical pixels (multiplied by the display scale).",
@@ -75,7 +75,7 @@ const SettingsSchema& builtin_schema() {
 
         // ---- терминал: программы — только из пользовательских настроек
         s.add({.key = "terminal_shell", .default_value = json::Array{},
-               .description = "Terminal shell argv. Empty: $SHELL or /bin/sh.\n"
+               .description = "Terminal shell argv. Empty: $SHELL or /bin/sh on Linux; %COMSPEC% on Windows.\n"
                               "Only user settings may configure programs; applies to the next terminal session.",
                .user_only = true});
         s.add({.key = "terminal_scrollback", .default_value = 2000,

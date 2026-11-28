@@ -261,7 +261,11 @@ TEST_CASE("sessions of folders: directories, the last session, legacy migration"
     CHECK(fs::to_utf8(da.filename()).ends_with("-alpha"));
     CHECK(session_dir(state.path(), a / "." / "") == da);  // тот же путь в другой записи
     CHECK(session_dir(state.path(), b) != da);
+#ifdef _WIN32
+    CHECK(session_dir(state.path(), a.parent_path() / (a.filename().string() + "\\")) == da);
+#else
     CHECK(session_dir(state.path(), a.parent_path() / (a.filename().string() + "\\")) != da);
+#endif
     CHECK(fs::to_utf8(session_dir(state.path(), b).filename()).ends_with("-be_ta_"));
     CHECK(session_dir(state.path(), std::nullopt).filename() == "no-folder");
 

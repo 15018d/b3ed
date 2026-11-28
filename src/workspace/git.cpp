@@ -30,7 +30,7 @@ platform::ProcessOptions git_command(const std::filesystem::path& root, std::vec
 
 // Путь файла относительно корня — так, как его понимает git (прямые слэши).
 std::string repo_path(const std::filesystem::path& file, const std::filesystem::path& root) {
-    return file.lexically_normal().lexically_relative(root.lexically_normal()).generic_string();
+    return fs::to_generic_utf8(file.lexically_normal().lexically_relative(root.lexically_normal()));
 }
 
 std::int64_t to_int(std::string_view s) {

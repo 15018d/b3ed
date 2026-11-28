@@ -103,8 +103,7 @@ TEST_CASE(
     auto buffer = Buffer::open(path);
     REQUIRE(buffer);
     (*buffer)->set_file_verifier(verifier);
-    std::filesystem::permissions(path, std::filesystem::perms::owner_exec,
-                                 std::filesystem::perm_options::add);
+    test::change_file_metadata(path, true);
     REQUIRE((*buffer)->changed_on_disk());
     const auto ticket = (*buffer)->disk_verification();
     REQUIRE(ticket);

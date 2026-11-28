@@ -3,11 +3,16 @@
 
 #include "platform/fs.hpp"
 
+#include <algorithm>
+#include <cerrno>
 #include <cstdlib>
 #include <format>
 #include <system_error>
 
 #include "platform/fs_internal.hpp"
+#ifdef _WIN32
+#include "platform/windows.hpp"
+#endif
 
 namespace b3ed::fs {
 
@@ -16,13 +21,38 @@ std::string to_utf8(const std::filesystem::path& p) {
     return {reinterpret_cast<const char*>(s.data()), s.size()};
 }
 
+std::string to_generic_utf8(const std::filesystem::path& p) {
+#ifdef _WIN32
+    // generic_u8string в libstdc++ теряет начальные двойные разделители UNC.
+    auto s = to_utf8(p);
+    std::ranges::replace(s, '\\', '/');
+    return s;
+#else
+    const auto s = p.generic_u8string();
+    return {reinterpret_cast<const char*>(s.data()), s.size()};
+#endif
+}
+
 std::filesystem::path from_utf8(std::string_view utf8) {
     return {std::u8string(utf8.begin(), utf8.end())};
+}
+
+Status check_path_support(const std::filesystem::path& path) {
+#ifdef _WIN32
+    const auto text = to_generic_utf8(path);
+    // libstdc++ не распознаёт UNC root-name: normal/absolute теряют сервер.
+    if (text.starts_with("//"))
+        return Error{EINVAL, "UNC and device paths are not supported; use a mapped drive letter"};
+#else
+    (void)path;
+#endif
+    return {};
 }
 
 namespace detail {
 
 Result<std::filesystem::path> resolve_write_target(const std::filesystem::path& target) {
+    if (const auto status = check_path_support(target); !status) return status.error();
     namespace stdfs = std::filesystem;
     const auto fail = [&](const std::error_code& ec) {
         return Error{ec.value(), std::format("cannot resolve '{}': {}", to_utf8(target), ec.message())};
@@ -50,27 +80,41 @@ Result<std::filesystem::path> resolve_write_target(const std::filesystem::path& 
 }  // namespace detail
 
 std::optional<std::filesystem::path> config_dir() {
+#ifdef _WIN32
+    if (auto p = platform::win::environment_path(L"APPDATA")) return *p / "b3ed";
+    return std::nullopt;
+#else
     // NOLINTBEGIN(concurrency-mt-unsafe): окружение читается при запуске, до потоков
     if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg) return std::filesystem::path(xdg) / "b3ed";
     if (const char* home = std::getenv("HOME"); home && *home) return std::filesystem::path(home) / ".config" / "b3ed";
     // NOLINTEND(concurrency-mt-unsafe)
     return std::nullopt;
+#endif
 }
 
 std::optional<std::filesystem::path> state_dir() {
+#ifdef _WIN32
+    if (auto p = platform::win::environment_path(L"LOCALAPPDATA")) return *p / "b3ed";
+    return std::nullopt;
+#else
     // NOLINTBEGIN(concurrency-mt-unsafe): окружение читается при запуске, до потоков
     if (const char* xdg = std::getenv("XDG_STATE_HOME"); xdg && *xdg) return std::filesystem::path(xdg) / "b3ed";
     if (const char* home = std::getenv("HOME"); home && *home)
         return std::filesystem::path(home) / ".local" / "state" / "b3ed";
     // NOLINTEND(concurrency-mt-unsafe)
     return std::nullopt;
+#endif
 }
 
 std::optional<std::filesystem::path> home_dir() {
+#ifdef _WIN32
+    return platform::win::environment_path(L"USERPROFILE");
+#else
     // NOLINTBEGIN(concurrency-mt-unsafe): окружение читается при запуске, до потоков
     if (const char* home = std::getenv("HOME"); home && *home) return std::filesystem::path(home);
     // NOLINTEND(concurrency-mt-unsafe)
     return std::nullopt;
+#endif
 }
 
 std::optional<std::filesystem::file_time_type> modification_time(const std::filesystem::path& path) {

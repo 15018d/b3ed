@@ -12,6 +12,12 @@
 #include "plugins/file_io.hpp"
 #include "plugins/http_io.hpp"
 #include "platform/owned_process.hpp"
+#include "platform/fs.hpp"
+#ifdef _WIN32
+#include "platform/windows.hpp"
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 #ifdef B3ED_HAS_GUI
 #include "app/gui_app.hpp"
@@ -22,7 +28,7 @@ namespace {
 
 constexpr std::string_view kUsage =
     "usage: b3ed [file...] [options]\n"
-    "  --font <name|path>     font family (fontconfig query) or font file\n"
+    "  --font <name|path>     font family[:bold|italic] or font file\n"
     "  --font-size <px>       font size in logical pixels (default 15)\n"
     "  --text-contrast <k>    thicken light text on dark themes, 0..1 (default 0.35)\n"
     "  --settings <file>      user settings file (default: <config dir>/b3ed/settings.json)\n"
@@ -45,9 +51,7 @@ void print(std::FILE* f, std::string_view s) { std::fwrite(s.data(), 1, s.size()
     return ec == std::errc{} && ptr == s.data() + s.size();
 }
 
-}  // namespace
-
-int main(int argc, char** argv) {
+int b3ed_main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--plugin-http") return b3ed::plugins::run_http_helper();
     if (argc >= 3 && std::string_view(argv[1]) == "--process-launcher") return b3ed::platform::run_process_launcher(argc, argv);
     if (argc == 2 && std::string_view(argv[1]) == "--plugin-host") return b3ed::plugins::run_host();
@@ -96,11 +100,11 @@ int main(int argc, char** argv) {
             }
             options.text_contrast = v;
         } else if (a == "--settings" && has_value) {
-            options.settings_file = std::filesystem::path(args[++i]);
+            options.settings_file = b3ed::fs::from_utf8(args[++i]);
         } else if (a == "--no-session") {
             options.no_session = true;
         } else if (a == "--screenshot" && has_value) {
-            options.screenshot = std::filesystem::path(args[++i]);
+            options.screenshot = b3ed::fs::from_utf8(args[++i]);
         } else if (a == "--scroll" && has_value) {
             if (!parse_float(args[++i], options.scroll_lines)) {
                 std::fputs("b3ed: invalid --scroll\n", stderr);
@@ -109,7 +113,7 @@ int main(int argc, char** argv) {
         } else if (a == "--exec" && has_value) {
             options.exec.emplace_back(args[++i]);
         } else if (!a.starts_with("--")) {
-            options.files.emplace_back(a);
+            options.files.push_back(b3ed::fs::from_utf8(a));
         } else {
             std::fputs("b3ed: unknown option\n", stderr);
             print(stderr, kUsage);
@@ -124,3 +128,25 @@ int main(int argc, char** argv) {
     return 1;
 #endif
 }
+
+}  // namespace
+
+#ifdef _WIN32
+// NOLINTNEXTLINE(misc-use-internal-linkage,misc-const-correctness): точка входа CRT
+int wmain(int argc, wchar_t** argv) {
+    // IPC помощников передаёт байты: CRT не должен менять LF и обрывать ввод на ^Z.
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+    _setmode(_fileno(stderr), _O_BINARY);
+    std::vector<std::string> strings;
+    strings.reserve(static_cast<std::size_t>(argc));
+    for (int i = 0; i < argc; ++i) strings.push_back(b3ed::platform::win::utf8(argv[i]));
+    std::vector<char*> arguments;
+    arguments.reserve(static_cast<std::size_t>(argc) + 1);
+    for (auto& value : strings) arguments.push_back(value.data());
+    arguments.push_back(nullptr);
+    return b3ed_main(argc, arguments.data());
+}
+#else
+int main(int argc, char** argv) { return b3ed_main(argc, argv); }
+#endif

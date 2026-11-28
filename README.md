@@ -3,7 +3,7 @@
 <img src="resources/app/b3ed.svg" width="96" height="96" alt="Значок b3ed">
 
 **b3ed** (*be free editor*) — свободный редактор кода на C++20 для Linux
-(X11 и Wayland). Проект в разработке.
+(X11 и Wayland) и Windows 10 1809+. Проект в разработке.
 
 Вкладки и сплиты, подсветка tree-sitter, поиск и замена, мультикурсоры, LSP, Git
 и встроенный терминал. Настройки, клавиши и меню — в JSON; расширения — на Lua.
@@ -40,9 +40,10 @@ cmake --install build/release --prefix "$HOME/.local"
 
 Состав локальных архивов, проверка сборки без сети и порядок обновления —
 [third_party/README.md](third_party/README.md). Системные заголовки и библиотеки
-Linux/FreeBSD (X11/Wayland, OpenGL, fontconfig, OpenSSL) нужно установить заранее.
-Порт проверен нативно на FreeBSD 14.4 amd64 с UFS и ZFS в VM; результаты, команды
-и оставшиеся проверки на машине автора — [FREEBSD.md](docs/FREEBSD.md).
+Linux (X11/Wayland, OpenGL, fontconfig, OpenSSL) нужно установить заранее.
+Windows собирается MinGW-w64 UCRT64 из MSYS2; системные шрифты, TLS, файлы и
+процессы обслуживаются Windows API. Команды сборки и границы проверки —
+[WINDOWS.md](docs/WINDOWS.md).
 
 ## Документация
 

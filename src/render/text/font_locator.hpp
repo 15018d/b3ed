@@ -2,7 +2,7 @@
 // Copyright (C) 2026 The b3ed Authors
 
 #pragma once
-// Поиск файлов шрифтов по имени семейства через fontconfig.
+// Поиск файлов шрифтов по имени семейства: fontconfig на Linux, DirectWrite на Windows.
 
 #include <filesystem>
 #include <optional>

@@ -9,7 +9,7 @@ import select
 import socket
 import socketserver
 import ssl
-import subprocess
+import shutil
 import sys
 import threading
 import time
@@ -128,10 +128,10 @@ class StallServer(socketserver.ThreadingTCPServer):
 
 certificate = root / "certificate.pem"
 key = root / "key.pem"
-subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-                "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
-                "-keyout", str(key), "-out", str(certificate)], check=True,
-               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+# Общий самоподписанный fixture: тесты не требуют openssl.exe в PATH Windows.
+fixtures = Path(__file__).resolve().parents[2] / "tests/data/tls"
+shutil.copyfile(fixtures / "key.pem", key)
+shutil.copyfile(fixtures / "certificate.pem", certificate)
 http = Server(("127.0.0.1", 0), Handler)
 https = Server(("127.0.0.1", 0), Handler)
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

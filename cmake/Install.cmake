@@ -31,6 +31,12 @@ b3ed_install_notice("tree-sitter-markdown (block and inline)" tree-sitter-markdo
   "${B3ED_GRAMMAR_markdown_DIR}/../LICENSE")
 b3ed_install_notice("tree-sitter-xml" tree-sitter-xml.txt "${B3ED_GRAMMAR_xml_DIR}/../LICENSE")
 
+if(WIN32)
+  b3ed_install_notice("GCC runtime exception" GCC-runtime.txt "${PROJECT_SOURCE_DIR}/docs/GCC-RUNTIME-LICENSE.txt")
+  b3ed_install_notice("MinGW-w64 runtime" MinGW-runtime.txt "${PROJECT_SOURCE_DIR}/docs/MINGW-RUNTIME-LICENSE.txt")
+  b3ed_install_notice("winpthreads" winpthreads.txt "${PROJECT_SOURCE_DIR}/docs/WINPTHREADS-LICENSE.txt")
+endif()
+
 if(B3ED_BUILD_GUI)
   b3ed_install_notice("SDL3" SDL3.txt "${sdl3_SOURCE_DIR}/LICENSE.txt")
   b3ed_install_notice("SDL3 credits" SDL3-CREDITS.md "${sdl3_SOURCE_DIR}/CREDITS.md")
@@ -45,6 +51,7 @@ if(B3ED_BUILD_GUI)
     "${PROJECT_SOURCE_DIR}/resources/fonts/FONT-AWESOME-LICENSE.txt")
   string(APPEND _b3ed_notices "\nThis product uses the FreeType Project (https://freetype.org).\nFreeType is used under the FTL; see FreeType-FTL.txt.\n")
 
+  if(NOT WIN32)
   install(FILES "${PROJECT_SOURCE_DIR}/resources/app/org.b3ed.editor.desktop"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/applications" COMPONENT DesktopIntegration)
   install(FILES "${PROJECT_SOURCE_DIR}/resources/app/b3ed.svg"
@@ -55,6 +62,7 @@ if(B3ED_BUILD_GUI)
       DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/${size}x${size}/apps"
       RENAME org.b3ed.editor.png COMPONENT DesktopIntegration)
   endforeach()
+  endif()
 endif()
 
 file(WRITE "${PROJECT_BINARY_DIR}/THIRD-PARTY-NOTICES.txt" "${_b3ed_notices}")
