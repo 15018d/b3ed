@@ -51,6 +51,7 @@ add_executable(b3ed_tests
   plugins/process_io_test.cpp
   plugins/settings_test.cpp
   platform/file_watcher_test.cpp
+  platform/checked_write_test.cpp
   platform/fs_test.cpp
   platform/process_test.cpp
   platform/owned_process_test.cpp

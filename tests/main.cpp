@@ -3,6 +3,7 @@
 
 #define DOCTEST_CONFIG_IMPLEMENT
 #include <doctest/doctest.h>
+#include <cstdio>
 
 #include "core/log.hpp"
 #include "plugins/runtime.hpp"
@@ -21,6 +22,13 @@ int run_windows_test_child(int argc, char** argv);
 int run_windows_fake_reader(const char* path, const char* limit);
 #endif
 int b3ed_test_main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--checked-write-relative") {
+        const auto created = b3ed::fs::write_file_checked("relative.txt", "created", {}, {});
+        if (created.error) { std::fputs(created.error->message.c_str(), stderr); return 1; }
+        const auto replaced = b3ed::fs::write_file_checked("relative.txt", "replaced", "created", {});
+        if (replaced.error) { std::fputs(replaced.error->message.c_str(), stderr); return 2; }
+        return created.published && replaced.published ? 0 : 3;
+    }
 #ifdef _WIN32
     if (argc >= 3 && std::string_view(argv[1]) == "--windows-child") return run_windows_test_child(argc, argv);
 #endif

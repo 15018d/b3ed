@@ -12,6 +12,7 @@
 #include "workspace/file_filter.hpp"
 #include "plugins/file_io.hpp"
 #include "workspace/workspace.hpp"
+#include "workspace/session.hpp"
 #include "tests/temp_dir.hpp"
 #include <array>
 #include <atomic>
@@ -19,6 +20,7 @@
 #include <cstdio>
 #include <fstream>
 #include <mutex>
+#include <random>
 #include <thread>
 
 using namespace b3ed;
@@ -171,6 +173,7 @@ TEST_CASE("Windows LSP: drive paths and UNC paths roundtrip as file URIs") {
     const auto local = fs::from_utf8("C:/каталог/a b.cpp");
     const auto uri = lsp::uri_from_path(local);
     CHECK(uri.starts_with("file:///C:/")); CHECK(uri.find("a%20b.cpp") != std::string::npos);
+    CHECK(lsp::path_from_uri("file://LOCALHOST/C:/a.cpp") == fs::from_utf8("C:/a.cpp"));
     REQUIRE(lsp::path_from_uri(uri)); CHECK(lsp::path_from_uri(uri)->lexically_normal() == local.lexically_normal());
     const auto unc = fs::from_utf8("//server/share/a b.cpp");
     CHECK(lsp::uri_from_path(unc) == "file://server/share/a%20b.cpp");
@@ -230,4 +233,91 @@ TEST_CASE("Windows processes: PATH overrides find a local executable before laun
         .env = {{"PATH", fs::to_utf8(dir.path())}}};
     const auto result = run_process(options); REQUIRE(result); CHECK(result->exit_code == 7);
     CHECK(result->out.starts_with(std::string("found\0", 6)));
+}
+
+TEST_CASE("Windows processes: quoted PATH components find the executable") {
+    const auto executable = fs::executable_path(); REQUIRE(executable);
+    ProcessOptions options{.argv = {fs::to_utf8(executable->filename()), "--windows-child", "arguments", "found"},
+        .env = {{"PATH", "\"" + fs::to_utf8(executable->parent_path()) + "\""}}};
+    const auto result = run_process(options); REQUIRE(result);
+    CHECK(result->exit_code == 7);
+    CHECK(result->out.starts_with(std::string("found\0", 6)));
+}
+
+TEST_CASE("Windows sessions: a directory alias with different case uses the same session") {
+    const test::TempDir dir;
+    const auto project = dir.path() / "CaseProject";
+    std::filesystem::create_directory(project);
+    const auto alias = dir.path() / "caseproject";
+    std::error_code error;
+    if (!std::filesystem::equivalent(project, alias, error)) {
+        MESSAGE("This directory uses case-sensitive names"); return;
+    }
+    const auto session = session_dir(dir.path(), project);
+    const auto other = session_dir(dir.path(), alias);
+    CHECK(session == other);
+    std::filesystem::create_directories(session);
+    const auto owner = fs::FileLock::try_lock(session / "session.lock"); REQUIRE(owner);
+    const auto duplicate = fs::FileLock::try_lock(other / "session.lock");
+    REQUIRE_FALSE(duplicate);
+    CHECK(duplicate.error().code == fs::FileLock::kLockBusy);
+    REQUIRE(write_last_session(dir.path(), alias));
+    const auto last = read_last_session(dir.path()); REQUIRE(last); REQUIRE(last->has_value());
+    REQUIRE(std::filesystem::remove(project));
+    CHECK(session_dir(dir.path(), **last) == session);
+}
+
+TEST_CASE("Windows watcher: cancelling and recreating watches releases native handles") {
+    const test::TempDir dir;
+    // Инициализация CRT/потоков до измерения, чтобы учитывать только живые ресурсы.
+    { FileWatcher warmup([] {}); REQUIRE(warmup.watch(dir.path())); }
+    DWORD before = 0;
+    REQUIRE(GetProcessHandleCount(GetCurrentProcess(), &before));
+    for (int i = 0; i < 100; ++i) {
+        FileWatcher watcher([] {});
+        REQUIRE(watcher.watch(dir.path()));
+        std::ofstream(dir.path() / "changed.txt") << i;
+        watcher.unwatch(dir.path());
+        REQUIRE(watcher.watch(dir.path()));
+    }
+    DWORD after = 0;
+    REQUIRE(GetProcessHandleCount(GetCurrentProcess(), &after));
+    CHECK(after <= before + 4);
+}
+
+TEST_CASE("Windows processes: concurrent launches preserve generated argv and finish all pipes") {
+    const test::TempDir dir;
+    auto options = child_options("arguments");
+    options.cwd = dir.path();
+    options.env = {{"B3ED_TEST_VALUE", ""}};
+    std::minstd_rand random(20261128);
+    constexpr std::string_view alphabet = "abc09 \\\"\t;&%";
+    std::string expected;
+    for (int i = 0; i < 32; ++i) {
+        std::string argument;
+        const auto size = random() % 64;
+        for (unsigned j = 0; j < size; ++j) argument += alphabet[random() % alphabet.size()];
+        if (i % 3 == 0) argument += "Привет 🙂";
+        expected += argument; expected += '\0';
+        options.argv.push_back(std::move(argument));
+    }
+    expected += "|" + fs::to_utf8(dir.path());
+    std::atomic<int> failures{0};
+    std::mutex mutex;
+    std::string diagnostic;
+    std::vector<std::jthread> workers;
+    for (int i = 0; i < 4; ++i) {
+        workers.emplace_back([&, options] {
+            for (int n = 0; n < 8; ++n) {
+                const auto result = run_owned_process(options, {}, std::chrono::steady_clock::now() + 5s, 65536);
+                if (result && result->exit_code == 7 && result->out == expected && result->err.empty()) continue;
+                ++failures;
+                const std::scoped_lock lock(mutex);
+                if (diagnostic.empty()) diagnostic = result ? "Child output or exit status differs" : result.error().message;
+            }
+        });
+    }
+    workers.clear();
+    INFO(diagnostic);
+    CHECK(failures.load() == 0);
 }

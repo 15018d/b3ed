@@ -391,7 +391,9 @@ namespace {
 
 std::string folder_key(const std::filesystem::path& folder) {
     std::error_code ec;
-    const std::filesystem::path abs = std::filesystem::absolute(folder, ec).lexically_normal();
+    const auto canonical = fs::canonical_path(folder);
+    const std::filesystem::path abs = canonical ? *canonical
+        : std::filesystem::absolute(folder, ec).lexically_normal();
     std::string path = fs::to_generic_utf8(abs);
     while (path.size() > 1 && path.back() == '/') path.pop_back();
     // FNV-1a: стабилен между запусками и версиями (std::hash — нет).
@@ -427,7 +429,13 @@ std::optional<std::optional<std::filesystem::path>> read_last_session(const std:
 
 Status write_last_session(const std::filesystem::path& state, const std::optional<std::filesystem::path>& folder) {
     json::Object o;
-    o.set("folder", folder ? json::Value(fs::to_utf8(*folder)) : json::Value(nullptr));
+    if (folder) {
+        const auto canonical = fs::canonical_path(*folder);
+        // После удаления алиаса/папки перезапуск должен найти тот же каталог с черновиками.
+        o.set("folder", fs::to_utf8(canonical ? *canonical : *folder));
+    } else {
+        o.set("folder", nullptr);
+    }
     std::error_code ec;
     std::filesystem::create_directories(state, ec);
     return fs::write_file_atomic(state / "last.json", json::write(o) + "\n");

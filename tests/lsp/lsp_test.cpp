@@ -56,6 +56,14 @@ TEST_CASE("lsp: message framing survives any split") {
     CHECK(h->has_value());
 }
 
+TEST_CASE("lsp: malformed file URIs cannot produce truncated or invalid UTF-8 paths") {
+    for (const auto* uri : {"file:///C:/name%00suffix", "file:///C:/%FF", "file:///C:/%C0%AF",
+                            "file:///C:/%ED%A0%80", "file:///C:/%F4%90%80%80"}) {
+        CAPTURE(std::string_view(uri));
+        CHECK_FALSE(path_from_uri(uri));
+    }
+}
+
 TEST_CASE("lsp: URIs and positions") {
 #ifdef _WIN32
     const auto p = fs::from_utf8("C:/tmp/b3ed dir/файл#1.c");
@@ -70,6 +78,7 @@ TEST_CASE("lsp: URIs and positions") {
 #endif
     CHECK(path_from_uri(uri) == p);
     CHECK(path_from_uri("file://localhost/a/b") == std::filesystem::path("/a/b"));
+    CHECK(path_from_uri("FILE://LOCALHOST/a/b") == std::filesystem::path("/a/b"));
     CHECK_FALSE(path_from_uri("https://example.com/x"));
 
     // "aé😀b": é — 2 байта/1 UTF-16, 😀 — 4 байта/2 UTF-16.

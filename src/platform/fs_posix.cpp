@@ -24,6 +24,13 @@
 
 namespace b3ed::fs {
 
+Result<std::filesystem::path> canonical_path(const std::filesystem::path& path) {
+    std::error_code error;
+    auto canonical = std::filesystem::canonical(path, error);
+    if (error) return Error{error.value(), error.message()};
+    return canonical;
+}
+
 Result<std::filesystem::path> executable_path() {
     std::string buffer(32768, '\0');
     const auto size = ::readlink("/proc/self/exe", buffer.data(), buffer.size());

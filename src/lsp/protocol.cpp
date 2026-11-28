@@ -8,6 +8,7 @@
 #include <format>
 
 #include "core/text_position.hpp"
+#include "core/utf8.hpp"
 #include "platform/fs.hpp"
 
 namespace b3ed::lsp {
@@ -107,7 +108,7 @@ std::string uri_from_path(const std::filesystem::path& path) {
 }
 
 std::optional<std::filesystem::path> path_from_uri(std::string_view uri) {
-    if (!uri.starts_with("file://")) return std::nullopt;
+    if (!iequals(uri.substr(0, 7), "file://")) return std::nullopt;
     uri.remove_prefix(7);
     const std::size_t slash = uri.find('/');  // file://host/path — хост пропускаем
     if (slash == std::string_view::npos) return std::nullopt;
@@ -125,9 +126,10 @@ std::optional<std::filesystem::path> path_from_uri(std::string_view uri) {
         }
     }
 #ifdef _WIN32
-    if (!host.empty() && host != "localhost") out = "//" + std::string(host) + out;
+    if (!host.empty() && !iequals(host, "localhost")) out = "//" + std::string(host) + out;
     else if (out.size() >= 3 && out[0] == '/' && out[2] == ':') out.erase(0, 1);
 #endif
+    if (out.find('\0') != std::string::npos || !utf8::is_valid(out)) return std::nullopt;
     return fs::from_utf8(out);
 }
 

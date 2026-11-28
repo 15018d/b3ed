@@ -57,7 +57,8 @@ WriteOutcome write_file_checked(const std::filesystem::path& path, std::string_v
         std::error_code error;
         // canonical(parent) сохраняет семантику link/..; только конечное имя не
         // разыменовывается. Родитель должен существовать, каталоги не создаём.
-        const auto parent = std::filesystem::canonical(path.parent_path(), error);
+        const auto parent = std::filesystem::canonical(path.has_parent_path() ? path.parent_path()
+                                                                             : std::filesystem::path("."), error);
         if (error) return Error{error.value(), error.message()};
         const auto target = parent / path.filename();
         const auto mutex = write_mutex(target);

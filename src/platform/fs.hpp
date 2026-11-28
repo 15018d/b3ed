@@ -38,6 +38,9 @@ std::string to_generic_utf8(const std::filesystem::path& p);
 std::filesystem::path from_utf8(std::string_view utf8);
 // Проверить ограничения путей платформы до normal/canonical в std::filesystem.
 Status check_path_support(const std::filesystem::path& path);
+// Канонический путь существующего объекта: разрешает ссылки и восстанавливает
+// фактический регистр имени на Windows, в том числе для ключей сессий.
+Result<std::filesystem::path> canonical_path(const std::filesystem::path& path);
 
 // Читает обычный файл целиком. FIFO, устройства и каталоги — ошибка.
 Result<std::string> read_file(const std::filesystem::path& path);

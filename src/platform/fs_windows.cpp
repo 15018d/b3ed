@@ -126,6 +126,23 @@ Status inspect_target(const std::filesystem::path& path) {
     return {};
 }
 }  // namespace
+Result<std::filesystem::path> canonical_path(const std::filesystem::path& path) {
+    if (const auto status = check_path_support(path); !status) return status.error();
+    const Handle handle(CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, kShare, nullptr,
+                                    OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+    if (!handle) return error("Cannot open path for canonicalization");
+    std::wstring buffer(32768, L'\0');
+    const auto size = GetFinalPathNameByHandleW(handle.get(), buffer.data(),
+        static_cast<DWORD>(buffer.size()), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    if (!size) return error("Cannot resolve canonical path");
+    if (size >= buffer.size()) return Error{ERROR_FILENAME_EXCED_RANGE, "Canonical path is too long"};
+    buffer.resize(size);
+    // DOS-имя API имеет префикс \\?\; остальной код использует пути с буквой диска.
+    if (buffer.starts_with(L"\\\\?\\") && buffer.size() >= 6 && buffer[5] == L':') buffer.erase(0, 4);
+    std::filesystem::path result(buffer);
+    if (const auto status = check_path_support(result); !status) return status.error();
+    return result;
+}
 Result<std::filesystem::path> executable_path() {
     std::wstring path(32768, L'\0');
     const auto size = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));

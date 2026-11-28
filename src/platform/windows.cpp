@@ -134,7 +134,12 @@ std::optional<std::filesystem::path> resolve_program(const ProcessOptions& optio
     std::wstring_view rest(*path);
     for (;;) {
         const auto semicolon = rest.find(L';');
-        auto dir = std::filesystem::path(rest.substr(0, semicolon));
+        auto component = rest.substr(0, semicolon);
+        if (component.size() >= 2 && component.front() == L'"' && component.back() == L'"') {
+            component.remove_prefix(1);
+            component.remove_suffix(1);
+        }
+        auto dir = std::filesystem::path(component);
         if (dir.is_relative() && !options.cwd.empty()) dir = options.cwd / dir;
         if (auto program = usable(dir / name)) return program;
         if (semicolon == std::wstring_view::npos) break;

@@ -15,6 +15,24 @@
 using namespace b3ed;
 namespace stdfs = std::filesystem;
 
+TEST_CASE("sessions of folders: symlink aliases share the same session directory") {
+    const test::TempDir dir;
+    const auto folder = dir.path() / "project";
+    stdfs::create_directory(folder);
+    const auto alias = dir.path() / "alias";
+    if (!test::create_test_symlink(folder, alias, true)) {
+        MESSAGE("Symlink creation is unavailable in this environment"); return;
+    }
+    const auto session = session_dir(dir.path(), folder);
+    CHECK(session == session_dir(dir.path(), alias));
+    REQUIRE(write_last_session(dir.path(), alias));
+    const auto last = read_last_session(dir.path());
+    REQUIRE(last); REQUIRE(last->has_value());
+    REQUIRE(stdfs::remove(alias));
+    REQUIRE(stdfs::remove(folder));
+    CHECK(session_dir(dir.path(), **last) == session);
+}
+
 namespace {
 
 SessionText text(std::string key, std::string_view content) {
