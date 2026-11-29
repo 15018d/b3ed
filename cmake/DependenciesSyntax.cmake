@@ -23,7 +23,9 @@ target_include_directories(tree_sitter SYSTEM PUBLIC ${tree_sitter_SOURCE_DIR}/l
                                                    ${tree_sitter_SOURCE_DIR}/lib/src/wasm)
 set_target_properties(tree_sitter PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON POSITION_INDEPENDENT_CODE ON)
 target_compile_definitions(tree_sitter PRIVATE _POSIX_C_SOURCE=200112L _DEFAULT_SOURCE)
-target_compile_options(tree_sitter PRIVATE -w)
+# Runtime остаётся с отладочными символами и санитайзерами, но без накладных
+# расходов -O0: на большом документе они делают фоновые тесты зависимыми от нагрузки.
+target_compile_options(tree_sitter PRIVATE -w $<$<CONFIG:Debug>:-O1>)
 b3ed_apply_sanitizers(tree_sitter)
 
 # Создаёт цель tree_sitter_<id> и B3ED_GRAMMAR_<id>_DIR (корень исходников).

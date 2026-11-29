@@ -63,6 +63,38 @@ TEST_CASE("piece_tree: empty") {
     CHECK(t.empty());
 }
 
+TEST_CASE("piece_tree: line positions retain metadata across long lines and edited snapshots") {
+    const std::string initial = std::string(4096, 'a') + "\n" + std::string(4096, 'b') + "\n";
+    std::string expected = initial;
+    PieceTree tree(expected);
+    const auto original = tree.snapshot();
+    const auto check_positions = [](const TextSnapshot& snapshot, std::string_view bytes) {
+        for (const std::size_t offset : {
+                 std::size_t{0},
+                 std::size_t{2047},
+                 std::size_t{2048},
+                 std::size_t{4095},
+                 std::size_t{4096},
+                 std::size_t{4097},
+                 bytes.size(),
+                 bytes.size() + 1,
+             }) {
+            const auto end = std::min(offset, bytes.size());
+            const auto lines = std::ranges::count(bytes.substr(0, end), '\n');
+            CHECK(snapshot.line_of_offset(offset) == static_cast<std::size_t>(lines));
+        }
+    };
+    check_positions(original, expected);
+    tree.insert(2048, "\n");
+    expected.insert(2048, "\n");
+    check_positions(tree.snapshot(), expected);
+    check_positions(original, initial);
+    tree.erase(2048, 1);
+    expected.erase(2048, 1);
+    check_positions(tree.snapshot(), expected);
+    check_positions(original, initial);
+}
+
 TEST_CASE("piece_tree: basic edits and lines") {
     PieceTree t("hello\nworld");
     check_equal(t, "hello\nworld");

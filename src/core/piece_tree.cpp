@@ -245,7 +245,12 @@ std::size_t TextSnapshot::line_of_offset(std::size_t offset) const noexcept {
         }
         acc += newlines(n->left);
         off -= lb;
-        if (off <= n->piece.len) return acc + count_nl(n->piece.data, off);
+        if (off <= n->piece.len) {
+            // Для целого куска и для куска без переводов строк итог уже известен.
+            // Это важно для частых позиций на длинных строках (результаты поиска).
+            if (off == n->piece.len || n->piece.newlines == 0) return acc + n->piece.newlines;
+            return acc + count_nl(n->piece.data, off);
+        }
         acc += n->piece.newlines;
         off -= n->piece.len;
         n = n->right.get();
