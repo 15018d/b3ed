@@ -423,6 +423,21 @@ void EditorApp::on_saved(const std::filesystem::path& path) {
 
 // Открыть файл (уже открытый — переключиться на его вкладку).
 void EditorApp::open_file(const std::filesystem::path& path) {
+    std::vector<Buffer*> pending;
+    if (!workspace_.find(path))
+        for (const auto& [id, saving] : saving_)
+            if (same_file(saving.intent.destination, path) ||
+                (saving.next && same_file(saving.next->intent.destination, path)))
+                if (auto* buffer = workspace_.find(id)) pending.push_back(buffer);
+    NavigationRequest guard;
+    guard.guard = navigation_point();
+    if (guard.guard)
+        if (const auto* source = workspace_.find(guard.guard->buffer))
+            guard.source_version = source->document().version();
+    if (defer_saves(pending, "open:" + fs::to_utf8(path), [this, path, guard] {
+            if (navigation_current(guard)) open_file(path);
+        }))
+        return;
     auto opened = workspace_.open(path);
     if (!opened) {
         report_problem(opened.error().message);
@@ -462,15 +477,25 @@ void EditorApp::close_view(ui::EditorWidget& view, bool force) {
     Buffer* b = buffer_of(&view);
     if (!b) return;
     const bool last_view = views_of(*b).size() == 1;
-    if (last_view && !force &&
-        !may_discard({b}, std::format("close:{}", b->id()), "app.close_file"))
-        return;
+    if (last_view) {
+        const bool discard =
+            force || may_discard({b}, std::format("close:{}", b->id()), "app.close_file");
+        const auto token = navigation_views_.at(&view);
+        if (defer_saves({b}, std::format("close:{}", token), [this, pointer = &view, token, force] {
+                const auto found = navigation_views_.find(pointer);
+                if (found != navigation_views_.end() && found->second == token)
+                    close_view(*pointer, force);
+            }))
+            return;
+        if (!discard) return;
+    }
     if (last_view) plugin_event("document_closed", b);
     remove_view(view);
     if (last_view) {
         navigation_history_.set_path(b->id(), b->path());
         navigation_connections_.erase(b->id());
         saved_connections_.erase(b->id());
+        save_errors_.erase(b->id());
         plugin_changed_connections_.erase(b->id());
         highlighters_.erase(b->id());
         syntax_override_.erase(b->id());
@@ -509,10 +534,31 @@ void EditorApp::remove_view(ui::EditorWidget& view) {
 }
 
 void EditorApp::close_all() {
+    close_views(all_views());
+}
+
+void EditorApp::close_views(const std::vector<ui::EditorWidget*>& views) {
     std::vector<Buffer*> all;
-    for (const auto& b : workspace_.buffers()) all.push_back(b.get());
-    if (!may_discard(all, "close_all", "app.close_all")) return;
-    for (ui::EditorWidget* e : all_views()) close_view(*e, true);
+    std::vector<std::pair<ui::EditorWidget*, std::uint64_t>> tokens;
+    for (auto* view : views) {
+        if (auto* buffer = buffer_of(view)) {
+            if (std::ranges::find(all, buffer) == all.end()) all.push_back(buffer);
+            tokens.emplace_back(view, navigation_views_.at(view));
+        }
+    }
+    const bool discard = may_discard(all, "close_all", "app.close_all");
+    if (defer_saves(all, "close_all", [this, tokens] {
+            std::vector<ui::EditorWidget*> remaining;
+            for (const auto& [pointer, token] : tokens) {
+                const auto found = navigation_views_.find(pointer);
+                if (found != navigation_views_.end() && found->second == token)
+                    remaining.push_back(pointer);
+            }
+            close_views(remaining);
+        }))
+        return;
+    if (!discard) return;
+    for (auto* view : views) close_view(*view, true);
 }
 
 // Можно ли закрыть буферы без потери правок? С автосохранением — сначала сохраняем.
@@ -523,9 +569,15 @@ bool EditorApp::may_discard(const std::vector<Buffer*>& buffers, const std::stri
     std::vector<const Buffer*> unsaved;
     for (Buffer* b : buffers) {
         (void)b->check_disk_deletion();  // закрытие может опередить событие наблюдателя
-        if (b->is_modified() && b->auto_save().enabled() && b->path() && !b->auto_save().conflict())
+        if (b->is_modified() && b->auto_save().enabled() && b->path() && !b->auto_save().paused())
             auto_save_buffer(*b);
         if (b->is_modified()) unsaved.push_back(b);
+    }
+    if (std::ranges::any_of(
+            buffers, [this](const auto* buffer) { return saving_.contains(buffer->id()); })) {
+        confirm_.reset();
+        set_status("Saving before closing…", false);
+        return false;
     }
     if (unsaved.empty()) return true;
     if (confirm_ && confirm_->what == what && now - confirm_->at <= kConfirmWindow) {

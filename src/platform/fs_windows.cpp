@@ -277,6 +277,11 @@ Status AtomicFile::commit() {
 }
 Status AtomicFile::commit_checked(bool create_only, const std::function<Status()>& check,
                                   bool& published) {
+    return commit_checked(create_only, check, published, {});
+}
+
+Status AtomicFile::commit_checked(bool create_only, const std::function<Status()>& check,
+                                  bool& published, const std::function<void()>& on_published) {
     published = false;
     if (fd_ == -1) return Error{ERROR_INVALID_HANDLE, "Atomic file is closed"};
     if (!FlushFileBuffers(native(fd_))) return error("Cannot flush temporary file");
@@ -298,6 +303,7 @@ Status AtomicFile::commit_checked(bool create_only, const std::function<Status()
     }
     temp_.clear();
     published = true;
+    if (on_published) on_published();
     return {};
 }
 Result<FileLock> FileLock::try_lock(const std::filesystem::path& path) {

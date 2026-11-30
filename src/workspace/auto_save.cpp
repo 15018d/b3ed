@@ -47,10 +47,17 @@ void AutoSave::on_window_blur(Clock::time_point now) {
 }
 
 void AutoSave::on_saved() {
-    dirty_ = false;
+    on_saved(false, Clock::now());
+}
+
+void AutoSave::on_saved(bool still_dirty, Clock::time_point now) {
+    dirty_ = still_dirty;
     failed_ = false;
     conflict_ = false;  // пользователь сохранил сам — конфликт разрешён
-    deadline_.reset();
+    if (!still_dirty)
+        deadline_.reset();
+    else if (mode_ == Mode::kAfterDelay && !deadline_)
+        deadline_ = now + delay_;
 }
 
 void AutoSave::on_save_failed() {
@@ -64,7 +71,7 @@ void AutoSave::on_disk_conflict() {
 }
 
 void AutoSave::postpone(Clock::time_point now) {
-    if (deadline_) deadline_ = now + delay_;
+    if (dirty_ && enabled() && !paused()) deadline_ = now + delay_;
 }
 
 }  // namespace b3ed

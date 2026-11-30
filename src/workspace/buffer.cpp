@@ -57,7 +57,7 @@ std::shared_ptr<FileVerifier::Ticket> Buffer::disk_verification() const {
 }
 
 Result<std::unique_ptr<Buffer>> Buffer::open(const std::filesystem::path& path,
-                                            const std::function<bool()>& cancelled) {
+                                             const std::function<bool()>& cancelled) {
     if (cancelled && cancelled()) return Error{ECANCELED, "Loading cancelled"};
     const auto before = fs::file_revision(path);
     if (!before) return before.error();
@@ -69,14 +69,18 @@ Result<std::unique_ptr<Buffer>> Buffer::open(const std::filesystem::path& path,
     }
     auto loaded = load_document(path, native_line_ending(), cancelled);
     if (!loaded) return Error{loaded.error()};
-    auto buffer = std::make_unique<Buffer>(std::make_shared<Document>(std::move(loaded->document)), path);
+    auto buffer =
+        std::make_unique<Buffer>(std::make_shared<Document>(std::move(loaded->document)), path);
     buffer->disk_digest_ = std::move(loaded->digest);
-    if (loaded->revision != *before || buffer->disk_revision() != *before || buffer->changed_on_disk())
+    if (loaded->revision != *before || buffer->disk_revision() != *before ||
+        buffer->changed_on_disk())
         return Error{0, std::format("{} changed while loading", fs::to_utf8(path))};
     if (loaded->info.binary) {
-        buffer->load_warning_ = std::format("{} looks like a binary file", fs::to_utf8(path.filename()));
+        buffer->load_warning_ =
+            std::format("{} looks like a binary file", fs::to_utf8(path.filename()));
     } else if (loaded->info.lossy) {
-        buffer->load_warning_ = std::format("{}: some bytes could not be decoded", fs::to_utf8(path.filename()));
+        buffer->load_warning_ =
+            std::format("{}: some bytes could not be decoded", fs::to_utf8(path.filename()));
     }
     return buffer;
 }
@@ -91,7 +95,8 @@ void Buffer::connect_document() {
 std::string Buffer::name() const {
     if (path_) return fs::to_utf8(path_->filename());
     if (!display_name_.empty()) return display_name_;
-    return untitled_number_ <= 1 ? std::string("untitled") : std::format("untitled {}", untitled_number_);
+    return untitled_number_ <= 1 ? std::string("untitled")
+                                 : std::format("untitled {}", untitled_number_);
 }
 
 bool Buffer::changed_on_disk() const {
@@ -143,35 +148,66 @@ void Buffer::update_disk_revision() {
 Status Buffer::save() {
     if (!path_) return Error{0, std::format("{} has no file name", name())};
     const std::filesystem::path path = *path_;
-    auto digest = save_document(*doc_, path);
-    if (!digest) return digest.error();
-    after_save(path, std::move(*digest));
+    doc_->seal_undo_group();
+    const auto snapshot = doc_->save_snapshot();
+    const auto result = save_document_snapshot(snapshot, path);
+    finish_save(snapshot, path, result, false);
+    if (result.error) return *result.error;
     return {};
 }
 
 void Buffer::set_path(const std::filesystem::path& path) {
     path_ = absolute_path(path);
-    disk_mtime_ = fs::modification_time(*path_);  // rename время изменения не меняет — для нас это тот же файл
+    disk_mtime_ = fs::modification_time(
+        *path_);  // rename время изменения не меняет — для нас это тот же файл
     update_disk_revision();
 }
 
 Status Buffer::save_as(const std::filesystem::path& path) {
-    auto digest = save_document(*doc_, path);
-    if (!digest) return digest.error();
-    path_ = absolute_path(path);
-    untitled_number_ = 0;
-    display_name_.clear();
-    after_save(*path_, std::move(*digest));
+    doc_->seal_undo_group();
+    const auto snapshot = doc_->save_snapshot();
+    const auto result = save_document_snapshot(snapshot, path);
+    finish_save(snapshot, path, result, true);
+    if (result.error) return *result.error;
     return {};
 }
 
-void Buffer::after_save(const std::filesystem::path& path, std::string digest) {
-    disk_mtime_ = fs::modification_time(path);
-    update_disk_revision();
-    disk_digest_ = std::move(digest);
-    disk_missing_ = false;
-    auto_save_.on_saved();
-    saved_.emit(path);
+void Buffer::finish_save(const DocumentSnapshot& snapshot, const std::filesystem::path& path,
+                         const SavedDocument& result, bool save_as) {
+    if (result.published) {
+        if (save_as) {
+            path_ = absolute_path(path);
+            untitled_number_ = 0;
+            display_name_.clear();
+        }
+        disk_mtime_ = result.mtime;
+        disk_revision_ = result.revision;
+        disk_digest_ = result.digest;
+        disk_missing_ = !result.revision;
+        cancel_disk_check();
+    }
+    if (result.error) {
+        if (result.error->code == fs::kErrorWriteCancelled) {
+            if (is_modified())
+                auto_save_.on_edit(Clock::now());
+            else
+                auto_save_.on_saved();
+            return;
+        }
+        if (result.error->code == fs::kErrorConflict) {
+            auto_save_.on_disk_conflict();
+        } else {
+            auto_save_.on_save_failed();
+            const auto current = doc_->save_snapshot();
+            if (current.state != snapshot.state || current.encoding != snapshot.encoding ||
+                current.bom != snapshot.bom || current.line_ending != snapshot.line_ending)
+                auto_save_.on_edit(Clock::now());
+        }
+        return;
+    }
+    doc_->mark_saved(snapshot);
+    auto_save_.on_saved(is_modified(), Clock::now());
+    if (path_) saved_.emit(*path_);
 }
 
 bool Buffer::deleted_on_disk() const {
@@ -196,16 +232,22 @@ Status Buffer::replace_text(std::string_view fresh) {
     const std::size_t limit = std::min(fresh.size(), current.size());
     while (prefix < limit && fresh[prefix] == current[prefix]) ++prefix;
     std::size_t suffix = 0;
-    while (suffix < limit - prefix && fresh[fresh.size() - 1 - suffix] == current[current.size() - 1 - suffix]) ++suffix;
+    while (suffix < limit - prefix &&
+           fresh[fresh.size() - 1 - suffix] == current[current.size() - 1 - suffix])
+        ++suffix;
     // Не резать многобайтовый символ UTF-8 посередине: правка по границам кодовых точек.
-    const auto continuation = [](char c) { return (static_cast<unsigned char>(c) & 0xC0U) == 0x80U; };
+    const auto continuation = [](char c) {
+        return (static_cast<unsigned char>(c) & 0xC0U) == 0x80U;
+    };
     while (prefix > 0 && ((prefix < current.size() && continuation(current[prefix])) ||
                           (prefix < fresh.size() && continuation(fresh[prefix]))))
         --prefix;
     while (suffix > 0 && (continuation(current[current.size() - suffix]) ||
-                          continuation(fresh[fresh.size() - suffix]))) --suffix;
+                          continuation(fresh[fresh.size() - suffix])))
+        --suffix;
     if (prefix + suffix >= std::max(fresh.size(), current.size())) return {};
-    return doc_->replace(prefix, current.size() - prefix - suffix, fresh.substr(prefix, fresh.size() - prefix - suffix));
+    return doc_->replace(prefix, current.size() - prefix - suffix,
+                         fresh.substr(prefix, fresh.size() - prefix - suffix));
 }
 
 Status Buffer::reload() {
@@ -245,8 +287,10 @@ Status Buffer::restore_unsaved(std::string_view text, LineEnding line_ending, En
     if (disk_revision) {
         cancel_disk_check();
         disk_digest_ = std::move(disk_digest);
-        if (disk_revision->empty()) disk_revision_.reset();
-        else disk_revision_ = std::move(*disk_revision);
+        if (disk_revision->empty())
+            disk_revision_.reset();
+        else
+            disk_revision_ = std::move(*disk_revision);
     }
     if (disk_missing && path_) {
         cancel_disk_check();
@@ -256,7 +300,7 @@ Status Buffer::restore_unsaved(std::string_view text, LineEnding line_ending, En
     return {};
 }
 
-Buffer::AutoSaveOutcome Buffer::auto_save_now(Clock::time_point now, bool composing) {
+Buffer::AutoSaveOutcome Buffer::check_auto_save(Clock::time_point now, bool composing) {
     (void)check_disk_deletion();
     if (!is_modified()) {  // например, отменили правки до сохранённого текста
         auto_save_.on_saved();
@@ -284,12 +328,25 @@ Buffer::AutoSaveOutcome Buffer::auto_save_now(Clock::time_point now, bool compos
                 fs::to_utf8(path.filename())),
         };
     }
-    auto digest = save_document(*doc_, path);
-    if (!digest) {
-        auto_save_.on_save_failed();  // одно сообщение; повтор — после следующей правки
-        return {AutoSaveResult::kFailed, "Auto Save failed: " + digest.error().message};
-    }
-    after_save(path, std::move(*digest));
+    return {AutoSaveResult::kReady};
+}
+
+Buffer::AutoSaveOutcome Buffer::auto_save_now(Clock::time_point now, bool composing) {
+    auto checked = check_auto_save(now, composing);
+    if (checked.result != AutoSaveResult::kReady) return checked;
+    if (!path_) return {AutoSaveResult::kSkipped};
+    const auto path = *path_;
+    doc_->seal_undo_group();
+    const auto snapshot = doc_->save_snapshot();
+    const auto result =
+        save_document_snapshot(snapshot, path, SaveOptions(), {true, disk_revision_, disk_digest_});
+    finish_save(snapshot, path, result, false);
+    if (result.error)
+        return {
+            result.error->code == fs::kErrorConflict ? AutoSaveResult::kConflict
+                                                     : AutoSaveResult::kFailed,
+            "Auto Save failed: " + result.error->message,
+        };
     return {AutoSaveResult::kSaved};
 }
 

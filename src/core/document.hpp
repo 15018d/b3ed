@@ -79,6 +79,18 @@ struct EditOptions {
     std::span<const AutoPair> auto_pairs = {};  // NOLINT(readability-redundant-member-init)
 };
 
+// Неизменяемые данные для фоновой записи. Идентификатор истории нужен, чтобы
+// отметить сохранённым именно этот текст, даже если пользователь уже печатает дальше.
+struct DocumentSnapshot {
+    TextSnapshot text;
+    HistoryState state = 0;
+    LineEnding line_ending = LineEnding::LF;
+    Encoding encoding = Encoding::Utf8;
+    bool bom = false;
+    Status serialize(const std::function<Status(std::string_view)>& sink,
+                     bool allow_lossy = false) const;
+};
+
 class Document {
 public:
     using Clock = History::Clock;
@@ -137,6 +149,8 @@ public:
     // Текст или формат отличаются от последнего сохранённого (или загруженного) состояния.
     bool is_modified() const noexcept;
     void mark_saved() noexcept;
+    DocumentSnapshot save_snapshot() const;
+    void mark_saved(const DocumentSnapshot& snapshot) noexcept;
 
     // Байты файла в текущем формате, кусками в sink. Если текст нельзя без
     // потерь выразить в кодировке (невалидный UTF-8 → UTF-16), возвращает ошибку,

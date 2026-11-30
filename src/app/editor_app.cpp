@@ -27,6 +27,7 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
     plugin_decorations_.on_changed = [this](std::uint64_t buffer) { refresh_plugin_decorations(buffer); };
     // Фоновые потоки будят цикл событий через Platform::wake (потокобезопасно).
     workspace_.set_file_verifier(std::make_shared<FileVerifier>([p = platform_] { p->wake(); }));
+    file_saver_ = std::make_unique<FileSaver>([p = platform_] { p->wake(); });
     watcher_ = std::make_unique<platform::FileWatcher>([p = platform_] { p->wake(); });
     index_ = std::make_unique<FileIndex>([p = platform_] { p->wake(); });
     search_ = std::make_unique<ProjectSearch>([p = platform_] { p->wake(); });
@@ -100,7 +101,8 @@ int EditorApp::run() {
                 trace_.mark("first frame");
                 first_frame_done_ = true;
             }
-            if (options_.screenshot) return save_screenshot(*options_.screenshot);
+            if (options_.screenshot && saving_.empty())
+                return save_screenshot(*options_.screenshot);
             window_->swap_buffers();
         }
         auto ev = platform_->wait_event(next_timeout());
@@ -253,6 +255,7 @@ void EditorApp::run_exec(std::string_view spec) {
 
 // После пачки событий: отложенные действия, автосохранение, вкладки, дерево, заголовок, IME.
 void EditorApp::after_events() {
+    poll_saves();
     process_file_changes();
     run_plugin_form_action();
     // Индекс файлов готов — открытая Ctrl+P показывает полный список.
@@ -378,46 +381,6 @@ bool EditorApp::needs_redraw() const {
     return force_redraw_ || host_->revision() != drawn_revision_;
 }
 
-void EditorApp::save() {
-    Buffer* b = active_buffer();
-    if (!b) return;
-    if (!b->path()) {  // безымянный — спросить имя
-        show_file_dialog(ui::PathPickerMode::kSaveFile);
-        return;
-    }
-    // Явное сохранение — решение пользователя: перезаписывает и изменённый на диске файл.
-    if (auto st = b->save(); !st) {
-        set_status(st.error().message, true);
-        return;
-    }
-    set_status(std::format("Saved {}", b->name()), false);
-}
-
-void EditorApp::save_as() {
-    if (active_buffer()) show_file_dialog(ui::PathPickerMode::kSaveFile);
-}
-
-void EditorApp::save_all() {
-    std::size_t saved = 0;
-    std::size_t untitled = 0;
-    for (const auto& b : workspace_.buffers()) {
-        if (!b->is_modified()) continue;
-        if (!b->path()) {
-            ++untitled;
-            continue;
-        }
-        if (auto st = b->save(); !st) {
-            set_status(st.error().message, true);
-            return;
-        }
-        ++saved;
-    }
-    set_status(untitled ? std::format("Saved {} files; {} untitled — use {} in their tabs", saved,
-                                      untitled, key_hint("app.save_as"))
-                        : std::format("Saved {} files", saved),
-               untitled != 0);
-}
-
 void EditorApp::request_quit() {
     std::vector<Buffer*> all;
     for (const auto& b : workspace_.buffers()) all.push_back(b.get());
@@ -425,6 +388,7 @@ void EditorApp::request_quit() {
         // Hot exit: несохранённое уходит в сессию, спрашивать не о чем. Автосохранение —
         // как обычно при выходе (файл на диске совпадёт с тем, что видел пользователь).
         save_before_leaving();
+        if (defer_saves(all, "quit", [this] { request_quit(); })) return;
         const Status st = session_->save_now(capture_session());
         if (st) {
             remember_last_session();
@@ -434,7 +398,9 @@ void EditorApp::request_quit() {
         // Не записали — правки не теряем молча: обычный вопрос о несохранённом.
         report_problem(std::format("Cannot save the session: {}", st.error().message));
     }
-    if (!may_discard(all, "quit", "app.quit")) return;
+    const bool discard = may_discard(all, "quit", "app.quit");
+    if (defer_saves(all, "quit", [this] { request_quit(); })) return;
+    if (!discard) return;
     if (session_) {
         if (const Status st = session_->save_now(capture_session()); !st)
             B3ED_WARN("session not saved: {}", st.error().message);

@@ -186,23 +186,36 @@ void Document::mark_saved() noexcept {
     saved_ = {history_.current_state(), line_ending_, encoding_, bom_};
 }
 
+DocumentSnapshot Document::save_snapshot() const {
+    return {snapshot(), history_.current_state(), line_ending_, encoding_, bom_};
+}
+
+void Document::mark_saved(const DocumentSnapshot& snapshot) noexcept {
+    saved_ = {snapshot.state, snapshot.line_ending, snapshot.encoding, snapshot.bom};
+}
+
 Status Document::serialize(const Sink& sink, bool allow_lossy) const {
-    if (bom_) {
-        if (auto st = sink(bom_bytes(encoding_)); !st) return st;
+    return save_snapshot().serialize(sink, allow_lossy);
+}
+
+Status DocumentSnapshot::serialize(const std::function<Status(std::string_view)>& sink,
+                                   bool allow_lossy) const {
+    if (bom) {
+        if (auto st = sink(bom_bytes(encoding)); !st) return st;
     }
 
     // Частый формат уже совпадает с байтами дерева: не копируем каждый кусок
     // через два промежуточных буфера. Невалидный UTF-8 сохраняется как прежде.
-    if (encoding_ == Encoding::Utf8 && line_ending_ == LineEnding::LF) {
+    if (encoding == Encoding::Utf8 && line_ending == LineEnding::LF) {
         Status result;
-        text_.for_each_chunk(0, text_.size(), [&](std::string_view chunk) {
+        text.for_each_chunk(0, text.size(), [&](std::string_view chunk) {
             result = sink(chunk);
             return static_cast<bool>(result);
         });
         return result;
     }
 
-    Utf8Encoder encoder(encoding_);
+    Utf8Encoder encoder(encoding);
     std::string converted;
     std::string encoded;
     Status result;
@@ -210,10 +223,10 @@ Status Document::serialize(const Sink& sink, bool allow_lossy) const {
         return Error{0, "text contains invalid UTF-8 that cannot be represented in the target encoding"};
     };
 
-    text_.for_each_chunk(0, text_.size(), [&](std::string_view chunk) {
+    text.for_each_chunk(0, text.size(), [&](std::string_view chunk) {
         converted.clear();
         encoded.clear();
-        append_converted(converted, chunk, line_ending_);
+        append_converted(converted, chunk, line_ending);
         encoder.feed(converted, encoded);
         if (encoder.lossy() && !allow_lossy) {
             result = lossy_error();

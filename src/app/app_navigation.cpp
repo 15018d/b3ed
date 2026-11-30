@@ -27,6 +27,7 @@ std::optional<NavigationPoint> EditorApp::navigation_point() const {
 }
 
 void EditorApp::cancel_navigation() {
+    saving_actions_.erase("navigation_save");
     navigation_request_.reset();
     if (navigation_loader_) navigation_loader_->cancel();
 }
@@ -85,6 +86,7 @@ void EditorApp::start_navigation(NavigationRequest request) {
         finish_navigation(std::move(request), *buffer);
         return;
     }
+    if (wait_for_saved_navigation(request)) return;
     if (!request.target.path) {
         navigation_failed(request, "Navigation document is no longer open");
         return;
@@ -95,6 +97,18 @@ void EditorApp::start_navigation(NavigationRequest request) {
     request.sequence = navigation_loader_->submit({*request.target.path});
     navigation_request_ = std::move(request);
     set_status("Opening navigation location...", false);
+}
+
+bool EditorApp::wait_for_saved_navigation(const NavigationRequest& request) {
+    if (!request.target.path) return false;
+    std::vector<Buffer*> pending;
+    for (const auto& [id, saving] : saving_)
+        if (same_file(saving.intent.destination, *request.target.path) ||
+            (saving.next && same_file(saving.next->intent.destination, *request.target.path)))
+            if (auto* buffer = workspace_.find(id)) pending.push_back(buffer);
+    return defer_saves(pending, "navigation_save", [this, request] {
+        if (navigation_current(request)) start_navigation(request);
+    });
 }
 
 void EditorApp::navigation_failed(const NavigationRequest& request, const std::string& message) {
@@ -125,6 +139,7 @@ void EditorApp::navigation_poll() {
         return;
     }
     Buffer* buffer = workspace_.find(*request.target.path);
+    if (!buffer && wait_for_saved_navigation(request)) return;
     if (!buffer) buffer = &workspace_.add(std::move(ready->result->front()));
     const std::string warning = buffer->load_warning();
     finish_navigation(std::move(request), *buffer);

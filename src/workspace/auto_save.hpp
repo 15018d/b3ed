@@ -44,6 +44,7 @@ public:
     void on_editor_blur(Clock::time_point now);
     void on_window_blur(Clock::time_point now);
     void on_saved();                       // успешное сохранение (любое: ручное или авто)
+    void on_saved(bool still_dirty, Clock::time_point now);
     void on_save_failed();                 // ошибка — пауза до следующей правки
     void on_disk_conflict();               // файл изменён на диске — пауза до ручного сохранения
     // Отложить попытку (например, идёт композиция IME): повторить через delay.

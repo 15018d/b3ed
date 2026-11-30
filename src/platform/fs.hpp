@@ -83,6 +83,10 @@ public:
     // true и при ошибке синхронизации каталога после успешной публикации.
     // kErrorPublicationUnknown требует отдельной проверки цели/backup.
     Status commit_checked(bool create_only, const std::function<Status()>& check, bool& published);
+    // Наблюдение за известной публикацией после уборки временного имени, до fsync.
+    // Сбор метаданных не откладывается до потенциально долгой синхронизации каталога.
+    Status commit_checked(bool create_only, const std::function<Status()>& check, bool& published,
+                          const std::function<void()>& on_published);
 
     // Куда в итоге будут записаны данные (после разрешения символьных ссылок).
     const std::filesystem::path& target() const noexcept { return target_; }

@@ -24,7 +24,7 @@ Python-сценарии — `python3 tools/e2e/<имя>.py [бинарник]`.
 |---|---|
 | Ввод и редактирование | `graphemes.sh`, `indentation.sh`, `brackets.sh`, `smart_indent.sh` (включая Java и XML-теги/комментарии), `comments.sh`, `snippets.sh` |
 | Поиск | `find.sh`, `find_scope_history.sh` (области, черновики, флаги и сессия), `replace_async.py` (включая смену области), `search_results.sh`, `search_diagnostics.py` |
-| Файлы и восстановление | `recovery.sh`, `history.sh`, `auto_save.py` (накопленный ввод и таймер без новых событий) |
+| Файлы и восстановление | `recovery.sh`, `history.sh`, `auto_save.py` (накопленный ввод и таймер без новых событий), `async_save.py` (медленная запись, новые правки, конфликты, ошибки, Save As/All, отмена и закрытие) |
 | Применение настроек | `settings.py`, `settings_dialog.py`: категории, общий поиск и Modified, пустые результаты/сброс, списки значений с поиском/отменой/мышью, шрифты и темы, проверка ввода, языковые переопределения и независимые виды в сплитах |
 | LSP | `completion.sh`, `completion_colors.py`, `navigation.sh`, `rename.sh`, `formatting.sh`, `code_actions.sh` |
 | Символы документа без LSP | `symbols.sh`: Ctrl+R, Unicode, история, отмена, несохранённые и внешние правки |
@@ -35,6 +35,10 @@ Python-сценарии — `python3 tools/e2e/<имя>.py [бинарник]`.
 | Встроенная подсветка без плагинов/LSP | `syntax_languages.py` (Makefile, Markdown, Java, XML/XSD/SVG/FXML) |
 | Жизненный цикл | `plugin_lifecycle.sh`, `plugin_waits.sh` |
 | I/O плагинов | `plugin_files.sh`, `plugin_notes.sh`, `plugin_processes.sh`, `plugin_http.sh` |
+
+`async_save.py` использует Linux-перехватчик `fsync` только для файлов временного
+проекта: отдельно задерживает запись до замены имени и синхронизацию каталога после
+неё, а также моделирует ошибки диска. На других ОС этот сценарий пропускается.
 
 ## Нативный Wayland
 

@@ -63,6 +63,10 @@ void EditorApp::switch_session(const std::optional<std::filesystem::path>& folde
     if (!state || !session_) return;
     const bool hot = settings_->get_bool("hot_exit");
     save_before_leaving();
+    std::vector<Buffer*> saving_buffers;
+    for (const auto& buffer : workspace_.buffers()) saving_buffers.push_back(buffer.get());
+    if (defer_saves(saving_buffers, "switch_session", [this, folder] { switch_session(folder); }))
+        return;
     if (!hot && workspace_.modified_count() > 0) {
         set_status(std::format("Save or close unsaved files before {} (hot_exit is off)",
                                folder ? "opening another folder" : "closing the folder"),
@@ -104,7 +108,7 @@ void EditorApp::switch_session(const std::optional<std::filesystem::path>& folde
 void EditorApp::save_before_leaving() {
     for (const auto& b : workspace_.buffers()) {
         (void)b->check_disk_deletion();  // не зависим от доставки события перед выходом
-        if (b->is_modified() && b->auto_save().enabled() && b->path() && !b->auto_save().conflict())
+        if (b->is_modified() && b->auto_save().enabled() && b->path() && !b->auto_save().paused())
             auto_save_buffer(*b);
     }
 }

@@ -251,6 +251,11 @@ Status AtomicFile::commit() {
 }
 
 Status AtomicFile::commit_checked(bool create_only, const std::function<Status()>& check, bool& published) {
+    return commit_checked(create_only, check, published, {});
+}
+
+Status AtomicFile::commit_checked(bool create_only, const std::function<Status()>& check,
+                                  bool& published, const std::function<void()>& on_published) {
     published = false;
     if (fd_ < 0) return Error{EBADF, "AtomicFile is not open"};
     if (::fsync(fd_) != 0) return errno_error(errno, "cannot flush", temp_);
@@ -275,6 +280,7 @@ Status AtomicFile::commit_checked(bool create_only, const std::function<Status()
     published = true;
     if (!temp_.empty() && ::unlink(temp_.c_str()) != 0) return errno_error(errno, "cannot remove temporary file", temp_);
     temp_.clear();
+    if (on_published) on_published();
     if (const int err = fsync_dir(target_.parent_path()); err != 0)
         return errno_error(err, "cannot flush directory", target_.parent_path());
     return {};

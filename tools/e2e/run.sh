@@ -424,7 +424,7 @@ if command -v clangd >/dev/null; then
     mkdir -p "$WORK/lsp_definition" &&
         printf 'int sq(int x) { return x; }\nint main(void) { return sq(2); }\n' > "$WORK/lsp_definition/m.c"
     # Вставили строку сверху (инкрементальная правка), F12 на вызове sq — к определению (строка 2).
-    tabs lsp_definition '' 'm.c' sleep:3 ctrl+Home Return Up 'text:int pad;' sleep:1 \
+    tabs lsp_definition '{ "lsp": true }' 'm.c' sleep:3 ctrl+Home Return Up 'text:int pad;' sleep:1 \
         ctrl+End Up Home Right Right Right Right Right Right Right Right Right Right Right Right \
         Right Right Right Right Right Right Right Right Right Right Right Right F12 sleep:1.5 text:X ctrl+s sleep:0.5 &&
         expect_tab lsp_definition m.c 'int pad;\nint Xsq(int x) { return x; }\nint main(void) { return sq(2); }\n' &&
@@ -469,6 +469,7 @@ bash "$HERE/themes.sh" "$B3ED" || failed=1
 python3 "$HERE/settings.py" "$B3ED" || failed=1
 python3 "$HERE/settings_dialog.py" "$B3ED" || failed=1
 python3 "$HERE/auto_save.py" "$B3ED" || failed=1
+python3 "$HERE/async_save.py" "$B3ED" || failed=1
 python3 "$HERE/whitespace.py" "$B3ED" || failed=1
 bash "$HERE/file_icons.sh" "$B3ED" || failed=1
 bash "$HERE/icon_fonts.sh" "$B3ED" || failed=1

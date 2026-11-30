@@ -40,6 +40,7 @@ void EditorApp::process_file_changes() {
 // Файл изменён снаружи: без несохранённых правок — перечитать (как Sublime/VS Code);
 // с правками — ничего не терять: предупредить, автосохранение на паузе.
 void EditorApp::check_external_change(Buffer& b) {
+    if (saving_.contains(b.id())) return;
     if (b.check_disk_deletion()) {
         touch_session();  // даже без ввода резервная копия должна сохранить исчезнувший файл
         set_status(std::format("{} was deleted on disk; {} saves it again", b.name(),
@@ -92,24 +93,19 @@ void EditorApp::poll_disk_actions() {
     }
 }
 
-void EditorApp::auto_save_buffer(Buffer& buffer) {
-    const auto version = buffer.document().version();
-    const auto mode = buffer.auto_save().mode();
-    report_auto_save(buffer.auto_save_now(Clock::now(), composing(buffer)));
-    Buffer* target = &buffer;
-    (void)defer_disk_action(std::span(&target, 1), [this, id = buffer.id(), version, mode] {
-        if (auto* current = workspace_.find(id); current && current->auto_save().enabled() &&
-                                                 current->auto_save().mode() == mode &&
-                                                 current->document().version() == version) {
-            const auto due = current->auto_save().deadline();
-            if (!due || *due <= Clock::now()) auto_save_buffer(*current);
-        }
-    });
-}
-
 void EditorApp::revert_file() {
     Buffer* b = active_buffer();
     if (!b || !b->path()) return;
+    if (defer_saves(
+            {b}, std::format("revert:{}", b->id()),
+            [this, id = b->id()] {
+                if (auto* buffer = workspace_.find(id)) {
+                    if (const auto status = buffer->reload(); !status)
+                        set_status(status.error().message, true);
+                }
+            },
+            true))
+        return;
     if (auto st = b->reload(); !st) {
         set_status(st.error().message, true);
         return;
@@ -237,11 +233,7 @@ void EditorApp::dialog_result(ui::PathPickerMode mode, std::uint64_t buffer_id,
                            true);
                 return;
             }
-            if (auto st = b->save_as(paths.front()); !st) {
-                set_status(st.error().message, true);
-                return;
-            }
-            set_status(std::format("Saved {}", b->name()), false);
+            (void)request_save(*b, paths.front(), true, false);
             break;
         }
     }
@@ -250,8 +242,32 @@ void EditorApp::dialog_result(ui::PathPickerMode mode, std::uint64_t buffer_id,
 void EditorApp::configure_auto_save() {
     const auto mode =
         AutoSave::parse_mode(settings_->get_string("auto_save")).value_or(AutoSave::Mode::kOff);
+    const bool changed_mode = mode != workspace_.auto_save_mode();
     workspace_.configure_auto_save(
         mode, std::chrono::milliseconds(settings_->get_int("auto_save_delay")));
+    if (changed_mode) {
+        for (auto it = saving_.begin(); it != saving_.end();) {
+            if (it->second.next && it->second.next->intent.automatic) it->second.next.reset();
+            it->second.auto_after.reset();
+            if (it->second.intent.automatic) {
+                if (it->second.ticket) {
+                    it->second.ticket->cancel();
+                } else if (it->second.next && !it->second.next->intent.automatic) {
+                    it->second.intent = std::move(it->second.next->intent);
+                    it->second.snapshot = std::move(it->second.next->snapshot);
+                    it->second.next.reset();
+                    const auto* buffer = workspace_.find(it->first);
+                    it->second.policy.protect_source =
+                        buffer && buffer->path() &&
+                        same_file(*buffer->path(), it->second.intent.destination);
+                } else {
+                    it = saving_.erase(it);
+                    continue;
+                }
+            }
+            ++it;
+        }
+    }
     force_redraw_ = true;  // индикатор в строке состояния
 }
 

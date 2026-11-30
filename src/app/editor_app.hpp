@@ -25,14 +25,10 @@
 #include <unordered_map>
 #include <utility>
 
+#include "app/find_session.hpp"
 #include "app/gui_app.hpp"
-#include "plugins/service.hpp"
-#include "plugins/quick_pick.hpp"
-#include "plugins/panels.hpp"
-#include "plugins/completions.hpp"
-#include "plugins/decorations.hpp"
-#include "plugins/language_service.hpp"
 #include "app/main_layout.hpp"
+#include "app/theme_service.hpp"
 #include "config/settings.hpp"
 #include "config/settings_file.hpp"
 #include "core/document.hpp"
@@ -48,6 +44,12 @@
 #include "platform/file_watcher.hpp"
 #include "platform/fs.hpp"
 #include "platform/window/window.hpp"
+#include "plugins/completions.hpp"
+#include "plugins/decorations.hpp"
+#include "plugins/language_service.hpp"
+#include "plugins/panels.hpp"
+#include "plugins/quick_pick.hpp"
+#include "plugins/service.hpp"
 #include "render/gl.hpp"
 #include "render/png.hpp"
 #include "render/renderer.hpp"
@@ -69,13 +71,12 @@
 #include "ui/quick_panel.hpp"
 #include "ui/settings_dialog.hpp"
 #include "ui/widget.hpp"
-#include "app/theme_service.hpp"
-#include "workspace/navigation_history.hpp"
-#include "app/find_session.hpp"
 #include "workspace/file_index.hpp"
 #include "workspace/file_loader.hpp"
 #include "workspace/file_ops.hpp"
+#include "workspace/file_saver.hpp"
 #include "workspace/git.hpp"
+#include "workspace/navigation_history.hpp"
 #include "workspace/project_search.hpp"
 #include "workspace/project_tree.hpp"
 #include "workspace/session.hpp"
@@ -207,6 +208,7 @@ private:
     void close_view(ui::EditorWidget& view, bool force = false);
     void remove_view(ui::EditorWidget& view);
     void close_all();
+    void close_views(const std::vector<ui::EditorWidget*>& views);
     bool may_discard(const std::vector<Buffer*>& buffers, const std::string& what,
                      std::string_view command);
 
@@ -469,6 +471,12 @@ private:
     void save();
     void save_as();
     void save_all();
+    bool request_save(Buffer& buffer, const std::filesystem::path& destination, bool save_as,
+                      bool automatic, std::optional<DocumentSnapshot> snapshot = std::nullopt);
+    void poll_saves();
+    bool saving_path(const std::filesystem::path& path) const;
+    bool defer_saves(const std::vector<Buffer*>& buffers, std::string key,
+                     std::function<void()> action, bool cancel = false);
     void request_quit();
     void remember_last_session();
 
@@ -567,6 +575,7 @@ private:
         std::uint64_t source_version = 0;
     };
     void start_navigation(NavigationRequest request);
+    bool wait_for_saved_navigation(const NavigationRequest& request);
     bool navigation_current(const NavigationRequest& request) const;
     void finish_navigation(NavigationRequest request, Buffer& buffer);
     void navigation_failed(const NavigationRequest& request, const std::string& message);
@@ -681,6 +690,31 @@ private:
     // Порядок важен: буферы переживают виды (виджеты держат их документы, а соединения
     // on_saved — указатель на приложение).
     Workspace workspace_;
+    struct SaveIntent {
+        std::filesystem::path destination;
+        bool save_as;
+        bool automatic;
+    };
+    struct QueuedSave {
+        DocumentSnapshot snapshot;
+        SaveIntent intent;
+    };
+    struct SavingBuffer {
+        DocumentSnapshot snapshot;
+        SaveIntent intent;
+        SavePolicy policy;
+        std::shared_ptr<FileSaver::Ticket> ticket;
+        std::optional<QueuedSave> next;
+        std::optional<QueuedSave> auto_after;
+    };
+    struct SavingAction {
+        std::vector<std::uint64_t> buffers;
+        std::function<void()> apply;
+    };
+    std::unique_ptr<FileSaver> file_saver_;
+    std::unordered_map<std::uint64_t, SavingBuffer> saving_;
+    std::unordered_map<std::uint64_t, std::string> save_errors_;
+    std::map<std::string, SavingAction, std::less<>> saving_actions_;
     struct DiskAction {
         std::vector<std::shared_ptr<FileVerifier::Ticket>> tickets;
         std::function<void()> apply;

@@ -21,6 +21,7 @@
 #include "core/result.hpp"
 #include "core/signal.hpp"
 #include "workspace/auto_save.hpp"
+#include "workspace/document_file.hpp"
 #include "workspace/file_verifier.hpp"
 
 namespace b3ed {
@@ -75,6 +76,10 @@ public:
     Status save();
     // Сохранить под новым именем: буфер становится этим файлом.
     Status save_as(const std::filesystem::path& path);
+    // Применяется только в UI после фоновой записи. Более новые правки остаются
+    // изменёнными; путь Save As меняется лишь после публикации файла.
+    void finish_save(const DocumentSnapshot& snapshot, const std::filesystem::path& path,
+                     const SavedDocument& result, bool save_as);
     // Перечитать файл с диска (внешнее изменение или «Revert File»). Это одна правка в
     // истории: Ctrl+Z вернёт прежний текст. Заменяется только изменившаяся середина —
     // курсоры во всех видах остаются на месте. Файла нет — ошибка, буфер не меняется.
@@ -103,8 +108,9 @@ public:
     const AutoSave& auto_save() const noexcept { return auto_save_; }
 
     enum class AutoSaveResult : std::uint8_t {
-        kClean,      // сохранять нечего (в т. ч. правки отменены до сохранённого текста)
+        kClean,  // сохранять нечего (в т. ч. правки отменены до сохранённого текста)
         kSaved,
+        kReady,      // проверки пройдены, можно передать снимок работнику
         kPostponed,  // идёт композиция IME — позже
         kSkipped,    // безымянный: автосохранение не спрашивает имя файла
         kConflict,   // файл изменён другой программой — не перезаписываем
@@ -117,6 +123,7 @@ public:
     // Попытаться сохранить сейчас (по сроку автосохранения или при закрытии/выходе).
     // composing — в одном из видов буфера идёт набор IME.
     AutoSaveOutcome auto_save_now(Clock::time_point now, bool composing);
+    AutoSaveOutcome check_auto_save(Clock::time_point now, bool composing);
 
     // Успешное сохранение (ручное или авто): путь — для перечитывания settings.json и т. п.
     Signal<const std::filesystem::path&>& on_saved() noexcept { return saved_; }
@@ -126,7 +133,6 @@ private:
     // Заменить текст документа на fresh одной правкой — только изменившуюся середину
     // (курсоры видов остаются на месте).
     Status replace_text(std::string_view fresh);
-    void after_save(const std::filesystem::path& path, std::string digest);
     void update_disk_revision();
     void cancel_disk_check() const;
 

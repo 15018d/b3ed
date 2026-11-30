@@ -62,6 +62,7 @@ add_executable(b3ed_tests
   workspace/auto_save_test.cpp
   workspace/buffer_test.cpp
   workspace/file_verifier_test.cpp
+  workspace/file_saver_test.cpp
   workspace/edit_batch_test.cpp
   workspace/project_search_test.cpp
   workspace/project_tree_test.cpp

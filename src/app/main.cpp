@@ -2,17 +2,18 @@
 // Copyright (C) 2026 The b3ed Authors
 
 #include <charconv>
+#include <clocale>
 #include <cstdio>
 #include <span>
 #include <string_view>
 
 #include "config/settings.hpp"
 #include "core/log.hpp"
-#include "plugins/runtime.hpp"
+#include "platform/fs.hpp"
+#include "platform/owned_process.hpp"
 #include "plugins/file_io.hpp"
 #include "plugins/http_io.hpp"
-#include "platform/owned_process.hpp"
-#include "platform/fs.hpp"
+#include "plugins/runtime.hpp"
 #ifdef _WIN32
 #include "platform/windows.hpp"
 #include <fcntl.h>
@@ -148,5 +149,14 @@ int wmain(int argc, wchar_t** argv) {
     return b3ed_main(argc, arguments.data());
 }
 #else
-int main(int argc, char** argv) { return b3ed_main(argc, argv); }
+int main(int argc, char** argv) {
+    // SDL/X11 конвертирует UTF-8 заголовки через LC_CTYPE. Инициализируем её до
+    // запуска работников; числовая локаль остаётся C для конфигов и аргументов CLI.
+    // NOLINTBEGIN(concurrency-mt-unsafe): main до запуска работников.
+    const char* locale = std::setlocale(LC_CTYPE, "");
+    if (!locale || std::string_view(locale) == "C" || std::string_view(locale) == "POSIX")
+        (void)std::setlocale(LC_CTYPE, "C.UTF-8");
+    // NOLINTEND(concurrency-mt-unsafe)
+    return b3ed_main(argc, argv);
+}
 #endif

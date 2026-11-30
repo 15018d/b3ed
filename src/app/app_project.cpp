@@ -284,6 +284,8 @@ void EditorApp::file_rename() {
         "rename", "New name or path (sub/name moves it)", target->parent_path(), name, stem,
         "Rename to",
         [this, from = *target](const std::filesystem::path& to) -> Status {
+            if (saving_path(from) || saving_path(to))
+                return Error{0, "Saving is in progress; try renaming after it finishes"};
             if (auto st = file_ops::move(from, to); !st) return st;
             navigation_history_.relocate(from, to);
             for (Buffer* b : workspace_.relocate(from, to)) {
@@ -350,6 +352,10 @@ void EditorApp::confirm_delete(const std::filesystem::path& target, bool permane
 }
 
 void EditorApp::delete_path(const std::filesystem::path& target, bool permanent) {
+    if (saving_path(target)) {
+        set_status("Saving is in progress; try deleting after it finishes", true);
+        return;
+    }
     if (permanent) {
         std::error_code ec;
         std::filesystem::remove_all(target, ec);
@@ -421,6 +427,10 @@ void EditorApp::drop_tree_row(std::size_t row, std::size_t dir_row) {
         return;  // корень не двигаем; на место — ничего
     const std::filesystem::path src = from->path;
     const std::filesystem::path dst = dir->path / src.filename();
+    if (saving_path(src) || saving_path(dst)) {
+        set_status("Saving is in progress; try moving after it finishes", true);
+        return;
+    }
     if (const Status st = file_ops::move(src, dst); !st) {
         set_status(st.error().message, true);
         return;
