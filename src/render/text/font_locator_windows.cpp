@@ -3,6 +3,7 @@
 // DirectWrite выбирает установленные семейства; FreeType/HarfBuzz читают их файлы.
 #include <dwrite.h>
 
+#include <algorithm>
 #include <vector>
 
 #include "platform/windows.hpp"
@@ -114,6 +115,37 @@ std::optional<FontFile> locate(std::string_view text, std::optional<char32_t> co
     return std::nullopt;
 }
 }  // namespace
+Result<std::vector<std::string>> list_font_families() {
+    Com<IDWriteFactory> factory;
+    if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                   reinterpret_cast<IUnknown**>(&factory.value))))
+        return Error{0, "Cannot initialize the system font catalog"};
+    Com<IDWriteFontCollection> collection;
+    if (FAILED(factory->GetSystemFontCollection(&collection.value)))
+        return Error{0, "Cannot read the system font catalog"};
+    std::vector<std::string> result;
+    for (UINT32 i = 0; i < collection->GetFontFamilyCount(); ++i) {
+        Com<IDWriteFontFamily> family;
+        Com<IDWriteLocalizedStrings> names;
+        if (FAILED(collection->GetFontFamily(i, &family.value)) ||
+            FAILED(family->GetFamilyNames(&names.value)))
+            continue;
+        UINT32 index = 0;
+        BOOL exists = FALSE;
+        names->FindLocaleName(L"en-us", &index, &exists);
+        if (!exists) index = 0;
+        UINT32 length = 0;
+        if (FAILED(names->GetStringLength(index, &length))) continue;
+        std::wstring name(static_cast<std::size_t>(length) + 1, L'\0');
+        if (FAILED(names->GetString(index, name.data(), length + 1))) continue;
+        name.resize(length);
+        result.push_back(platform::win::utf8(name));
+    }
+    std::ranges::sort(result);
+    const auto duplicates = std::ranges::unique(result);
+    result.erase(duplicates.begin(), duplicates.end());
+    return result;
+}
 std::optional<FontFile> find_font(std::string_view query) {
     return locate(query, {});
 }

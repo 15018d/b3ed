@@ -29,6 +29,10 @@ std::size_t adjacent(std::size_t index, std::size_t count, int direction) {
     if (direction < 0) return index == 0 ? count - 1 : index - 1;
     return (index + 1) % count;
 }
+
+bool custom_choice(const config::SettingSpec& spec) {
+    return spec.key == "font_face" || spec.key == "color_theme" || spec.key == "icon_theme";
+}
 }  // namespace
 
 std::span<const SettingsCategory> settings_categories() noexcept {
@@ -51,6 +55,34 @@ Result<json::Value> parse_setting_input(const config::SettingSpec& spec, std::st
     return value;
 }
 
+QuickItem setting_choice(const json::Value& value, std::string label) {
+    if (label.empty()) {
+        label = input_text(value);
+        std::ranges::replace(label, '_', ' ');
+        if (!label.empty() && label.front() >= 'a' && label.front() <= 'z')
+            label.front() = static_cast<char>(label.front() - 'a' + 'A');
+    }
+    return {.id = json::write(value, {.indent = 0}), .label = std::move(label)};
+}
+
+std::vector<QuickItem> setting_choices(const config::SettingSpec& spec) {
+    std::vector<QuickItem> result;
+    result.reserve(spec.choices.size());
+    for (const auto& value : spec.choices) result.push_back(setting_choice(value));
+    if (!result.empty()) return result;
+    // Короткий целочисленный диапазон удобнее выбирать целиком (например, ширина таба).
+    if (spec.default_value.type() == json::Type::kInteger && spec.min && spec.max &&
+        *spec.min >= -1000000 && *spec.max <= 1000000 && *spec.min <= *spec.max &&
+        *spec.max - *spec.min < 32 && std::floor(*spec.min) == *spec.min &&
+        std::floor(*spec.max) == *spec.max) {
+        result.reserve(static_cast<std::size_t>(*spec.max - *spec.min) + 1);
+        for (auto value = static_cast<std::int64_t>(*spec.min);
+             value <= static_cast<std::int64_t>(*spec.max); ++value)
+            result.push_back(setting_choice(value));
+    }
+    return result;
+}
+
 SettingsDialog::SettingsDialog(const config::Settings& settings, FontMeasurer& measurer,
                                render::GlyphCache& glyphs, Clipboard& clipboard)
     : settings_(&settings),
@@ -69,6 +101,13 @@ SettingsDialog::SettingsDialog(const config::Settings& settings, FontMeasurer& m
             .view = {.gutter = false, .highlight_current_line = false},
             .caret_blink = false,
         }));
+    choices_popup_ = add_child(std::make_unique<QuickPanel>(measurer, glyphs, clipboard));
+    choices_popup_->on_mouse_accept = [this] {
+        if (choices_popup_->item_count() == 0) return;
+        const auto item = choices_popup_->item(choices_popup_->selected());
+        const auto query = choices_popup_->query();
+        pending_ = [this, item, query] { choose_value(item, query); };
+    };
     set_visible(false);
 }
 
@@ -84,6 +123,7 @@ void SettingsDialog::open(std::string_view category) {
 }
 
 void SettingsDialog::close() {
+    choices_popup_->close();
     set_visible(false);
     message_.clear();
     pending_ = nullptr;
@@ -99,11 +139,13 @@ void SettingsDialog::select_category(std::size_t index) {
     for (const auto& spec : settings_->schema().all())
         if (spec.category == kCategories[category_].id && !spec.title.empty())
             items_.push_back(&spec);
+    refresh_choices();
     scroll_ = 0;
     select(0);
 }
 
 void SettingsDialog::select(std::size_t index) {
+    custom_input_ = false;
     selected_ = index;
     message_.clear();
     error_ = false;
@@ -116,7 +158,8 @@ void SettingsDialog::select(std::size_t index) {
 
 void SettingsDialog::load_input() {
     const auto* spec = selected();
-    const bool editable = spec && !spec->default_value.as_bool() && spec->choices.empty();
+    const bool editable =
+        spec && !spec->default_value.as_bool() && (choices_for(*spec).empty() || custom_input_);
     original_input_ = spec ? input_text(settings_->user_value(spec->key)) : std::string{};
     // У каждого значения своя история: Undo не переносит текст соседней настройки.
     remove_child(*input_);
@@ -139,6 +182,10 @@ void SettingsDialog::load_input() {
 }
 
 void SettingsDialog::focus_value() {
+    if (choices_popup_->is_open()) {
+        if (host()) host()->set_focus(&choices_popup_->input());
+        return;
+    }
     if (host()) host()->set_focus(input_->visible() ? static_cast<Widget*>(input_) : this);
 }
 
@@ -153,6 +200,8 @@ bool SettingsDialog::save(const json::Value& value) {
     error_ = !result;
     message_ = result ? "Saved" : result.error().message;
     if (result) {
+        custom_input_ = false;
+        refresh_choices();
         load_input();
         focus_value();
     }
@@ -172,39 +221,57 @@ bool SettingsDialog::apply_draft() {
 }
 
 void SettingsDialog::move_selection(int direction) {
+    if (choices_popup_->is_open()) {
+        choices_popup_->move_selection(direction);
+        return;
+    }
+    move_setting(direction);
+}
+
+void SettingsDialog::move_setting(int direction) {
+    (void)cancel_choices();
     if (items_.empty() || !apply_draft()) return;
     select(adjacent(selected_, items_.size(), direction));
 }
 
+void SettingsDialog::move_page(int direction) {
+    if (choices_popup_->is_open()) choices_popup_->move_page(direction);
+}
+
 void SettingsDialog::move_category(int direction) {
+    (void)cancel_choices();
     if (!apply_draft()) return;
     select_category(adjacent(category_, kCategories.size(), direction));
 }
 
 void SettingsDialog::accept() {
+    if (choices_popup_->is_open()) {
+        (void)choices_popup_->accept();
+        return;
+    }
     const auto* spec = selected();
     if (!spec) return;
     const auto& value = settings_->user_value(spec->key);
     if (const auto boolean = value.as_bool()) {
         (void)save(!*boolean);
-    } else if (!spec->choices.empty()) {
-        const auto found = std::ranges::find(spec->choices, input_text(value));
-        const auto index = found == spec->choices.end()
-                               ? 0
-                               : (static_cast<std::size_t>(found - spec->choices.begin()) + 1) %
-                                     spec->choices.size();
-        (void)save(spec->choices[index]);
+    } else if (!choices_for(*spec).empty() && !custom_input_) {
+        open_choices();
     } else {
         (void)apply_draft();
     }
 }
 
 void SettingsDialog::use_default() {
+    (void)cancel_choices();
     if (const auto* spec = selected()) (void)save(spec->default_value);
 }
 
 void SettingsDialog::refresh() {
     if (!visible()) return;
+    if (choices_popup_->is_open()) {
+        focus_value();
+        return;
+    }
     if (host() && (!host()->focus() || !host()->focus()->is_within(*this) ||
                    (input_->visible() && host()->focus() == this))) focus_value();
     const auto* spec = selected();
@@ -214,6 +281,123 @@ void SettingsDialog::refresh() {
     load_input();
     focus_value();
     ++revision_;
+}
+
+const std::vector<QuickItem>& SettingsDialog::choices_for(const config::SettingSpec& spec) const {
+    static const std::vector<QuickItem> empty;
+    const auto found = choice_cache_.find(spec.key);
+    return found == choice_cache_.end() ? empty : found->second;
+}
+
+void SettingsDialog::refresh_choices() {
+    std::string highlighted;
+    if (choices_popup_->is_open() && choices_popup_->item_count() > 0)
+        highlighted = choices_popup_->item(choices_popup_->selected()).id;
+    choice_cache_.clear();
+    for (const auto* spec : items_) {
+        auto values = setting_choices(*spec);
+        if (on_choices && custom_choice(*spec)) values = on_choices(spec->key);
+        if (custom_choice(*spec)) {
+            const auto& current = settings_->user_value(spec->key);
+            const auto id = json::write(current, {.indent = 0});
+            if (std::ranges::find(values, id, &QuickItem::id) == values.end())
+                values.push_back(setting_choice(current, input_text(current)));
+            values.push_back({
+                .id = {},
+                .label = "Custom...",
+                .detail = spec->key == "font_face" ? "Enter a family or file path"
+                                                   : "Enter a theme file path",
+            });
+        }
+        choice_cache_.emplace(spec->key, std::move(values));
+    }
+    if (choices_popup_->is_open()) {
+        choices_popup_->refresh();
+        choices_popup_->select_item(highlighted);
+        place_choices();
+    }
+    ++revision_;
+}
+
+void SettingsDialog::open_choices() {
+    const auto* spec = selected();
+    if (!spec || choices_for(*spec).empty() || !apply_draft()) return;
+    const std::string key = spec->key;
+    const auto current = json::write(settings_->user_value(key), {.indent = 0});
+    QuickPanelSpec popup;
+    popup.name = "setting_choices";
+    popup.placeholder = "Filter values...";
+    popup.items = [this, key](std::string_view query) {
+        const auto found = choice_cache_.find(key);
+        if (found == choice_cache_.end()) return std::vector<QuickItem>{};
+        auto values = found->second;
+        std::optional<QuickItem> custom;
+        if (!values.empty() && values.back().id.empty()) {
+            custom = values.back();
+            values.pop_back();
+        }
+        const auto current_id = json::write(settings_->user_value(key), {.indent = 0});
+        for (auto& item : values)
+            if (item.id == current_id) item.hint = "current";
+        bounded_fuzzy_filter(values, query);
+        if (custom) values.push_back(std::move(*custom));
+        return values;
+    };
+    popup.on_accept = [this](const QuickItem* item, std::string_view query) {
+        if (item) choose_value(*item, query);
+        return QuickAccept::kKeepOpen;
+    };
+    choices_popup_->open(std::move(popup));
+    input_->set_visible(false);
+    place_choices();
+    choices_popup_->select_item(current);
+    focus_value();
+    ++revision_;
+}
+
+bool SettingsDialog::cancel_choices() {
+    if (!choices_popup_->is_open()) return false;
+    choices_popup_->close();
+    pending_ = nullptr;
+    input_->set_visible(custom_input_);
+    focus_value();
+    ++revision_;
+    return true;
+}
+
+void SettingsDialog::choose_value(const QuickItem& item, std::string_view query) {
+    const auto* spec = selected();
+    if (!spec) return;
+    const auto id = item.id;
+    const std::string text(query);
+    (void)cancel_choices();
+    if (id.empty() && custom_choice(*spec)) {
+        custom_input_ = true;
+        load_input();
+        if (!text.empty()) {
+            (void)input_doc_->replace(0, input_doc_->text().size(), text);
+            input_->controller().set_selections(SelectionSet(Selection::caret(text.size())));
+        }
+        focus_value();
+        return;
+    }
+    const auto value = json::parse(id);
+    if (!value) return;
+    const auto error = config::SettingsSchema::validate(*spec, *value);
+    if (!error.empty()) {
+        message_ = error;
+        error_ = true;
+        ++revision_;
+        return;
+    }
+    (void)save(*value);
+}
+
+void SettingsDialog::place_choices() {
+    auto field = row_rect(selected_);
+    field.x += field.w * 0.55F;
+    field.w *= 0.45F;
+    choices_popup_->place_dropdown(field, bounds());
 }
 
 float SettingsDialog::row_height() const {
@@ -286,6 +470,7 @@ void SettingsDialog::place(const render::Rect& window) {
 }
 
 void SettingsDialog::layout() {
+    if (choices_popup_ && choices_popup_->is_open()) place_choices();
     if (!input_->visible()) return;
     const auto r = row_rect(selected_);
     input_->set_bounds({
@@ -317,10 +502,15 @@ void SettingsDialog::paint_rows(PaintContext& context) {
         if (i != selected_ || !input_->visible()) {
             const auto boolean = value.as_bool();
             std::string text = input_text(value);
-            if (boolean)
+            if (boolean) {
                 text = *boolean ? "[x] Enabled" : "[ ] Disabled";
-            else if (!items_[i]->choices.empty())
-                text += "  >";
+            } else if (!choices_for(*items_[i]).empty()) {
+                const auto& options = choices_for(*items_[i]);
+                const auto found =
+                    std::ranges::find(options, json::write(value, {.indent = 0}), &QuickItem::id);
+                if (found != options.end()) text = found->label;
+                text += "  ▾";
+            }
             draw_text(context, text, {r.x + (r.w * 0.55F), r.y, (r.w * 0.45F) - pad, r.h},
                       context.theme.text);
         }
@@ -330,7 +520,7 @@ void SettingsDialog::paint_rows(PaintContext& context) {
         theme.background = theme.panel_input_background;
         input_->view().set_theme(theme);
         context.renderer.fill_rect(input_->bounds(), theme.background);
-        paint_children(context);
+        input_->paint(context);
     }
     context.renderer.pop_clip();
 }
@@ -352,17 +542,18 @@ void SettingsDialog::paint_details(PaintContext& context) {
         }
     }
     const auto color = error_ ? context.theme.status_error : context.theme.status_text;
-    draw_text(context,
-              message_.empty()
-                  ? "Tab: next setting   Ctrl+Tab: category   Enter: apply   Esc: close"
-                  : message_,
-              {b.x + (pad * 2), b.bottom() - (row_height() * 1.9F), b.w - (pad * 4), line}, color);
+    draw_text(
+        context,
+        message_.empty()
+            ? "Tab: next setting   Ctrl+Tab: category   Enter: choose/apply   Esc: cancel/close"
+            : message_,
+        {b.x + (pad * 2), b.bottom() - (row_height() * 1.9F), b.w - (pad * 4), line}, color);
     std::string_view action = "Apply";
     if (const auto* spec = selected()) {
         if (spec->default_value.as_bool())
             action = "Toggle";
-        else if (!spec->choices.empty())
-            action = "Next Value";
+        else if (!choices_for(*spec).empty() && !custom_input_)
+            action = "Choose...";
     }
     const std::string_view labels[] = {action, "Use Default", "Close"};
     for (int i = 0; i < 3; ++i) {
@@ -395,11 +586,13 @@ void SettingsDialog::paint(PaintContext& context) {
     }
     paint_rows(context);
     paint_details(context);
+    if (choices_popup_->is_open()) choices_popup_->paint(context);
     context.renderer.pop_clip();
 }
 
 bool SettingsDialog::on_mouse_down(const platform::MouseButtonEvent& event) {
     if (event.button != platform::MouseButton::Left) return true;
+    (void)cancel_choices();
     const auto inside = [&](const render::Rect& r) {
         return event.x >= r.x && event.x < r.right() && event.y >= r.y && event.y < r.bottom();
     };
@@ -439,7 +632,12 @@ bool SettingsDialog::on_wheel(const platform::WheelEvent& event) {
 }
 
 bool SettingsDialog::on_text(std::string_view text) {
-    if (text == " ") accept();
+    if (text == " ") {
+        accept();
+    } else if (const auto* spec = selected(); spec && !choices_for(*spec).empty()) {
+        open_choices();
+        if (choices_popup_->is_open()) choices_popup_->set_query(text);
+    }
     return true;
 }
 

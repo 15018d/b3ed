@@ -40,6 +40,7 @@ public:
         std::vector<std::string> warnings;
         std::shared_ptr<const plugins::Catalog> plugins;
         bool uses_plugins;
+        std::optional<Result<std::vector<std::string>>> fonts;
     };
     explicit ThemeService(std::function<void()> wake);
     ~ThemeService();
@@ -47,9 +48,11 @@ public:
     ThemeService& operator=(const ThemeService&) = delete;
     ThemeService(ThemeService&&) = delete;
     ThemeService& operator=(ThemeService&&) = delete;
-    std::uint64_t submit(std::string id, std::filesystem::path config_dir, std::string icons_id = "builtin",
-                         float icon_size = 15.0F, json::Value icon_overrides = json::Object{},
-                         std::shared_ptr<const plugins::Catalog> plugins = {});
+    std::uint64_t submit(std::string id, std::filesystem::path config_dir,
+                         std::string icons_id = "builtin", float icon_size = 15.0F,
+                         json::Value icon_overrides = json::Object{},
+                         std::shared_ptr<const plugins::Catalog> plugins = {},
+                         bool list_fonts = false);
     std::optional<Ready> take();
 private:
     struct Job {
@@ -60,6 +63,7 @@ private:
         float icon_size;
         json::Value icon_overrides;
         std::shared_ptr<const plugins::Catalog> plugins;
+        bool list_fonts;
     };
     void run(const std::stop_token& stop);
     std::function<void()> wake_;

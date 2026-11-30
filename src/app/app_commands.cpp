@@ -185,8 +185,15 @@ void EditorApp::register_preference_commands() {
         open_settings(category ? *category->as_string() : std::string_view{});
         return {};
     });
-    add_command("settings.next", [this] { if (settings_dialog_->visible()) settings_dialog_->move_selection(1); });
-    add_command("settings.previous", [this] { if (settings_dialog_->visible()) settings_dialog_->move_selection(-1); });
+    add_command("settings.next", [this] {
+        if (settings_dialog_->visible()) settings_dialog_->move_setting(1);
+    });
+    add_command("settings.previous", [this] {
+        if (settings_dialog_->visible()) settings_dialog_->move_setting(-1);
+    });
+    add_command("settings.open_choices", [this] {
+        if (settings_dialog_->visible()) settings_dialog_->open_choices();
+    });
     add_command("settings.next_category", [this] { if (settings_dialog_->visible()) settings_dialog_->move_category(1); });
     add_command("settings.previous_category", [this] { if (settings_dialog_->visible()) settings_dialog_->move_category(-1); });
     add_command("settings.reset", [this] { if (settings_dialog_->visible()) settings_dialog_->use_default(); });
@@ -241,7 +248,10 @@ void EditorApp::register_overlay_commands() {
     add_command("overlay.complete", [this] {
         if (quick_->is_open()) (void)quick_->complete();
     });
-    add_command("overlay.cancel", [this] { close_overlay(plugin_depth_ == 0); });
+    add_command("overlay.cancel", [this] {
+        if (settings_dialog_->visible() && settings_dialog_->cancel_choices()) return;
+        close_overlay(plugin_depth_ == 0);
+    });
     add_command("menu.next", [this] { step_menu(1); });
     add_command("menu.previous", [this] { step_menu(-1); });
 }
@@ -304,7 +314,10 @@ void EditorApp::overlay_move(int delta) {
 }
 
 void EditorApp::overlay_page(int dir) {
-    if (quick_->is_open()) quick_->move_page(dir);
+    if (settings_dialog_->visible())
+        settings_dialog_->move_page(dir);
+    else if (quick_->is_open())
+        quick_->move_page(dir);
 }
 
 void EditorApp::overlay_accept() {

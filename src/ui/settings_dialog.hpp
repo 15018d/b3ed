@@ -5,10 +5,12 @@
 // Категории пользовательских настроек: переключатели, варианты и проверяемое поле
 // значения. Сохранением владеет приложение; схема остаётся источником ограничений.
 
+#include <map>
 #include <span>
 
 #include "config/settings.hpp"
 #include "ui/editor_widget.hpp"
+#include "ui/quick_panel.hpp"
 
 namespace b3ed::ui {
 
@@ -18,6 +20,8 @@ struct SettingsCategory {
 };
 std::span<const SettingsCategory> settings_categories() noexcept;
 Result<json::Value> parse_setting_input(const config::SettingSpec& spec, std::string_view text);
+QuickItem setting_choice(const json::Value& value, std::string label = {});
+std::vector<QuickItem> setting_choices(const config::SettingSpec& spec);
 
 class SettingsDialog final : public Widget {
 public:
@@ -27,7 +31,12 @@ public:
     void close();
     void place(const render::Rect& window);
     void move_selection(int direction);
+    void move_setting(int direction);
+    void move_page(int direction);
     void move_category(int direction);
+    void open_choices();
+    bool cancel_choices();
+    void refresh_choices();
     void accept();
     void use_default();
     void refresh();
@@ -35,6 +44,7 @@ public:
     bool has_draft() const;
     std::function<Status(std::string_view, const json::Value&)> on_save;
     std::function<void()> on_close;
+    std::function<std::vector<QuickItem>(std::string_view)> on_choices;
 
     void layout() override;
     void paint(PaintContext& context) override;
@@ -52,6 +62,9 @@ private:
     void focus_value();
     bool save(const json::Value& value);
     bool apply_draft();
+    const std::vector<QuickItem>& choices_for(const config::SettingSpec& spec) const;
+    void choose_value(const QuickItem& item, std::string_view query);
+    void place_choices();
     void ensure_visible();
     float row_height() const;
     render::Rect list_rect() const;
@@ -69,6 +82,9 @@ private:
     Clipboard* clipboard_;
     std::shared_ptr<Document> input_doc_;
     EditorWidget* input_;
+    QuickPanel* choices_popup_ = nullptr;
+    std::map<std::string, std::vector<QuickItem>, std::less<>> choice_cache_;
+    bool custom_input_ = false;
     std::vector<const config::SettingSpec*> items_;
     std::size_t category_ = 0;
     std::size_t selected_ = 0;

@@ -68,6 +68,8 @@ with tempfile.TemporaryDirectory(prefix="b3ed-settings-dialog-") as temporary:
                 {"keys": ["f7"], "command": "app.open_settings", "args": {"category": "editing"}},
                 {"keys": ["f9"], "command": "settings.reset"}]
     (config / "keybindings.json").write_text(json.dumps(bindings))
+    (config / "themes").mkdir()
+    (config / "themes/local-test.json").write_text('{"base":"dark","name":"Local test"}')
     document = root / "document.txt"
     document.write_text("original")
 
@@ -99,21 +101,41 @@ with tempfile.TemporaryDirectory(prefix="b3ed-settings-dialog-") as temporary:
             print("ok   settings_dialog_mouse_menu_and_controls", flush=True)
             keys("F7", "Return")
             until(lambda: values().get("word_wrap") is True)
-            keys("Tab", "Return")
+            before = values()
+            keys("Tab", "Return", "Down")
+            assert values() == before  # Открытие и навигация ничего не сохраняют.
+            keys("Return")
+            until(lambda: values().get("draw_white_space") == "selection")
+            keys("Return", "drag:800,314,800,314")
+            until(lambda: values().get("draw_white_space") == "all")
+            keys("Return", "text:selection", "Escape")
+            assert values()["draw_white_space"] == "all"
+            keys("Return", "text:selection", "Return")
             until(lambda: values().get("draw_white_space") == "selection")
             print("ok   settings_dialog_switch_and_choice", flush=True)
 
-            # Tab width — пятый пункт Editing. Невалидное значение не пишется и
-            # не позволяет переключить поле. Исправление сохраняется без JSON-ввода.
-            keys("Tab", "Tab", "Tab", "ctrl+a", "text:0", "Return", "Tab")
-            assert "tab_size" not in values()
+            # Длинный диапазон остаётся полем с проверкой, короткий — списком.
+            keys("Tab", "Tab", "ctrl+a", "text:-1", "Return", "Tab")
+            assert "scroll_margin" not in values()
             keys("ctrl+a", "text:2", "Return")
-            until(lambda: values().get("tab_size") == 2)
+            until(lambda: values().get("scroll_margin") == 2)
             keys("ctrl+z", "Return")
-            assert values()["tab_size"] == 2
+            assert values()["scroll_margin"] == 2
             keys("ctrl+a", "text:3", "Escape")
-            assert values()["tab_size"] == 2
+            assert values()["scroll_margin"] == 2
             print("ok   settings_dialog_validation_undo_and_discard", flush=True)
+
+            keys("F7", "Down", "Down", "Down", "Down", "Return", "text:16", "Return")
+            until(lambda: values().get("tab_size") == 16)
+            keys("Return", "text:no-such-width", "Return")
+            assert values()["tab_size"] == 16  # Пустой результат не меняет значение.
+            keys("Escape", "Return", "text:2", "Return")
+            until(lambda: values().get("tab_size") == 2)
+            keys("Return", "Down", "Tab", "Return")
+            until(lambda: values().get("translate_tabs_to_spaces") is False)
+            assert values()["tab_size"] == 2  # Tab отменяет выбор и меняет поле.
+            keys("F9", "Escape")
+            print("ok   settings_dialog_integer_choices_and_cancel", flush=True)
 
             keys("F6", "Return")
             until(lambda: values().get("menu_bar") is False)
@@ -141,6 +163,25 @@ with tempfile.TemporaryDirectory(prefix="b3ed-settings-dialog-") as temporary:
             until(lambda: document.read_text() == "original!")
             print("ok   settings_dialog_font_category_and_editor_focus", flush=True)
 
+            keys("ctrl+comma", "Return", "text:local-test", "Return")
+            until(lambda: values().get("color_theme") == "themes/local-test.json")
+            keys("F9", "Return", "text:light", "Return")
+            until(lambda: values().get("color_theme") == "light")
+            keys("F9", "Down", "Return", "text:none", "Return")
+            until(lambda: values().get("icon_theme") == "none")
+            keys("F9", "Down", "Return", "text:DejaVu Sans Mono", "Return")
+            until(lambda: values().get("font_face") == "DejaVu Sans Mono")
+            # Произвольный путь вводится через Custom... и не теряется при открытии списка.
+            font_path = subprocess.check_output(["fc-match", "-f", "%{file}", "monospace"], text=True)
+            keys("Return", "text:" + font_path, "Return", "Return")
+            until(lambda: values().get("font_face") == font_path)
+            keys("Return", "Return")
+            assert values()["font_face"] == font_path
+            keys("F9", "Return", "text:Custom", "Return", "alt+Down", "text:System monospace", "Return")
+            until(lambda: values().get("font_face") == "monospace")
+            keys("Escape")
+            print("ok   settings_dialog_theme_font_catalogs_and_custom_path", flush=True)
+
             keys("F7", "ctrl+n", "ctrl+f", "text:ignored", "Escape", "ctrl+End", "text:?", "ctrl+s")
             until(lambda: document.read_text() == "original!?")
             print("ok   settings_dialog_modal_shortcuts_keep_document_safe", flush=True)
@@ -151,6 +192,11 @@ with tempfile.TemporaryDirectory(prefix="b3ed-settings-dialog-") as temporary:
             keys("Return", "Escape")
             until(lambda: values().get("menu_bar") is True)
             print("ok   settings_dialog_small_window", flush=True)
+
+            keys("F7", "Down", "Down", "Down", "Down", "Return", "Page_Down", "Return")
+            until(lambda: values().get("tab_size", 2) != 2)
+            keys("F9", "Escape")
+            print("ok   settings_dialog_small_window_dropdown", flush=True)
 
             keys("ctrl+q")
             editor.wait(timeout=8)

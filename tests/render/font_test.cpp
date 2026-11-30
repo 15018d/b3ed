@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The b3ed Authors
 
+#include "render/text/font.hpp"
+
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <vector>
 
-#include "render/text/font.hpp"
 #include "render/text/font_locator.hpp"
 
 using namespace b3ed::render;
@@ -73,4 +75,16 @@ TEST_CASE("font: metrics, shaping and rasterization") {
 TEST_CASE("font: errors") {
     CHECK_FALSE(Font::load("/nonexistent/font.ttf", 0, 12));
     CHECK_FALSE(Font::load(__FILE__, 0, 12));  // не шрифт
+}
+
+TEST_CASE("font catalog: sorted unique families can be resolved") {
+    const auto families = list_font_families();
+    REQUIRE(families);
+    CHECK(std::ranges::is_sorted(*families));
+    CHECK(std::ranges::adjacent_find(*families) == families->end());
+    if (system_mono(16)) CHECK_FALSE(families->empty());
+    for (const auto& family : *families) {
+        CHECK_FALSE(family.empty());
+        CHECK(find_font(family).has_value());
+    }
 }

@@ -10,10 +10,12 @@ void EditorApp::open_settings(std::string_view category) {
     focus_before_settings_ = host_->focus();
     settings_dialog_->place(host_->root().bounds());
     host_->show_overlay(*settings_dialog_, [this](const platform::MouseButtonEvent&) {
-        close_overlay();
+        if (!settings_dialog_->cancel_choices()) close_overlay();
         return true;
     });
     settings_dialog_->open(category);
+    font_catalog_requested_ = true;
+    reload_themes();
 }
 
 const syntax::Languages& EditorApp::syntax_languages() const {

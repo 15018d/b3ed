@@ -2,15 +2,16 @@
 // Copyright (C) 2026 The b3ed Authors
 
 #include "app/theme_service.hpp"
-#include "app/icon_fonts.hpp"
 
 #include <algorithm>
-#include <fstream>
 #include <format>
+#include <fstream>
 #include <utility>
 
+#include "app/icon_fonts.hpp"
 #include "core/utf8.hpp"
 #include "platform/fs.hpp"
+#include "render/text/font_locator.hpp"
 
 namespace b3ed::app {
 namespace {
@@ -150,11 +151,21 @@ ThemeService::~ThemeService() {
     worker_.request_stop();
     condition_.notify_all();
 }
-std::uint64_t ThemeService::submit(std::string id, std::filesystem::path config_dir, std::string icons_id,
-                                   float icon_size, json::Value icon_overrides, std::shared_ptr<const plugins::Catalog> plugins) {
+std::uint64_t ThemeService::submit(std::string id, std::filesystem::path config_dir,
+                                   std::string icons_id, float icon_size,
+                                   json::Value icon_overrides,
+                                   std::shared_ptr<const plugins::Catalog> plugins,
+                                   bool list_fonts) {
     const std::scoped_lock lock(mutex_);
     const auto sequence = ++sequence_;
-    pending_ = Job{sequence, std::move(id), std::move(config_dir), std::move(icons_id), icon_size, std::move(icon_overrides), std::move(plugins)};
+    pending_ = Job{sequence,
+                   std::move(id),
+                   std::move(config_dir),
+                   std::move(icons_id),
+                   icon_size,
+                   std::move(icon_overrides),
+                   std::move(plugins),
+                   list_fonts,};
     ready_.reset();
     condition_.notify_all();
     return sequence;
@@ -179,13 +190,19 @@ void ThemeService::run(const std::stop_token& stop) {
             [&] { return stop.stop_requested() || sequence_ != job->sequence; }, job->plugins.get());
         auto catalog = choices(job->config_dir, stop, false, job->plugins.get());
         auto icon_catalog = choices(job->config_dir, stop, true, job->plugins.get());
+        std::optional<Result<std::vector<std::string>>> fonts;
+        if (job->list_fonts && !stop.stop_requested() && sequence_ == job->sequence)
+            fonts = render::list_font_families();
         {
             const std::scoped_lock lock(mutex_);
             if (stop.stop_requested() || sequence_ != job->sequence) continue;
             const bool uses_plugins = job->id.starts_with("plugin:") || job->icons_id.starts_with("plugin:") ||
                 (job->plugins && !job->plugins->resources.empty());
-            ready_ = Ready{job->sequence, std::move(result), std::move(catalog), std::move(icons), std::move(icon_catalog),
-                std::move(warnings), job->plugins, uses_plugins,};
+            ready_ = Ready{
+                job->sequence,           std::move(result),   std::move(catalog), std::move(icons),
+                std::move(icon_catalog), std::move(warnings), job->plugins,       uses_plugins,
+                std::move(fonts),
+            };
         }
         if (wake_) wake_();
     }

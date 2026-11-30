@@ -6,7 +6,11 @@
 
 #include <filesystem>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <vector>
+
+#include "core/result.hpp"
 
 namespace b3ed::render {
 
@@ -17,6 +21,8 @@ struct FontFile {
 
 // Лучшее совпадение для запроса ("monospace", "JetBrains Mono:bold", ...).
 std::optional<FontFile> find_font(std::string_view query);
+// Установленные семейства без повторов. Каталог ОС читается только в фоне.
+Result<std::vector<std::string>> list_font_families();
 
 // Шрифт, в котором ЕСТЬ символ cp, — ближайший по стилю к query. nullopt, если такого
 // шрифта в системе нет (fontconfig в этом случае всё равно предлагает «лучший» шрифт —

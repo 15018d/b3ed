@@ -96,6 +96,23 @@ TEST_CASE("theme loader: catalog, UTF-8 names and relative paths") {
     CHECK_FALSE(color_theme_path("relative.json", {}));
     CHECK(color_theme_path("themes/светлая.json", dir.path()) == dir.path() / "themes" / fs::from_utf8("светлая.json"));
 }
+
+TEST_CASE("theme loader: font catalog is requested on demand and follows the current generation") {
+    Loader loader;
+    loader.service.submit("dark", {}, "builtin", 15, json::Object{}, {}, true);
+    auto ready = loader.wait();
+    REQUIRE(ready);
+    REQUIRE(ready->fonts);
+    REQUIRE(*ready->fonts);
+    loader.service.submit("dark", {}, "builtin", 15, json::Object{}, {}, true);
+    const auto latest = loader.service.submit("light", {});
+    ready = loader.wait();
+    REQUIRE(ready);
+    CHECK(ready->sequence == latest);
+    CHECK_FALSE(ready->fonts);
+    REQUIRE(ready->theme);
+    CHECK(ready->theme->colors.background.r == 1);
+}
 TEST_CASE("theme loader: reload failure is reported and a subsequent valid edit recovers") {
     const test::TempDir dir;
     Loader loader;

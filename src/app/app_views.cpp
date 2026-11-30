@@ -27,6 +27,20 @@ void EditorApp::build_widgets() {
         return {};
     };
     settings_dialog_->on_close = [this] { close_overlay(); };
+    settings_dialog_->on_choices = [this](std::string_view key) {
+        std::vector<ui::QuickItem> values;
+        if (key == "font_face") {
+            values.push_back(ui::setting_choice("monospace", "System monospace"));
+            if (font_families_)
+                for (const auto& family : *font_families_)
+                    values.push_back(ui::setting_choice(family, family));
+        } else {
+            const auto& catalog = key == "icon_theme" ? icon_theme_choices_ : theme_choices_;
+            for (const auto& choice : catalog)
+                values.push_back(ui::setting_choice(choice.id, choice.label));
+        }
+        return values;
+    };
 
     ui::MenuBar& bar = layout_->menu_bar();
     bar.on_click = [this](std::size_t i) {

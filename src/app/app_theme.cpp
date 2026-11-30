@@ -6,10 +6,12 @@
 
 namespace b3ed::app {
 void EditorApp::reload_themes() {
-    themes_->submit(settings_->get_string("color_theme"),
-                    options_.settings_file ? options_.settings_file->parent_path() : std::filesystem::path{},
-                    settings_->get_string("icon_theme"), std::round(fonts_.size_px()),
-                    settings_->get("icon_theme_overrides"), plugin_catalog_);
+    themes_->submit(
+        settings_->get_string("color_theme"),
+        options_.settings_file ? options_.settings_file->parent_path() : std::filesystem::path{},
+        settings_->get_string("icon_theme"), std::round(fonts_.size_px()),
+        settings_->get("icon_theme_overrides"), plugin_catalog_,
+        font_catalog_requested_ && !font_families_);
 }
 void EditorApp::poll_themes() {
     auto ready = themes_->take();
@@ -17,6 +19,15 @@ void EditorApp::poll_themes() {
     if (ready->uses_plugins && ready->plugins != plugin_catalog_) return;
     theme_choices_ = std::move(ready->choices);
     icon_theme_choices_ = std::move(ready->icon_choices);
+    if (ready->fonts) {
+        if (*ready->fonts) {
+            font_families_ = std::move(**ready->fonts);
+        } else {
+            report_problem(ready->fonts->error().message);
+            font_families_.emplace();
+        }
+    }
+    if (settings_dialog_->visible()) settings_dialog_->refresh_choices();
     for (const auto& warning : ready->warnings) report_problem(warning);
     if (overlay_name() == "color_theme" || overlay_name() == "icon_theme") quick_->refresh();
     if (!ready->theme) {

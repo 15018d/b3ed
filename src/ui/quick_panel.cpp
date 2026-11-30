@@ -18,6 +18,28 @@ constexpr std::size_t kMaxVisibleRows = 12;
 
 }  // namespace
 
+DropdownPlacement dropdown_placement(const render::Rect& anchor, const render::Rect& viewport,
+                                     float row_height, float header_height, std::size_t rows,
+                                     float minimum_width) {
+    row_height = std::max(1.0F, row_height);
+    const float below = std::max(0.0F, viewport.bottom() - anchor.bottom());
+    const float above = std::max(0.0F, anchor.y - viewport.y);
+    float available = std::max(below, above);
+    if (available < header_height + row_height) available = std::max(0.0F, viewport.h);
+    const auto capacity = std::max<std::size_t>(
+        1, static_cast<std::size_t>(std::max(0.0F, available - header_height) / row_height));
+    const auto count = std::min({std::max<std::size_t>(1, rows), kMaxVisibleRows, capacity});
+    const float height = std::min(std::max(0.0F, viewport.h),
+                                  header_height + (row_height * static_cast<float>(count)));
+    const float width = std::min(std::max(0.0F, viewport.w), std::max(anchor.w, minimum_width));
+    const float x =
+        std::clamp(anchor.x, viewport.x, std::max(viewport.x, viewport.right() - width));
+    float y = anchor.bottom();
+    if (below < height && above > below) y = anchor.y - height;
+    y = std::clamp(y, viewport.y, std::max(viewport.y, viewport.bottom() - height));
+    return {{x, y, width, height}, count};
+}
+
 void bounded_fuzzy_filter(std::vector<QuickItem>& items, std::string_view query) {
     if (query.size() > 512 || !utf8::is_valid(query)) { items.clear(); return; }
     std::size_t work = 0;
@@ -82,6 +104,8 @@ void QuickPanel::set_query(std::string_view text) {
 }
 
 void QuickPanel::open(QuickPanelSpec spec) {
+    dropdown_.reset();
+    row_limit_ = kMaxVisibleRows;
     spec_ = std::move(spec);
     open_ = true;
     message_.clear();
@@ -122,7 +146,9 @@ void QuickPanel::refilter() {
 
 float QuickPanel::row_height() const { return std::round(measurer_->line_height() * 1.4F); }
 
-std::size_t QuickPanel::visible_rows() const { return std::min(items_.size(), kMaxVisibleRows); }
+std::size_t QuickPanel::visible_rows() const {
+    return std::min(items_.size(), row_limit_);
+}
 
 float QuickPanel::list_top() const {
     const float pad = std::round(measurer_->cell_width() * 0.5F);
@@ -132,6 +158,8 @@ float QuickPanel::list_top() const {
 }
 
 void QuickPanel::place(const render::Rect& window) {
+    dropdown_.reset();
+    row_limit_ = kMaxVisibleRows;
     const float cell = measurer_->cell_width();
     const float width = std::min(window.w - (cell * 4), cell * 90);
     const float input_h = std::round(measurer_->line_height() * 1.6F);
@@ -141,14 +169,44 @@ void QuickPanel::place(const render::Rect& window) {
                 width, input_h + message_h + list_h + cell});
 }
 
+void QuickPanel::place_dropdown(const render::Rect& anchor, const render::Rect& viewport) {
+    dropdown_ = DropdownAnchor{
+        anchor,
+        viewport,
+    };
+    layout();
+}
+
+void QuickPanel::select_item(std::string_view id) {
+    const auto found = std::ranges::find(items_, id, &QuickItem::id);
+    if (found == items_.end()) return;
+    selected_ = static_cast<std::size_t>(found - items_.begin());
+    ensure_selected_visible();
+    ++revision_;
+}
+
 void QuickPanel::layout() {
+    if (open_ && dropdown_) {
+        const float header = std::round(measurer_->line_height() * 1.6F) + measurer_->cell_width();
+        const auto placed = dropdown_placement(dropdown_->field, dropdown_->viewport, row_height(),
+                                               header, items_.size(), measurer_->cell_width() * 32);
+        row_limit_ = placed.rows;
+        const auto& old = bounds();
+        const auto& next = placed.bounds;
+        if (std::abs(old.x - next.x) > 0.5F || std::abs(old.y - next.y) > 0.5F ||
+            std::abs(old.w - next.w) > 0.5F || std::abs(old.h - next.h) > 0.5F) {
+            Widget::set_bounds(next);
+            return;
+        }
+        ensure_selected_visible();
+    }
     const render::Rect& b = bounds();
     const float pad = std::round(measurer_->cell_width() * 0.5F);
     const float input_h = std::round(measurer_->line_height() * 1.6F);
     const float lh = measurer_->line_height();
     input_->set_bounds({b.x + pad, b.y + pad + std::round((input_h - lh) / 2), b.w - (pad * 2), lh});
     // Высота под число строк: «место» берём из текущего положения панели.
-    if (open_ && b.w > 0) {
+    if (open_ && b.w > 0 && !dropdown_) {
         const float message_h = message_.empty() ? 0 : row_height();
         const float h = input_h + message_h + (static_cast<float>(std::max<std::size_t>(visible_rows(), 1)) * row_height()) +
                         measurer_->cell_width();
@@ -177,6 +235,10 @@ void QuickPanel::move_page(int direction) {
 
 void QuickPanel::ensure_selected_visible() {
     const std::size_t rows = visible_rows();
+    if (rows == 0) {
+        scroll_ = 0;
+        return;
+    }
     scroll_ = std::min(scroll_, selected_);
     if (selected_ >= scroll_ + rows) scroll_ = selected_ + 1 - rows;
 }
@@ -203,7 +265,7 @@ bool QuickPanel::on_mouse_down(const platform::MouseButtonEvent& e) {
     const float top = list_top();
     if (e.y < top) return false;
     const auto row = static_cast<std::size_t>((e.y - top) / row_height());
-    if (scroll_ + row >= items_.size()) return true;
+    if (row >= visible_rows() || scroll_ + row >= items_.size()) return true;
     selected_ = scroll_ + row;
     ++revision_;
     if (e.button == platform::MouseButton::Left && on_mouse_accept) on_mouse_accept();
@@ -277,6 +339,15 @@ void QuickPanel::paint(PaintContext& ctx) {
                                      baseline, th.dim_text);
         }
         if (!it.hint.empty()) measurer_->draw_text(ctx.glyphs, it.hint, b.right() - hint_w - (pad * 2), baseline, th.dim_text);
+    }
+    if (dropdown_ && items_.size() > visible_rows()) {
+        const float height = static_cast<float>(visible_rows()) * rh;
+        const float thumb =
+            height * static_cast<float>(visible_rows()) / static_cast<float>(items_.size());
+        const float offset =
+            height * static_cast<float>(scroll_) / static_cast<float>(items_.size());
+        ctx.renderer.fill_rect({b.right() - (border * 3), top0 + offset, border * 2, thumb},
+                               th.dim_text);
     }
     ctx.renderer.pop_clip();
 }

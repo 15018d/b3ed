@@ -42,6 +42,15 @@ void bounded_fuzzy_filter(std::vector<QuickItem>& items, std::string_view query)
 
 enum class QuickAccept : std::uint8_t { kClose, kKeepOpen };
 
+struct DropdownPlacement {
+    render::Rect bounds;
+    std::size_t rows = 1;
+};
+// Список открывается у поля вверх или вниз и целиком остаётся в доступной области.
+DropdownPlacement dropdown_placement(const render::Rect& anchor, const render::Rect& viewport,
+                                     float row_height, float header_height, std::size_t rows,
+                                     float minimum_width);
+
 struct QuickPanelSpec {
     std::string name;                // для контекста overlay_name: "command_palette", "open_file"...
     std::string placeholder = {};    // подсказка в пустом поле
@@ -73,6 +82,8 @@ public:
 
     // Разместить панель в окне (сверху по центру).
     void place(const render::Rect& window);
+    void place_dropdown(const render::Rect& anchor, const render::Rect& viewport);
+    void select_item(std::string_view id);
 
     // ---- навигация (команды overlay.*)
     void move_selection(int delta);
@@ -113,6 +124,12 @@ private:
     bool message_error_ = false;
     std::size_t selected_ = 0;
     std::size_t scroll_ = 0;  // первый видимый элемент
+    struct DropdownAnchor {
+        render::Rect field;
+        render::Rect viewport;
+    };
+    std::optional<DropdownAnchor> dropdown_;
+    std::size_t row_limit_ = 12;
     bool open_ = false;
     bool suppress_refilter_ = false;
     std::uint64_t revision_ = 1;

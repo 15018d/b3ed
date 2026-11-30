@@ -221,6 +221,7 @@
     { "keys": ["left"], "command": "menu.previous", "context": [{ "key": "overlay_name", "operand": "menu" }] },
 
     // ---- categorized settings: keep input and navigation inside the dialog
+    { "keys": ["alt+down"], "command": "settings.open_choices", "context": [{ "key": "overlay_name", "operand": "settings" }] },
     { "keys": ["tab"], "command": "settings.next", "context": [{ "key": "overlay_name", "operand": "settings" }] },
     { "keys": ["shift+tab"], "command": "settings.previous", "context": [{ "key": "overlay_name", "operand": "settings" }] },
     { "keys": ["ctrl+tab"], "command": "settings.next_category", "context": [{ "key": "overlay_name", "operand": "settings" }] },

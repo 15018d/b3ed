@@ -674,6 +674,8 @@ private:
     ThemeService* themes_;
     std::vector<ThemeChoice> icon_theme_choices_{{"builtin", "b3ed File Icons"}, {"none", "None"}};
     std::vector<ThemeChoice> theme_choices_{{"dark", "b3ed Dark"}, {"light", "b3ed Light"}};
+    std::optional<std::vector<std::string>> font_families_;
+    bool font_catalog_requested_ = false;
     float zoom_ = 0;  // Ctrl+= / Ctrl+-: поправка к font_size в логических пикселях
 
     // Порядок важен: буферы переживают виды (виджеты держат их документы, а соединения

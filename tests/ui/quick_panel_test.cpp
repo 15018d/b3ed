@@ -6,6 +6,34 @@
 
 using namespace b3ed::ui;
 
+TEST_CASE("dropdown: chooses available side and limits rows without leaving the dialog") {
+    const b3ed::render::Rect viewport{20, 30, 500, 600};
+    const auto below = dropdown_placement({400, 60, 100, 30}, viewport, 25, 40, 3, 200);
+    CHECK(below.bounds.y == 90);
+    CHECK(below.bounds.x == 320);
+    CHECK(below.rows == 3);
+    CHECK(below.bounds.h == 115);
+    const auto above = dropdown_placement({400, 550, 100, 30}, viewport, 25, 40, 100, 200);
+    CHECK(above.bounds.bottom() == 550);
+    CHECK(above.rows == 12);
+    for (const float width : {0.0F, 20.0F, 300.0F})
+        for (const float height : {0.0F, 20.0F, 100.0F, 600.0F})
+            for (const float anchor_y : {-10.0F, 30.0F, 550.0F}) {
+                const b3ed::render::Rect small{20, 30, width, height};
+                const auto placed =
+                    dropdown_placement({400, anchor_y, 100, 30}, small, 25, 40, 100, 200);
+                CAPTURE(width);
+                CAPTURE(height);
+                CAPTURE(anchor_y);
+                CHECK(placed.bounds.x >= small.x);
+                CHECK(placed.bounds.y >= small.y);
+                CHECK(placed.bounds.right() <= small.right());
+                CHECK(placed.bounds.bottom() <= small.bottom());
+                CHECK(placed.rows >= 1);
+                CHECK(placed.rows <= 12);
+            }
+}
+
 TEST_CASE("bounded quick filter: small queries retain fuzzy ranking and Unicode matches") {
     std::vector<QuickItem> items{{.id = "one", .label = "Отчёт"}, {.id = "two", .label = "Other"},
                                  {.id = "three", .label = "Отчёт проекта"}};
