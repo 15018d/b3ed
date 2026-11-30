@@ -95,11 +95,10 @@ void FileIndex::cancel() {
 void FileIndex::rebuild(const std::filesystem::path& root, const FileFilter& filter) {
     cancel();
     root_ = root;
-    if (root.empty()) {
-        files_.clear();
-        truncated_ = false;
-        return;
-    }
+    // Опубликованные пути и признак усечения относятся только к прежнему обходу.
+    files_.clear();
+    truncated_ = false;
+    if (root.empty()) return;
     scanning_ = true;
     cancelled_ = std::make_shared<std::atomic<bool>>(false);
     {

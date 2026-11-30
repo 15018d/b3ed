@@ -272,6 +272,13 @@ void EditorApp::after_events() {
     poll_reads();
     process_file_changes();
     run_plugin_form_action();
+    // Пока Ctrl+P открыта, изменения папки и правил сразу обновляют её результаты.
+    if (project_ && index_dirty_ && quick_->is_open() && quick_->name() == "goto_file") {
+        index_->rebuild(project_->root_path(), file_filter_from_settings(*settings_));
+        index_dirty_ = false;
+        quick_->set_empty_text("Indexing files...");
+        quick_->refresh();
+    }
     // Индекс файлов готов — открытая Ctrl+P показывает полный список.
     if (index_->poll() && quick_->is_open() && quick_->name() == "goto_file") {
         quick_->set_empty_text("No matching files");
