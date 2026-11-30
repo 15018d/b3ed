@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The b3ed Authors
+"""Окно настроек: категории, проверка ввода, сохранение, меню и изоляция документа."""
+import ctypes
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+here = Path(__file__).resolve().parent
+if not os.environ.get("B3ED_E2E_IN_XVFB"):
+    os.environ["B3ED_E2E_IN_XVFB"] = "1"
+    os.execvp("xvfb-run", ["xvfb-run", "-a", "-s", "-screen 0 1600x1000x24",
+                          sys.executable, __file__, *sys.argv[1:]])
+os.environ.pop("WAYLAND_DISPLAY", None)
+os.environ["SDL_VIDEO_DRIVER"] = "x11"
+binary = Path(sys.argv[1] if len(sys.argv) > 1 else "build/debug/src/app/b3ed").resolve()
+
+
+def keys(*steps):
+    subprocess.run([sys.executable, str(here / "xkeys.py"), *steps], check=True)
+
+
+def until(predicate):
+    deadline = time.monotonic() + 5
+    while not predicate():
+        assert time.monotonic() < deadline, "Settings did not reach the expected state"
+        time.sleep(.02)
+
+
+def resize(width, height, cycle_focus=False):
+    x11 = ctypes.CDLL("libX11.so.6")
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    x11.XGetInputFocus.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int)]
+    x11.XResizeWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_uint, ctypes.c_uint]
+    x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    x11.XSetInputFocus.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+    x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    display = x11.XOpenDisplay(None)
+    assert display
+    window, revert = ctypes.c_ulong(), ctypes.c_int()
+    x11.XGetInputFocus(display, ctypes.byref(window), ctypes.byref(revert))
+    x11.XResizeWindow(display, window, width, height)
+    x11.XSync(display, False)
+    if cycle_focus:
+        x11.XSetInputFocus(display, 0, 0, 0)
+        x11.XSync(display, False)
+        time.sleep(.2)
+        x11.XSetInputFocus(display, window, 2, 0)
+        x11.XSync(display, False)
+    x11.XCloseDisplay(display)
+
+
+with tempfile.TemporaryDirectory(prefix="b3ed-settings-dialog-") as temporary:
+    root = Path(temporary)
+    config = root / "config/b3ed"
+    config.mkdir(parents=True)
+    path = config / "settings.json"
+    path.write_text('// Keep this comment\n' + json.dumps({
+        "hot_exit": False, "caret_blink": False, "git": False, "plugins": False,
+        "file_dialogs": "builtin", "auto_complete": False}))
+    bindings = [{"keys": ["f6"], "command": "app.open_settings", "args": {"category": "menu"}},
+                {"keys": ["f7"], "command": "app.open_settings", "args": {"category": "editing"}},
+                {"keys": ["f9"], "command": "settings.reset"}]
+    (config / "keybindings.json").write_text(json.dumps(bindings))
+    document = root / "document.txt"
+    document.write_text("original")
+
+    def values():
+        text = path.read_text()
+        assert text.startswith("// Keep this comment\n")
+        return json.loads(text[text.index("{"):])
+
+    environment = dict(os.environ, XDG_CONFIG_HOME=str(root / "config"),
+                       XDG_STATE_HOME=str(root / "state"), XDG_DATA_HOME=str(root / "data"))
+    with (root / "editor.log").open("w") as log:
+        editor = subprocess.Popen([str(binary), "--no-session", str(document)], env=environment,
+                                  stdout=log, stderr=subprocess.STDOUT)
+        try:
+            time.sleep(float(os.environ.get("B3ED_E2E_STARTUP", "3")))
+            # Сокращённая полоса: Settings — пятый видимый заголовок, хотя его
+            # исходный индекс другой. Мышь должна открыть именно его меню.
+            keys("drag:260,16,260,16", "Down", "Return", "Down", "Down", "Down", "ctrl+a", "text:18", "Return")
+            until(lambda: values().get("font_size") == 18)
+            keys("F9", "Escape", "F6")
+            before = values()
+            keys("drag:800,220,800,220")
+            until(lambda: values() != before)
+            changed = [key for key in values() if values().get(key) != before.get(key)]
+            assert len(changed) == 1 and changed[0] in {"menu_selection", "menu_layout", "menu_code"}
+            assert values()[changed[0]] is True
+            keys("F9", "Escape")
+            until(lambda: values()[changed[0]] is False)
+            print("ok   settings_dialog_mouse_menu_and_controls", flush=True)
+            keys("F7", "Return")
+            until(lambda: values().get("word_wrap") is True)
+            keys("Tab", "Return")
+            until(lambda: values().get("draw_white_space") == "selection")
+            print("ok   settings_dialog_switch_and_choice", flush=True)
+
+            # Tab width — пятый пункт Editing. Невалидное значение не пишется и
+            # не позволяет переключить поле. Исправление сохраняется без JSON-ввода.
+            keys("Tab", "Tab", "Tab", "ctrl+a", "text:0", "Return", "Tab")
+            assert "tab_size" not in values()
+            keys("ctrl+a", "text:2", "Return")
+            until(lambda: values().get("tab_size") == 2)
+            keys("ctrl+z", "Return")
+            assert values()["tab_size"] == 2
+            keys("ctrl+a", "text:3", "Escape")
+            assert values()["tab_size"] == 2
+            print("ok   settings_dialog_validation_undo_and_discard", flush=True)
+
+            keys("F6", "Return")
+            until(lambda: values().get("menu_bar") is False)
+            keys("Return")
+            until(lambda: values().get("menu_bar") is True)
+            keys("Down", "Down", "Down", "Down", "Return")
+            until(lambda: values().get("menu_git") is True)
+            keys("F9")
+            until(lambda: values().get("menu_git") is False)
+            keys("Escape", "alt+l", "Escape")
+            print("ok   settings_dialog_menu_visibility_and_defaults", flush=True)
+
+            # Поле размера шрифта: смена метрик не должна разрушить фокус/поле.
+            keys("ctrl+comma", "Down", "Down", "Down", "ctrl+a", "text:18", "Return")
+            until(lambda: values().get("font_size") == 18)
+            resize(1200, 800, cycle_focus=True)
+            keys("ctrl+a", "text:17", "Return")
+            until(lambda: values().get("font_size") == 17)
+            keys("F9")
+            until(lambda: values().get("font_size") == 15)
+            # Ctrl+Tab меняет категорию, а не вкладку документа.
+            keys("ctrl+Tab", "Return")
+            until(lambda: values().get("word_wrap") is False)
+            keys("Escape", "ctrl+End", "text:!", "ctrl+s")
+            until(lambda: document.read_text() == "original!")
+            print("ok   settings_dialog_font_category_and_editor_focus", flush=True)
+
+            keys("F7", "ctrl+n", "ctrl+f", "text:ignored", "Escape", "ctrl+End", "text:?", "ctrl+s")
+            until(lambda: document.read_text() == "original!?")
+            print("ok   settings_dialog_modal_shortcuts_keep_document_safe", flush=True)
+
+            resize(640, 400)
+            keys("F6", "Return")
+            until(lambda: values().get("menu_bar") is False)
+            keys("Return", "Escape")
+            until(lambda: values().get("menu_bar") is True)
+            print("ok   settings_dialog_small_window", flush=True)
+
+            keys("ctrl+q")
+            editor.wait(timeout=8)
+            assert editor.returncode == 0
+        except BaseException:
+            log.flush()
+            print((root / "editor.log").read_text(), file=sys.stderr)
+            print(path.read_text(), file=sys.stderr)
+            raise
+        finally:
+            if editor.poll() is None:
+                editor.terminate()
+                editor.wait(timeout=8)
+    diagnostics = (root / "editor.log").read_text()
+    assert "Sanitizer" not in diagnostics and "runtime error:" not in diagnostics, diagnostics

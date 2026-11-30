@@ -179,7 +179,18 @@ void EditorApp::register_preference_commands() {
     });
     add_command("app.select_color_theme", [this] { select_color_theme(); });
     add_command("app.open_color_theme", [this] { open_color_theme(); });
-    add_command("app.open_settings", [this] {
+    add_command_with_args("app.open_settings", false, [this](const json::Object& args) -> Status {
+        const auto* category = args.find("category");
+        if (category && !category->as_string()) return Error{0, "Settings category must be a string"};
+        open_settings(category ? *category->as_string() : std::string_view{});
+        return {};
+    });
+    add_command("settings.next", [this] { if (settings_dialog_->visible()) settings_dialog_->move_selection(1); });
+    add_command("settings.previous", [this] { if (settings_dialog_->visible()) settings_dialog_->move_selection(-1); });
+    add_command("settings.next_category", [this] { if (settings_dialog_->visible()) settings_dialog_->move_category(1); });
+    add_command("settings.previous_category", [this] { if (settings_dialog_->visible()) settings_dialog_->move_category(-1); });
+    add_command("settings.reset", [this] { if (settings_dialog_->visible()) settings_dialog_->use_default(); });
+    add_command("app.open_settings_file", [this] {
         open_config_file(options_.settings_file,
                          "// b3ed settings: see Preferences > Settings — Default.\n{\n}\n");
     });
@@ -236,10 +247,17 @@ void EditorApp::register_overlay_commands() {
 }
 
 bool EditorApp::overlay_open() const {
-    return quick_->is_open() || menu_open_.has_value() || context_menu_.has_value();
+    return settings_dialog_->visible() || quick_->is_open() || menu_open_.has_value() || context_menu_.has_value();
 }
 
 void EditorApp::close_overlay(bool user_cancel) {
+    if (settings_dialog_->visible()) {
+        if (focus_before_blur_ == settings_dialog_.get()) focus_before_blur_ = focus_before_settings_;
+        settings_dialog_->close();
+        host_->hide_overlay();
+        host_->set_focus(focus_before_settings_ ? focus_before_settings_ : group_->active());
+        focus_before_settings_ = nullptr;
+    }
     if (context_menu_) {
         context_menu_.reset();
         popup_->set_visible(false);
@@ -276,7 +294,9 @@ void EditorApp::run_deferred() {
 }
 
 void EditorApp::overlay_move(int delta) {
-    if (menu_open_ || context_menu_) {
+    if (settings_dialog_->visible()) {
+        settings_dialog_->move_selection(delta);
+    } else if (menu_open_ || context_menu_) {
         popup_->move_selection(delta);
     } else if (quick_->is_open()) {
         quick_->move_selection(delta);
@@ -288,6 +308,10 @@ void EditorApp::overlay_page(int dir) {
 }
 
 void EditorApp::overlay_accept() {
+    if (settings_dialog_->visible()) {
+        settings_dialog_->accept();
+        return;
+    }
     if (menu_open_ || context_menu_) {
         activate_menu_item();
         return;
@@ -301,7 +325,7 @@ void EditorApp::overlay_accept() {
 
 void EditorApp::show_quick_panel(ui::QuickPanelSpec spec) {
     cancel_plugin_pick("replaced");
-    if (menu_open_) close_overlay();
+    if (menu_open_ || settings_dialog_->visible()) close_overlay();
     // Вернуть фокус туда, где был (вкладка или боковая панель).
     if (!quick_->is_open()) focus_after_quick_ = host_->focus();
     quick_->open(std::move(spec));
@@ -324,7 +348,7 @@ void EditorApp::open_command_palette() {
         for (const commands::CommandInfo* info : registry_.all()) {
             const std::string_view n = info->name;
             if (info->requires_args || n.starts_with("overlay.") || n.starts_with("menu.") ||
-                n.starts_with("sidebar.") || n == "app.command_palette" || n == "app.open_menu")
+                n.starts_with("sidebar.") || n.starts_with("settings.") || n == "app.command_palette" || n == "app.open_menu")
                 continue;
             items.push_back({.id = info->name, .label = info->title.empty() ? info->name : info->title});
         }
@@ -391,9 +415,15 @@ void EditorApp::load_menu() {
         return true;
     });
     menus_ = std::move(menus);
+    refresh_menu_bar();
+}
+
+void EditorApp::refresh_menu_bar() {
+    if (menu_open_) close_overlay();
+    menu_bar_indices_ = ui::menu_bar_indices(menus_, *settings_);
     std::vector<std::string> captions;
-    captions.reserve(menus_.size());
-    for (const ui::MenuItem& m : menus_) captions.push_back(m.caption);
+    captions.reserve(menu_bar_indices_.size());
+    for (const auto i : menu_bar_indices_) captions.push_back(menus_[i].caption);
     layout_->menu_bar().set_captions(std::move(captions));
 }
 
@@ -423,15 +453,18 @@ std::vector<ui::MenuRow> EditorApp::menu_rows(const ui::MenuItem& menu,
 void EditorApp::place_menu_popup() {
     const render::Rect window = host_->root().bounds();
     const ui::MenuBar& bar = layout_->menu_bar();
+    const auto found = std::ranges::find(menu_bar_indices_, menu_open_.value_or(menus_.size()));
     // Меню скрыто (Alt+F при выключенной полосе) — выпадает из левого верхнего угла.
     const render::Rect anchor =
-        bar.visible() ? bar.caption_rect(menu_open_.value_or(0)) : render::Rect{0, 0, 0, 0};
+        bar.visible() && found != menu_bar_indices_.end()
+            ? bar.caption_rect(static_cast<std::size_t>(found - menu_bar_indices_.begin()))
+            : render::Rect{0, 0, 0, 0};
     popup_->place(anchor, window);
 }
 
 void EditorApp::open_menu(std::size_t index, bool select_first) {
     if (index >= menus_.size()) return;
-    if (quick_->is_open()) close_overlay();
+    if (quick_->is_open() || settings_dialog_->visible()) close_overlay();
     if (!menu_open_) {
         focus_before_menu_ = host_->focus();
         host_->set_focus(nullptr);  // набор текста при открытом меню не попадает в редактор
@@ -440,23 +473,28 @@ void EditorApp::open_menu(std::size_t index, bool select_first) {
     popup_->set_rows(menu_rows(menus_[index], &contexts_));
     place_menu_popup();
     if (select_first) popup_->select_first();
-    layout_->menu_bar().set_open(index);
+    const auto found = std::ranges::find(menu_bar_indices_, index);
+    layout_->menu_bar().set_open(found == menu_bar_indices_.end()
+        ? std::nullopt : std::optional(static_cast<std::size_t>(found - menu_bar_indices_.begin())));
     popup_->set_visible(true);
     host_->show_overlay(*popup_, [this](const platform::MouseButtonEvent& e) {
         // Щелчок по заголовку открытого меню — просто закрыть; по другому — закрыть
         // и пропустить щелчок (откроется то меню).
         const ui::MenuBar& bar = layout_->menu_bar();
-        const bool same = bar.visible() && bar.caption_at(e.x, e.y) == menu_open_;
+        const auto caption = bar.caption_at(e.x, e.y);
+        const bool same = bar.visible() && caption && menu_bar_indices_[*caption] == menu_open_;
         close_overlay();
         return same || !bar.visible() || !bar.caption_at(e.x, e.y);
     });
 }
 
 void EditorApp::step_menu(int delta) {
-    if (!menu_open_ || menus_.empty()) return;
-    const auto n = static_cast<long long>(menus_.size());
+    if (!menu_open_ || menu_bar_indices_.empty()) return;
+    const auto found = std::ranges::find(menu_bar_indices_, *menu_open_);
+    const auto current = found == menu_bar_indices_.end() ? 0LL : static_cast<long long>(found - menu_bar_indices_.begin());
+    const auto n = static_cast<long long>(menu_bar_indices_.size());
     open_menu(
-        static_cast<std::size_t>((((static_cast<long long>(*menu_open_) + delta) % n) + n) % n),
+        menu_bar_indices_[static_cast<std::size_t>((((current + delta) % n) + n) % n)],
         true);
 }
 

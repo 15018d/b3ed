@@ -322,6 +322,22 @@ TEST_CASE("settings: file icon theme is a user preference") {
     CHECK(has_diag(settings, R"("icon_theme" can only be set in your user settings.json)"));
 }
 
+TEST_CASE("settings: user preferences stay independent of project, language and command-line values") {
+    Settings settings(builtin_schema());
+    settings.set_known_languages({"cpp"});
+    REQUIRE(settings.set_layer_text(Layer::kUser, R"({"tab_size":2,"[cpp]":{"tab_size":3}})", "user"));
+    REQUIRE(settings.set_layer_text(Layer::kProject, R"({"tab_size":6})", "project"));
+    REQUIRE(settings.set(Layer::kCommandLine, "tab_size", 8));
+    CHECK(settings.user_value("tab_size").as_integer() == 2);
+    CHECK(settings.get_int("tab_size") == 8);
+    CHECK(settings.get_int("tab_size", "cpp") == 3);
+    CHECK(settings.user_value("font_size").as_number() == 15.0);
+    CHECK_FALSE(settings.get_bool("lsp"));
+    CHECK_FALSE(settings.get_bool("git_blame_status_bar"));
+    REQUIRE(settings.set(Layer::kUser, "lsp", true));
+    CHECK(settings.get_bool("lsp"));
+}
+
 TEST_CASE("settings: icon theme overrides remain user-only") {
     Settings settings(builtin_schema());
     REQUIRE(settings.set_layer_text(Layer::kUser, R"({"icon_theme_overrides":{"file":"source"}})", "user"));

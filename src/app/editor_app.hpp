@@ -67,6 +67,7 @@
 #include "ui/menu.hpp"
 #include "ui/path_picker.hpp"
 #include "ui/quick_panel.hpp"
+#include "ui/settings_dialog.hpp"
 #include "ui/widget.hpp"
 #include "app/theme_service.hpp"
 #include "workspace/navigation_history.hpp"
@@ -425,6 +426,8 @@ private:
     void dialog_result(ui::PathPickerMode mode, std::uint64_t buffer_id,
                        const std::vector<std::filesystem::path>& paths);
     void load_menu();
+    void refresh_menu_bar();
+    void open_settings(std::string_view category = {});
     std::vector<ui::MenuRow> menu_rows(const ui::MenuItem& menu,
                                        const ui::ContextProvider* contexts = nullptr) const;
     void place_menu_popup();
@@ -779,6 +782,7 @@ private:
     ui::Keymap keymap_;
     std::optional<std::filesystem::file_time_type> keymap_mtime_;
     std::vector<ui::MenuItem> menus_;
+    std::vector<std::size_t> menu_bar_indices_;
     std::optional<std::filesystem::file_time_type> menu_mtime_;
     std::unique_ptr<ui::WidgetHost> host_;
     MainLayout* layout_ = nullptr;
@@ -787,6 +791,8 @@ private:
     std::vector<std::string> empty_hint_;
     std::unordered_map<const ui::EditorWidget*, Buffer*> buffer_of_;  // вид (вкладка) → буфер
     std::unique_ptr<ui::QuickPanel> quick_;                           // оверлеи
+    std::unique_ptr<ui::SettingsDialog> settings_dialog_;
+    ui::Widget* focus_before_settings_ = nullptr;
     std::unique_ptr<ui::MenuPopup> popup_;
     std::optional<std::size_t> menu_open_;
     std::vector<ui::MenuItem> context_menus_;  // меню "context.*" (правая кнопка)

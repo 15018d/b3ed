@@ -25,7 +25,7 @@ Python-сценарии — `python3 tools/e2e/<имя>.py [бинарник]`.
 | Ввод и редактирование | `graphemes.sh`, `indentation.sh`, `brackets.sh`, `smart_indent.sh` (включая Java и XML-теги/комментарии), `comments.sh`, `snippets.sh` |
 | Поиск | `find.sh`, `find_scope_history.sh` (области, черновики, флаги и сессия), `replace_async.py` (включая смену области), `search_results.sh`, `search_diagnostics.py` |
 | Файлы и восстановление | `recovery.sh`, `history.sh`, `auto_save.py` (накопленный ввод и таймер без новых событий) |
-| Применение настроек | `settings.py`: ручные переключатели, точечное применение, языковые слои и независимые виды в сплитах |
+| Применение настроек | `settings.py`, `settings_dialog.py`: ручные переключатели, точечное применение, языковые слои и независимые виды в сплитах |
 | LSP | `completion.sh`, `completion_colors.py`, `navigation.sh`, `rename.sh`, `formatting.sh`, `code_actions.sh` |
 | Символы документа без LSP | `symbols.sh`: Ctrl+R, Unicode, история, отмена, несохранённые и внешние правки |
 | Терминал и оформление | `terminal.sh`, `themes.sh`, `whitespace.py` (метки, выделения, языки, перенос и прокрутка), `file_icons.sh`, `icon_fonts.sh` |

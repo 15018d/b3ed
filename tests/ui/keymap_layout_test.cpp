@@ -342,6 +342,24 @@ TEST_CASE("keymap: terminal controls reach the shell and editor bindings return 
     CHECK(keymap.feed(key("ctrl+c"), &state).binding->command == "editor.copy");
 }
 
+TEST_CASE("keymap: settings dialog owns navigation, apply and close shortcuts") {
+    const commands::CommandRegistry reg = full_registry();
+    StateContext state;
+    state.add("overlay_visible", [] { return json::Value(true); });
+    state.add("overlay_name", [] { return json::Value("settings"); });
+    state.add("terminal_has_focus", [] { return json::Value(false); });
+    Keymap keymap = default_keymap(&reg);
+    for (const auto& [chord, command] : std::vector<std::pair<std::string, std::string>>{
+             {"tab", "settings.next"}, {"shift+tab", "settings.previous"},
+             {"ctrl+tab", "settings.next_category"}, {"ctrl+shift+tab", "settings.previous_category"},
+             {"ctrl+s", "overlay.accept"}, {"ctrl+w", "overlay.cancel"},
+             {"enter", "overlay.accept"}, {"escape", "overlay.cancel"}}) {
+        const auto match = keymap.feed(key(chord), &state);
+        REQUIRE(match.binding);
+        CHECK(match.binding->command == command);
+    }
+}
+
 TEST_CASE("keymap: unconditional disable removes contextual defaults and can be rebound") {
     bool terminal = false;
     StateContext state;

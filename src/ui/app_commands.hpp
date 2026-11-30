@@ -112,6 +112,12 @@
     X(SelectColorTheme, "app.select_color_theme", "Preferences: Color Theme")                       \
     X(OpenColorTheme, "app.open_color_theme", "Preferences: Color Theme File")                       \
     X(OpenSettings, "app.open_settings", "Preferences: Settings")                                  \
+    X(OpenSettingsFile, "app.open_settings_file", "Preferences: Edit Settings File")                \
+    X(SettingsNext, "settings.next", "Next Setting")                                               \
+    X(SettingsPrevious, "settings.previous", "Previous Setting")                                   \
+    X(SettingsNextCategory, "settings.next_category", "Next Settings Category")                    \
+    X(SettingsPreviousCategory, "settings.previous_category", "Previous Settings Category")        \
+    X(SettingsReset, "settings.reset", "Use Default Setting")                                      \
     X(OpenDefaultSettings, "app.open_default_settings", "Preferences: Default Settings")           \
     X(OpenProjectSettings, "app.open_project_settings", "Preferences: Project Settings")           \
     X(OpenKeybindings, "app.open_keybindings", "Preferences: Key Bindings")                        \

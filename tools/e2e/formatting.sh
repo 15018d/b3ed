@@ -46,7 +46,7 @@ check() {
     printf '%s' "$OTHER" > "$dir/b.c"
     python3 - "$HERE/formatting_server.py" "$mode" "$XDG_CONFIG_HOME/b3ed/settings.json" <<'PY'
 import json, sys
-settings = {"hot_exit": False, "auto_complete": False, "lsp_servers": {
+settings = {"hot_exit": False, "auto_complete": False, "lsp": True, "lsp_servers": {
     "clangd": {"command": ["clangd"] if sys.argv[2] == "real" else [sys.executable, sys.argv[1], sys.argv[2]]}}}
 if sys.argv[2] == "options":
     settings.update({"tab_size": 8, "detect_indentation": False,

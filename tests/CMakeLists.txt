@@ -111,6 +111,7 @@ if(B3ED_BUILD_GUI)
     ui/menu_test.cpp
     ui/path_picker_test.cpp
     ui/quick_panel_test.cpp
+    ui/settings_dialog_test.cpp
     ui/split_layout_test.cpp
     ui/widget_test.cpp
     ui/wrap_map_test.cpp)

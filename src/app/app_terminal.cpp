@@ -63,7 +63,7 @@ void EditorApp::terminal_close() {
     terminal_hide();
     // Оверлей или потеря фокуса окна могли запомнить терминал. После закрытия
     // они должны вернуть фокус редактору, а не скрытой завершённой сессии.
-    for (auto** saved : {&focus_before_blur_, &focus_before_menu_, &focus_after_quick_})
+    for (auto** saved : {&focus_before_blur_, &focus_before_menu_, &focus_after_quick_, &focus_before_settings_})
         if (*saved == &layout_->terminal()) *saved = group_->active();
     layout_->terminal().attach(nullptr);
     if (terminal_session_) {

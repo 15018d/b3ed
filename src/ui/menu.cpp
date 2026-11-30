@@ -130,6 +130,17 @@ Status load_menu_json(std::string_view text, std::string_view source, const comm
 
 std::string_view default_menu_text() noexcept { return embedded::default_menu; }
 
+std::vector<std::size_t> menu_bar_indices(const std::vector<MenuItem>& menus, const config::Settings& settings) {
+    std::vector<std::size_t> indices;
+    for (std::size_t i = 0; i < menus.size(); ++i) {
+        if (menus[i].id.starts_with("context.")) continue;
+        const auto key = "menu_" + menus[i].id;
+        const auto* spec = settings.schema().find(key);
+        if (!spec || settings.get(key).as_bool().value_or(true)) indices.push_back(i);
+    }
+    return indices;
+}
+
 // ------------------------------------------------------------------- MenuBar
 
 float MenuBar::preferred_height() const { return std::round(measurer_->line_height() * 1.5F); }

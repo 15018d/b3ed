@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "commands/command_registry.hpp"
+#include "config/settings.hpp"
 #include "core/json.hpp"
 #include "ui/keymap.hpp"
 #include "ui/widget.hpp"
@@ -46,6 +47,8 @@ struct MenuItem {
 Status load_menu_json(std::string_view text, std::string_view source, const commands::CommandRegistry* registry,
                       const ContextProvider* contexts, std::vector<MenuItem>& menus, std::vector<std::string>& diagnostics);
 std::string_view default_menu_text() noexcept;
+// Индексы видимых заголовков. Полный каталог сохраняется для Alt+клавиша и app.open_menu.
+std::vector<std::size_t> menu_bar_indices(const std::vector<MenuItem>& menus, const config::Settings& settings);
 
 // Строка выпадающего меню, готовая к показу.
 struct MenuRow {

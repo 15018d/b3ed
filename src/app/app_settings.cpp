@@ -4,6 +4,18 @@
 #include "app/editor_app.hpp"
 
 namespace b3ed::app {
+void EditorApp::open_settings(std::string_view category) {
+    close_overlay();
+    close_popups();
+    focus_before_settings_ = host_->focus();
+    settings_dialog_->place(host_->root().bounds());
+    host_->show_overlay(*settings_dialog_, [this](const platform::MouseButtonEvent&) {
+        close_overlay();
+        return true;
+    });
+    settings_dialog_->open(category);
+}
+
 const syntax::Languages& EditorApp::syntax_languages() const {
     return language_catalog_ ? *language_catalog_->languages : syntax::Languages::builtin();
 }
@@ -194,6 +206,7 @@ void EditorApp::apply_settings(const std::vector<std::string>& keys) {
     if (changed("syntax_highlighting") || changed("file_associations"))
         for (const auto& b : workspace_.buffers()) attach_syntax(*b);
     if (changed("menu_bar")) layout_->set_menu_bar_visible(settings_->get_bool("menu_bar"));
+    if (std::ranges::any_of(keys, [](const auto& key) { return key.starts_with("menu_"); })) refresh_menu_bar();
     if (changed("sidebar_width"))
         layout_->set_sidebar_width(static_cast<float>(settings_->get_int("sidebar_width")) *
                                    window_->display_scale());
@@ -212,6 +225,7 @@ void EditorApp::apply_settings(const std::vector<std::string>& keys) {
         }
     }
     force_redraw_ = true;
+    settings_dialog_->refresh();
 }
 
 std::optional<std::filesystem::path> EditorApp::config_file(std::string_view name) const {

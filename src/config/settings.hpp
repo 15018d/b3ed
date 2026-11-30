@@ -40,6 +40,8 @@ namespace b3ed::config {
 // NOLINTBEGIN(readability-redundant-member-init): явные «= {}» нужны GCC (см. выше)
 struct SettingSpec {
     std::string key = {};
+    std::string title = {};     // подпись в окне настроек; пусто — только конфигурационный файл
+    std::string category = {};  // id раздела окна настроек
     json::Value default_value = {};  // его тип — тип настройки (integer принимает и 4.0)
     std::string description = {};    // одна-две строки: попадут комментарием в файл по умолчанию
     std::optional<double> min = std::nullopt;  // для чисел
@@ -106,6 +108,8 @@ public:
     // language (id) — с учётом секций "[language]" (для настроек per_language).
     // Незарегистрированный ключ — ошибка программиста (assert), возвращается null.
     const json::Value& get(std::string_view key, std::string_view language = {}) const;
+    // Значение пользовательских предпочтений без проектных и языковых переопределений.
+    const json::Value& user_value(std::string_view key) const;
     SettingLayers layer_values(std::string_view key, std::string_view language = {}) const;
     bool get_bool(std::string_view key, std::string_view language = {}) const;
     std::int64_t get_int(std::string_view key, std::string_view language = {}) const;

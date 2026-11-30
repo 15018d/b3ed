@@ -220,6 +220,14 @@
     { "keys": ["right"], "command": "menu.next", "context": [{ "key": "overlay_name", "operand": "menu" }] },
     { "keys": ["left"], "command": "menu.previous", "context": [{ "key": "overlay_name", "operand": "menu" }] },
 
+    // ---- categorized settings: keep input and navigation inside the dialog
+    { "keys": ["tab"], "command": "settings.next", "context": [{ "key": "overlay_name", "operand": "settings" }] },
+    { "keys": ["shift+tab"], "command": "settings.previous", "context": [{ "key": "overlay_name", "operand": "settings" }] },
+    { "keys": ["ctrl+tab"], "command": "settings.next_category", "context": [{ "key": "overlay_name", "operand": "settings" }] },
+    { "keys": ["ctrl+shift+tab"], "command": "settings.previous_category", "context": [{ "key": "overlay_name", "operand": "settings" }] },
+    { "keys": ["ctrl+s"], "command": "overlay.accept", "context": [{ "key": "overlay_name", "operand": "settings" }] },
+    { "keys": ["ctrl+w"], "command": "overlay.cancel", "context": [{ "key": "overlay_name", "operand": "settings" }] },
+
     // ---- completion and parameter hints (language servers): last, so they win while shown
     { "keys": ["ctrl+space"], "command": "completion.trigger", "context": [{ "key": "terminal_has_focus", "operand": false }] },
     { "keys": ["ctrl+shift+space"], "command": "signature.show", "context": [{ "key": "terminal_has_focus", "operand": false }] },

@@ -21,13 +21,21 @@ void EditorApp::build_widgets() {
     quick_->on_mouse_accept = [this] { pending_overlay_accept_ = true; };
     popup_ = std::make_unique<ui::MenuPopup>(measurer_);
     popup_->on_activate = [this](std::size_t) { pending_overlay_accept_ = true; };
+    settings_dialog_ = std::make_unique<ui::SettingsDialog>(*settings_, measurer_, glyphs_, clipboard_);
+    settings_dialog_->on_save = [this](std::string_view key, const json::Value& value) -> Status {
+        if (!write_setting(key, value)) return Error{0, status_};
+        return {};
+    };
+    settings_dialog_->on_close = [this] { close_overlay(); };
 
     ui::MenuBar& bar = layout_->menu_bar();
     bar.on_click = [this](std::size_t i) {
-        menu_open_ && *menu_open_ == i ? close_overlay() : open_menu(i, false);
+        const auto index = menu_bar_indices_[i];
+        menu_open_ && *menu_open_ == index ? close_overlay() : open_menu(index, false);
     };
     bar.on_caption_hover = [this](std::size_t i) {
-        if (menu_open_ && *menu_open_ != i) open_menu(i, false);  // открытое меню следует за мышью
+        const auto index = menu_bar_indices_[i];
+        if (menu_open_ && *menu_open_ != index) open_menu(index, false);  // открытое меню следует за мышью
     };
 
     ui::TreeView& tree = layout_->sidebar();
@@ -260,6 +268,7 @@ void EditorApp::register_contexts() {
 }
 
 std::string EditorApp::overlay_name() const {
+    if (settings_dialog_->visible()) return "settings";
     if (menu_open_) return "menu";
     if (context_menu_) return "context_menu";
     if (quick_->is_open()) return quick_->name();
@@ -271,6 +280,7 @@ void EditorApp::layout() {
                               static_cast<float>(window_->pixel_height())};
     host_->set_bounds(window);
     if (quick_->is_open()) quick_->place(window);
+    if (settings_dialog_->visible()) settings_dialog_->place(window);
     if (menu_open_) place_menu_popup();
 }
 
@@ -284,6 +294,7 @@ Buffer* EditorApp::buffer_of(const ui::EditorWidget* view) const {
 ui::EditorController* EditorApp::active_editor() {
     if (host_->focus() == &layout_->terminal()) return nullptr;
     if (auto* w = dynamic_cast<ui::EditorWidget*>(host_->focus())) return &w->controller();
+    if (settings_dialog_->visible()) return nullptr;
     if (layout_->output_panel().form() && host_->focus() && host_->focus()->is_within(*layout_->output_panel().form())) return nullptr;
     if (layout_->output_panel().document_view() && host_->focus() && host_->focus()->is_within(*layout_->output_panel().document_view())) return nullptr;
     ui::EditorWidget* active = group_->active();
@@ -463,6 +474,7 @@ void EditorApp::remove_view(ui::EditorWidget& view) {
     if (focus_before_blur_ == &view) focus_before_blur_ = nullptr;
     if (focus_before_menu_ == &view) focus_before_menu_ = nullptr;
     if (focus_after_quick_ == &view) focus_after_quick_ = nullptr;
+    if (focus_before_settings_ == &view) focus_before_settings_ = nullptr;
     if (last_primary_owner_ == &view.controller()) last_primary_owner_ = nullptr;
     find_.forget(view.controller());
     if (pending_tab_drop_ && pending_tab_drop_->view == &view) pending_tab_drop_.reset();

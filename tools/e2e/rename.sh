@@ -41,7 +41,7 @@ check() {
     python3 - "$HERE/rename_server.py" "$mode" "$XDG_CONFIG_HOME/b3ed/settings.json" <<'PY'
 import json, sys
 with open(sys.argv[3], 'w') as f:
-    json.dump({"hot_exit": False, "auto_complete": False, "lsp_servers": {
+    json.dump({"hot_exit": False, "auto_complete": False, "lsp": True, "lsp_servers": {
         "clangd": {"command": ["clangd"] if sys.argv[2] == "real" else [sys.executable, sys.argv[1], sys.argv[2]]}}}, f)
 PY
     local files=("$dir/a.c")

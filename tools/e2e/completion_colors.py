@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory(prefix="b3ed-completion-colors-") as temporary:
             "string": "#11EE22", "keyword": "#EE2211", "number": "#1122EE", "comment": "#EEDD11"}}))
         (cfg / "settings.json").write_text(json.dumps({"hot_exit": False, "git": False, "plugins": False,
             "auto_complete": True, "caret_blink": False, "font_size": 15, "color_theme": "themes/probe.json",
-            "lsp_servers": {"clangd": {"command": [sys.executable, str(here / "completion_server.py"), mode]}}}))
+            "lsp": True, "lsp_servers": {"clangd": {"command": [sys.executable, str(here / "completion_server.py"), mode]}}}))
         path = work / "main.c"
         source = "int main(void) {\n    pri;\n    return 4242;\n}\n"
         if mode == "include_header":

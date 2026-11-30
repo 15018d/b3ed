@@ -178,6 +178,7 @@ void EditorApp::on_window_focus(bool gained) {
         host_->set_focus(focus_before_blur_ ? focus_before_blur_ : group_->active());
         focus_before_blur_ = nullptr;
         reload_config(false);
+        if (settings_dialog_->visible()) settings_dialog_->refresh();
         // Страховка (и единственный способ без наблюдателя): что поменялось, пока нас не было.
         if (project_) project_->refresh();
         index_dirty_ = true;
@@ -186,7 +187,8 @@ void EditorApp::on_window_focus(bool gained) {
     } else {
         close_popups();
         // Без фокуса окна каретка не мигает (процессор спит) и не рисуется.
-        focus_before_blur_ = host_->focus();
+        // Поле настроек может смениться, пока окно неактивно; сам диалог живёт до выхода.
+        focus_before_blur_ = settings_dialog_->visible() ? settings_dialog_.get() : host_->focus();
         host_->set_focus(nullptr);
         for (const auto& b : workspace_.buffers()) b->auto_save().on_window_blur(Clock::now());
     }
@@ -194,6 +196,7 @@ void EditorApp::on_window_focus(bool gained) {
 }
 
 void EditorApp::on_key(const platform::KeyEvent& k) {
+    if (settings_dialog_->visible()) settings_dialog_->refresh();
     const std::string pending = ui::format_keys(keymap_.pending());
     const ui::Keymap::Match m = keymap_.feed(k, &contexts_);
     switch (m.kind) {
@@ -204,6 +207,15 @@ void EditorApp::on_key(const platform::KeyEvent& k) {
             break;
         case ui::Keymap::Match::Kind::kCommand:
             if (!pending.empty()) status_.clear();
+            if (settings_dialog_->visible()) {
+                const std::string_view command = m.binding->command;
+                // Модальное окно не передаёт глобальные действия документу под ним.
+                const bool allowed = command.starts_with("settings.") || command.starts_with("overlay.") ||
+                    command.starts_with("editor.") || command == "app.open_settings" ||
+                    command == "app.command_palette" || command == "app.open_menu" ||
+                    command == "app.reload_config" || command == "app.quit";
+                if (!allowed) break;
+            }
             execute(m.binding->command, m.binding->args);
             break;
         case ui::Keymap::Match::Kind::kNone:
@@ -249,6 +261,7 @@ void EditorApp::after_events() {
         quick_->refresh();
     }
     if (std::exchange(pending_overlay_accept_, false)) overlay_accept();  // выбор мышью
+    settings_dialog_->dispatch_pending();
     if (std::exchange(pending_goto_result_, false)) goto_result();  // двойной щелчок в результатах
     if (auto drop = std::exchange(pending_tab_drop_, std::nullopt))
         drop_tab(*drop->view, drop->target);

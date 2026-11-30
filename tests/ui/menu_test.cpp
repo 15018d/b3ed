@@ -97,3 +97,29 @@ TEST_CASE("menu: user menu.json extends menus by id, problems are reported per i
     REQUIRE(menus.back().children.size() == 1);
     CHECK(menus.back().children.front().command == "plugin.demo.hello");
 }
+
+TEST_CASE("menu: compact bar hides optional sections without removing commands or custom menus") {
+    const commands::CommandRegistry reg = registry();
+    config::Settings settings(config::builtin_schema());
+    std::vector<MenuItem> menus;
+    std::vector<std::string> diags;
+    REQUIRE(load_menu_json(default_menu_text(), "default", &reg, nullptr, menus, diags));
+    auto visible = menu_bar_indices(menus, settings);
+    std::vector<std::string> ids;
+    for (const auto i : visible) ids.push_back(menus[i].id);
+    CHECK(ids == std::vector<std::string>{"file", "edit", "find", "view", "preferences", "help"});
+    REQUIRE(settings.set(config::Layer::kUser, "menu_git", true));
+    REQUIRE(settings.set(config::Layer::kUser, "menu_layout", true));
+    REQUIRE(load_menu_json(R"([{"id":"custom","caption":"Custom","children":[{"command":"editor.undo"}]}])",
+                           "user", &reg, nullptr, menus, diags));
+    visible = menu_bar_indices(menus, settings);
+    ids.clear();
+    for (const auto i : visible) ids.push_back(menus[i].id);
+    CHECK(std::ranges::find(ids, "git") != ids.end());
+    CHECK(std::ranges::find(ids, "layout") != ids.end());
+    CHECK(ids.back() == "custom");
+    const auto selection = std::ranges::find(menus, "selection", &MenuItem::id);
+    REQUIRE(selection != menus.end());
+    CHECK_FALSE(selection->children.empty());
+    CHECK(reg.find(selection->children.front().command));
+}

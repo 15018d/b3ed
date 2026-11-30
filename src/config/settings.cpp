@@ -66,6 +66,13 @@ const SettingSpec* SettingsSchema::find(std::string_view key) const noexcept {
     return nullptr;
 }
 
+const json::Value& Settings::user_value(std::string_view key) const {
+    const auto* spec = schema_->find(key);
+    B3ED_VERIFY_MSG(spec, "unknown user setting");
+    const auto* value = layers_[static_cast<std::size_t>(Layer::kUser)].values.find(key);
+    return value ? *value : spec->default_value;
+}
+
 std::string SettingsSchema::validate(const SettingSpec& spec, const json::Value& value) {
     const json::Type want = spec.default_value.type();
     switch (want) {
