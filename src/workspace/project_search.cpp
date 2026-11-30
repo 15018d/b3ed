@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <unordered_set>
 #include <utility>
 
 #include "core/document.hpp"
@@ -22,6 +23,14 @@ std::string_view trim(std::string_view s) {
 
 bool has_glob(std::string_view s) {
     return s.find_first_of("*?") != std::string_view::npos;
+}
+
+bool matches_any(const std::vector<std::string>& patterns, std::string_view name) {
+    return std::ranges::any_of(patterns, [&](const auto& p) { return glob_match(p, name); });
+}
+
+bool includes_file(const SearchScope& scope, std::string_view name) {
+    return scope.include.empty() || matches_any(scope.include, name);
 }
 
 // Диагностика занимает одну строку и не позволяет необычному имени подделать вывод.
@@ -252,22 +261,17 @@ void ProjectSearch::run(const Finder& finder, const SearchScope& scope,
     using Clock = std::chrono::steady_clock;
     Stats stats;
     std::vector<Issue> issues;
+    // Корни Where могут повторяться и пересекаться. Учитываем и неудачные чтения,
+    // чтобы повторный обход не дублировал диагностику и не расходовал лимит совпадений.
+    std::unordered_set<std::filesystem::path> visited_files;
+    std::unordered_set<std::filesystem::path> visited_directories;
     const auto report = [&](const std::filesystem::path& path, IssueReason reason,
                             std::string_view message) {
         report_issue(stats, issues, path, reason, message);
     };
     auto last_flush = Clock::now();
-    const auto included = [&](const std::string& name) {
-        return scope.include.empty() || std::ranges::any_of(scope.include, [&](const auto& p) {
-                   return glob_match(p, name);
-               });
-    };
-    const auto excluded = [&](const std::string& name) {
-        return std::ranges::any_of(scope.exclude,
-                                   [&](const auto& p) { return glob_match(p, name); });
-    };
-
     const auto visit_file = [&](const std::filesystem::path& path) {
+        if (!visited_files.insert(path.lexically_normal()).second) return;
         if (auto hits = search_file(finder, path, open, stop, stats, issues)) {
             // Порции — не чаще ~20 раз в секунду: UI не тонет в мелких обновлениях.
             const bool flush = Clock::now() - last_flush > std::chrono::milliseconds(50);
@@ -300,6 +304,9 @@ void ProjectSearch::run(const Finder& finder, const SearchScope& scope,
         std::vector<std::filesystem::path> dirs{root};
         for (std::size_t next = 0; next < dirs.size() && !stats.truncated; ++next) {
             if (stop.stop_requested()) return;
+            auto directory = dirs[next].lexically_normal();
+            if (!directory.has_filename()) directory = directory.parent_path();
+            if (!visited_directories.insert(std::move(directory)).second) continue;
             std::vector<std::filesystem::path> files;
             std::filesystem::directory_iterator it(dirs[next], ec);
             if (ec) {
@@ -318,9 +325,9 @@ void ProjectSearch::run(const Finder& finder, const SearchScope& scope,
                 const auto status = entry.status(type_ec);
                 const bool is_dir = !type_ec && std::filesystem::is_directory(status);
                 const std::string name = fs::to_utf8(entry.path().filename());
-                if (scope.filter.excluded(name, is_dir) || excluded(name)) continue;
+                if (scope.filter.excluded(name, is_dir) || matches_any(scope.exclude, name)) continue;
                 if (type_ec) {
-                    if (included(name))
+                    if (includes_file(scope, name))
                         report(entry.path(), IssueReason::kError,
                                "Cannot inspect entry: " + type_ec.message());
                     continue;
@@ -334,7 +341,7 @@ void ProjectSearch::run(const Finder& finder, const SearchScope& scope,
                         report(entry.path(), IssueReason::kOther, "Directory symlink not followed");
                     else
                         dirs.push_back(entry.path());
-                } else if (included(name)) {
+                } else if (includes_file(scope, name)) {
                     if (std::filesystem::is_regular_file(status) || open.contains(entry.path()))
                         files.push_back(entry.path());
                     else
@@ -359,7 +366,7 @@ void ProjectSearch::run(const Finder& finder, const SearchScope& scope,
             if (stop.stop_requested()) return;
             if (stats.truncated) break;
             const std::string name = fs::to_utf8(path.filename());
-            if (included(name) && !excluded(name)) visit_file(path);
+            if (includes_file(scope, name) && !matches_any(scope.exclude, name)) visit_file(path);
         }
     }
     if (stop.stop_requested()) return;

@@ -128,6 +128,41 @@ TEST_CASE("project search: matching failures discard that file and preserve othe
     CHECK(stats.issues.front().message.find("regex matching failed") != std::string::npos);
 }
 
+TEST_CASE("project search: overlapping roots search each file and directory once") {
+    test::TempDir dir;
+    put(dir.path() / "src" / "a.txt", "needle\n");
+    put(dir.path() / "src" / "lib" / "b.txt", "needle\nneedle\n");
+    put(dir.path() / "src" / "lib" / "binary.dat", std::string("\0binary", 7));
+    const Document unsaved("needle in memory\n");
+    for (const std::string where : {"src, src/, src/lib, src/lib/b.txt",
+                                   "src/lib/b.txt, src/lib/, src, src/lib"}) {
+        CAPTURE(where);
+        ProjectSearch::Stats stats;
+        const auto result = run(dir.path(), {.pattern = "needle"}, where,
+                                {{dir.path() / "src" / "a.txt", unsaved.snapshot()}}, &stats);
+        CHECK(result == std::map<std::string, std::vector<std::size_t>>{
+                            {"src/a.txt", {1}}, {"src/lib/b.txt", {1, 2}}});
+        CHECK(stats.hits == 3);
+        CHECK(stats.files_matched == 2);
+        CHECK(stats.files_searched == 2);
+        CHECK(stats.skipped_binary == 1);
+        CHECK(stats.errors == 0);
+        CHECK(stats.issues.size() == 1);
+    }
+}
+
+TEST_CASE("project search: duplicate roots do not falsely exceed the match cap") {
+    test::TempDir dir;
+    put(dir.path() / "many.txt", std::string(ProjectSearch::kMaxHits, 'a'));
+    ProjectSearch::Stats stats;
+    const auto result = run(dir.path(), {.pattern = "a"}, "many.txt, many.txt", {}, &stats);
+    CHECK_FALSE(stats.truncated);
+    CHECK(stats.hits == ProjectSearch::kMaxHits);
+    CHECK(stats.files_searched == 1);
+    REQUIRE(result.size() == 1);
+    CHECK(result.at("many.txt").size() == ProjectSearch::kMaxHits);
+}
+
 TEST_CASE(
     "project search: missing roots report errors and open snapshots override missing disk files") {
     test::TempDir dir;
