@@ -65,6 +65,10 @@ void EditorApp::save_all() {
 }
 
 void EditorApp::auto_save_buffer(Buffer& buffer) {
+    if (reloading_.contains(buffer.id())) {
+        buffer.auto_save().wait_for_io();
+        return;
+    }
     const auto version = buffer.document().version();
     const auto mode = buffer.auto_save().mode();
     if (saving_.contains(buffer.id())) {
@@ -92,6 +96,7 @@ void EditorApp::auto_save_buffer(Buffer& buffer) {
 
 bool EditorApp::request_save(Buffer& buffer, const std::filesystem::path& destination, bool save_as,
                              bool automatic, std::optional<DocumentSnapshot> snapshot) {
+    cancel_reload(buffer.id());
     std::error_code error;
     const auto absolute = std::filesystem::absolute(destination, error);
     if (error) {

@@ -470,6 +470,7 @@ python3 "$HERE/settings.py" "$B3ED" || failed=1
 python3 "$HERE/settings_dialog.py" "$B3ED" || failed=1
 python3 "$HERE/auto_save.py" "$B3ED" || failed=1
 python3 "$HERE/async_save.py" "$B3ED" || failed=1
+python3 "$HERE/async_read.py" "$B3ED" || failed=1
 python3 "$HERE/whitespace.py" "$B3ED" || failed=1
 bash "$HERE/file_icons.sh" "$B3ED" || failed=1
 bash "$HERE/icon_fonts.sh" "$B3ED" || failed=1

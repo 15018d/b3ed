@@ -74,6 +74,7 @@
 #include "workspace/file_index.hpp"
 #include "workspace/file_loader.hpp"
 #include "workspace/file_ops.hpp"
+#include "workspace/file_reader.hpp"
 #include "workspace/file_saver.hpp"
 #include "workspace/git.hpp"
 #include "workspace/navigation_history.hpp"
@@ -202,6 +203,12 @@ private:
     ui::EditorWidget& open_view(Buffer& b, std::optional<std::size_t> index = std::nullopt);
     void on_saved(const std::filesystem::path& path);
     void open_file(const std::filesystem::path& path);
+    void poll_reads();
+    void poll_open_files();
+    void cancel_reads();
+    void cancel_reload(std::uint64_t id);
+    void request_reload(Buffer& buffer, bool automatic);
+    void finish_initial_files();
     bool activate_existing_view(const Buffer& b);
     void activate_view(ui::EditorWidget& view);
     void new_file();
@@ -690,6 +697,23 @@ private:
     // Порядок важен: буферы переживают виды (виджеты держат их документы, а соединения
     // on_saved — указатель на приложение).
     Workspace workspace_;
+    struct OpeningFile {
+        std::filesystem::path path;
+        NavigationRequest guard;
+        std::shared_ptr<FileReader::Ticket> ticket;
+    };
+    struct ReadingBuffer {
+        std::filesystem::path path;
+        Buffer::ReloadSource source;
+        bool automatic;
+        std::shared_ptr<FileReader::Ticket> ticket;
+    };
+    std::unique_ptr<FileReader> file_reader_;
+    std::vector<OpeningFile> opening_;
+    std::unordered_map<std::uint64_t, ReadingBuffer> reloading_;
+    std::optional<std::filesystem::path> initial_active_path_;
+    bool initial_files_pending_ = false;
+    bool initial_files_cancelled_ = false;
     struct SaveIntent {
         std::filesystem::path destination;
         bool save_as;

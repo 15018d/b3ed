@@ -27,6 +27,7 @@ std::optional<NavigationPoint> EditorApp::navigation_point() const {
 }
 
 void EditorApp::cancel_navigation() {
+    cancel_reads();
     saving_actions_.erase("navigation_save");
     navigation_request_.reset();
     if (navigation_loader_) navigation_loader_->cancel();

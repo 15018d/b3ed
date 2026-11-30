@@ -40,7 +40,7 @@ void EditorApp::process_file_changes() {
 // Файл изменён снаружи: без несохранённых правок — перечитать (как Sublime/VS Code);
 // с правками — ничего не терять: предупредить, автосохранение на паузе.
 void EditorApp::check_external_change(Buffer& b) {
-    if (saving_.contains(b.id())) return;
+    if (saving_.contains(b.id()) || reloading_.contains(b.id())) return;
     if (b.check_disk_deletion()) {
         touch_session();  // даже без ввода резервная копия должна сохранить исчезнувший файл
         set_status(std::format("{} was deleted on disk; {} saves it again", b.name(),
@@ -55,11 +55,7 @@ void EditorApp::check_external_change(Buffer& b) {
         }))
         return;
     if (!b.is_modified()) {
-        if (auto st = b.reload(); !st) {
-            set_status(st.error().message, true);
-        } else {
-            set_status(std::format("Reloaded {}: changed on disk", b.name()), false);
-        }
+        request_reload(b, true);
         return;
     }
     b.auto_save().on_disk_conflict();
@@ -99,20 +95,11 @@ void EditorApp::revert_file() {
     if (defer_saves(
             {b}, std::format("revert:{}", b->id()),
             [this, id = b->id()] {
-                if (auto* buffer = workspace_.find(id)) {
-                    if (const auto status = buffer->reload(); !status)
-                        set_status(status.error().message, true);
-                }
+                if (auto* buffer = workspace_.find(id)) request_reload(*buffer, false);
             },
             true))
         return;
-    if (auto st = b->reload(); !st) {
-        set_status(st.error().message, true);
-        return;
-    }
-    set_status(
-        std::format("Reverted {} to the file on disk (undo restores your changes)", b->name()),
-        false);
+    request_reload(*b, false);
 }
 
 // Наблюдаем загруженные каталоги дерева и каталоги открытых файлов.

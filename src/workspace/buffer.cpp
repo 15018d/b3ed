@@ -28,6 +28,45 @@ std::filesystem::path absolute_path(const std::filesystem::path& p) {
     return (ec ? p : abs).lexically_normal();
 }
 
+struct Replacement {
+    std::size_t offset;
+    std::size_t removed;
+    std::string inserted;
+};
+// Одно изменение середины: позиции видов вокруг него и границы UTF-8 сохраняются.
+Result<Replacement> replacement(std::string_view current, std::string_view text,
+                                const std::function<bool()>& cancelled = {}) {
+    std::size_t prefix = 0;
+    const auto limit = std::min(current.size(), text.size());
+    const auto stopped = [&](std::size_t offset) {
+        return offset % 65536 == 0 && cancelled && cancelled();
+    };
+    while (prefix < limit && current[prefix] == text[prefix]) {
+        if (stopped(prefix)) return Error{ECANCELED, "Loading cancelled"};
+        ++prefix;
+    }
+    std::size_t suffix = 0;
+    while (suffix < limit - prefix &&
+           current[current.size() - 1 - suffix] == text[text.size() - 1 - suffix]) {
+        if (stopped(suffix)) return Error{ECANCELED, "Loading cancelled"};
+        ++suffix;
+    }
+    const auto continuation = [](char c) {
+        return (static_cast<unsigned char>(c) & 0xC0U) == 0x80U;
+    };
+    while (prefix > 0 && ((prefix < current.size() && continuation(current[prefix])) ||
+                          (prefix < text.size() && continuation(text[prefix]))))
+        --prefix;
+    while (suffix > 0 && (continuation(current[current.size() - suffix]) ||
+                          continuation(text[text.size() - suffix])))
+        --suffix;
+    return Replacement{
+        prefix,
+        current.size() - prefix - suffix,
+        std::string(text.substr(prefix, text.size() - prefix - suffix)),
+    };
+}
+
 }  // namespace
 
 Buffer::Buffer(std::shared_ptr<Document> doc, int untitled_number)
@@ -226,52 +265,63 @@ bool Buffer::check_disk_deletion() {
 }
 
 Status Buffer::replace_text(std::string_view fresh) {
-    const std::string current = doc_->text().text();
-    // Общие начало и конец не трогаем: правка — только изменившаяся середина.
-    std::size_t prefix = 0;
-    const std::size_t limit = std::min(fresh.size(), current.size());
-    while (prefix < limit && fresh[prefix] == current[prefix]) ++prefix;
-    std::size_t suffix = 0;
-    while (suffix < limit - prefix &&
-           fresh[fresh.size() - 1 - suffix] == current[current.size() - 1 - suffix])
-        ++suffix;
-    // Не резать многобайтовый символ UTF-8 посередине: правка по границам кодовых точек.
-    const auto continuation = [](char c) {
-        return (static_cast<unsigned char>(c) & 0xC0U) == 0x80U;
+    const auto current = doc_->text().text();
+    const auto change = replacement(current, fresh);
+    if (!change) return change.error();
+    return doc_->replace(change->offset, change->removed, change->inserted);
+}
+
+Result<Buffer::ReloadChange> Buffer::prepare_reload(ReloadSource source, const Buffer& fresh,
+                                                    const std::function<bool()>& cancelled) {
+    if (!fresh.disk_revision_) return Error{ENOENT, "File no longer exists"};
+    if (cancelled && cancelled()) return Error{ECANCELED, "Loading cancelled"};
+    const auto current = source.snapshot.text.text();
+    const auto text = fresh.document().text().text();
+    auto change = replacement(current, text, cancelled);
+    if (!change) return change.error();
+    return ReloadChange{
+        std::move(source),
+        change->offset,
+        change->removed,
+        std::move(change->inserted),
     };
-    while (prefix > 0 && ((prefix < current.size() && continuation(current[prefix])) ||
-                          (prefix < fresh.size() && continuation(fresh[prefix]))))
-        --prefix;
-    while (suffix > 0 && (continuation(current[current.size() - suffix]) ||
-                          continuation(fresh[fresh.size() - suffix])))
-        --suffix;
-    if (prefix + suffix >= std::max(fresh.size(), current.size())) return {};
-    return doc_->replace(prefix, current.size() - prefix - suffix,
-                         fresh.substr(prefix, fresh.size() - prefix - suffix));
+}
+
+Status Buffer::finish_reload(const ReloadChange& change, const Buffer& fresh) {
+    const auto& original = change.source.snapshot;
+    if (path_ != fresh.path_ || doc_->version() != change.source.version ||
+        doc_->encoding() != original.encoding || doc_->has_bom() != original.bom ||
+        doc_->line_ending() != original.line_ending)
+        return Error{fs::kErrorConflict, "Document changed while loading; changes kept"};
+    if (!path_) return Error{0, "Document has no file name"};
+    const auto revision = fs::file_revision(*path_);
+    if (!revision) return revision.error();
+    if (*revision != fresh.disk_revision_)
+        return Error{fs::kErrorConflict, "File changed while loading; changes kept"};
+    doc_->seal_undo_group();
+    if (auto status = doc_->replace(change.offset, change.removed, change.inserted); !status)
+        return status;
+    doc_->seal_undo_group();
+    doc_->set_line_ending(fresh.document().line_ending());
+    doc_->set_encoding(fresh.document().encoding(), fresh.document().has_bom());
+    doc_->mark_saved();
+    disk_mtime_ = fresh.disk_mtime_;
+    disk_revision_ = fresh.disk_revision_;
+    disk_digest_ = fresh.disk_digest_;
+    load_warning_ = fresh.load_warning_;
+    cancel_disk_check();
+    disk_missing_ = false;
+    auto_save_.on_saved();
+    return {};
 }
 
 Status Buffer::reload() {
     if (!path_) return Error{0, std::format("{} has no file name", name())};
-    const std::filesystem::path path = *path_;
-    const auto before = fs::file_revision(path);
-    if (!before) return before.error();
-    auto loaded = load_document(path);
-    if (!loaded) return Error{loaded.error()};
-    const auto after = fs::file_revision(path);
-    if (!after) return after.error();
-    if (loaded->revision != *before || *before != *after)
-        return Error{0, std::format("{} changed while loading", name())};
-    if (auto st = replace_text(loaded->document.text().text()); !st) return st;
-    doc_->set_line_ending(loaded->document.line_ending());
-    doc_->set_encoding(loaded->document.encoding(), loaded->document.has_bom());
-    doc_->mark_saved();
-    disk_mtime_ = fs::modification_time(path);
-    disk_revision_ = *after;
-    disk_digest_ = std::move(loaded->digest);
-    cancel_disk_check();
-    disk_missing_ = false;
-    auto_save_.on_saved();  // с диском совпадаем: конфликт и ожидание сняты
-    return {};
+    auto fresh = open(*path_);
+    if (!fresh) return fresh.error();
+    auto change = prepare_reload(reload_source(), **fresh);
+    if (!change) return change.error();
+    return finish_reload(*change, **fresh);
 }
 
 Status Buffer::restore_unsaved(std::string_view text, LineEnding line_ending, Encoding encoding,

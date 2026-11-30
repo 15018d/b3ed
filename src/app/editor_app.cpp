@@ -27,6 +27,7 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
     plugin_decorations_.on_changed = [this](std::uint64_t buffer) { refresh_plugin_decorations(buffer); };
     // Фоновые потоки будят цикл событий через Platform::wake (потокобезопасно).
     workspace_.set_file_verifier(std::make_shared<FileVerifier>([p = platform_] { p->wake(); }));
+    file_reader_ = std::make_unique<FileReader>([p = platform_] { p->wake(); });
     file_saver_ = std::make_unique<FileSaver>([p = platform_] { p->wake(); });
     watcher_ = std::make_unique<platform::FileWatcher>([p = platform_] { p->wake(); });
     index_ = std::make_unique<FileIndex>([p = platform_] { p->wake(); });
@@ -74,16 +75,25 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
             if (!project_ || !std::filesystem::equivalent(project_->root_path(), path, ec))
                 set_project(path);
         } else {
+            initial_active_path_ = path;
             open_file(path);
         }
     }
-    if (workspace_.buffers().empty() && !project_) open_view(workspace_.new_untitled(kWelcome));
+    for (auto& pending : opening_) {
+        pending.guard.guard = navigation_point();
+        if (auto* buffer = active_buffer())
+            pending.guard.source_version = buffer->document().version();
+    }
+    initial_files_pending_ = !opening_.empty();
+    if (workspace_.buffers().empty() && !project_ && !initial_files_pending_)
+        open_view(workspace_.new_untitled(kWelcome));
     if (ui::EditorWidget* e = group_->active())
         e->controller().scroll_to(0, options_.scroll_lines * measurer_.line_height());
     reload_plugins();
     host_->set_focus(group_->active());
 
-    for (const std::string& cmd : options_.exec) run_exec(cmd);
+    if (!initial_files_pending_)
+        for (const std::string& cmd : options_.exec) run_exec(cmd);
     window_->start_text_input();
     after_events();
 }
@@ -101,7 +111,8 @@ int EditorApp::run() {
                 trace_.mark("first frame");
                 first_frame_done_ = true;
             }
-            if (options_.screenshot && saving_.empty())
+            if (options_.screenshot && saving_.empty() && !initial_files_pending_ &&
+                opening_.empty() && reloading_.empty())
                 return save_screenshot(*options_.screenshot);
             window_->swap_buffers();
         }
@@ -256,6 +267,7 @@ void EditorApp::run_exec(std::string_view spec) {
 // После пачки событий: отложенные действия, автосохранение, вкладки, дерево, заголовок, IME.
 void EditorApp::after_events() {
     poll_saves();
+    poll_reads();
     process_file_changes();
     run_plugin_form_action();
     // Индекс файлов готов — открытая Ctrl+P показывает полный список.
@@ -382,6 +394,7 @@ bool EditorApp::needs_redraw() const {
 }
 
 void EditorApp::request_quit() {
+    cancel_reads();
     std::vector<Buffer*> all;
     for (const auto& b : workspace_.buffers()) all.push_back(b.get());
     if (session_ && settings_->get_bool("hot_exit")) {

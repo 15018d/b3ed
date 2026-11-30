@@ -218,7 +218,10 @@ void EditorApp::register_contexts() {
     state_context_.add("plugin_panel_has_focus", [this] { return json::Value(layout_->output_panel().visible() && host_->focus() && host_->focus()->is_within(layout_->output_panel())); });
     state_context_.add("plugin_form_has_focus", [this] { return json::Value(layout_->output_panel().visible() && layout_->output_panel().form() && host_->focus() && host_->focus()->is_within(*layout_->output_panel().form())); });
     state_context_.add("plugin_document_view_has_focus", [this] { return json::Value(layout_->output_panel().visible() && layout_->output_panel().document_view() && host_->focus() == layout_->output_panel().document_view()); });
-    state_context_.add("navigation_pending", [this] { return json::Value(navigation_request_.has_value()); });
+    state_context_.add("navigation_pending", [this] {
+        return json::Value(navigation_request_.has_value() || !opening_.empty() ||
+                           !reloading_.empty());
+    });
     state_context_.add("terminal_has_focus", [this] { return json::Value(host_->focus() == &layout_->terminal() ||
             ((menu_open_ || context_menu_) && focus_before_menu_ == &layout_->terminal())); });
     state_context_.add("terminal_visible", [this] { return json::Value(layout_->terminal().visible()); });
@@ -421,34 +424,6 @@ void EditorApp::on_saved(const std::filesystem::path& path) {
         }
 }
 
-// Открыть файл (уже открытый — переключиться на его вкладку).
-void EditorApp::open_file(const std::filesystem::path& path) {
-    std::vector<Buffer*> pending;
-    if (!workspace_.find(path))
-        for (const auto& [id, saving] : saving_)
-            if (same_file(saving.intent.destination, path) ||
-                (saving.next && same_file(saving.next->intent.destination, path)))
-                if (auto* buffer = workspace_.find(id)) pending.push_back(buffer);
-    NavigationRequest guard;
-    guard.guard = navigation_point();
-    if (guard.guard)
-        if (const auto* source = workspace_.find(guard.guard->buffer))
-            guard.source_version = source->document().version();
-    if (defer_saves(pending, "open:" + fs::to_utf8(path), [this, path, guard] {
-            if (navigation_current(guard)) open_file(path);
-        }))
-        return;
-    auto opened = workspace_.open(path);
-    if (!opened) {
-        report_problem(opened.error().message);
-        return;
-    }
-    Buffer& b = *opened->buffer;
-    if (!opened->opened && activate_existing_view(b)) return;
-    open_view(b);
-    if (!b.load_warning().empty()) report_problem(b.load_warning());
-}
-
 // Уже открыт: вид в активной группе — переключиться на него; иначе — перейти в группу,
 // где он открыт. false — видов нет.
 bool EditorApp::activate_existing_view(const Buffer& b) {
@@ -489,7 +464,10 @@ void EditorApp::close_view(ui::EditorWidget& view, bool force) {
             return;
         if (!discard) return;
     }
-    if (last_view) plugin_event("document_closed", b);
+    if (last_view) {
+        cancel_reload(b->id());
+        plugin_event("document_closed", b);
+    }
     remove_view(view);
     if (last_view) {
         navigation_history_.set_path(b->id(), b->path());

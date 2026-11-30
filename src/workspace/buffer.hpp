@@ -28,6 +28,20 @@ namespace b3ed {
 
 class Buffer {
 public:
+    struct ReloadSource {
+        DocumentSnapshot snapshot;
+        std::uint64_t version;
+    };
+    struct ReloadChange {
+        ReloadSource source;
+        std::size_t offset;
+        std::size_t removed;
+        std::string inserted;
+    };
+    ReloadSource reload_source() const { return {doc_->save_snapshot(), doc_->version()}; }
+    static Result<ReloadChange> prepare_reload(ReloadSource source, const Buffer& fresh,
+                                               const std::function<bool()>& cancelled = {});
+    Status finish_reload(const ReloadChange& change, const Buffer& fresh);
     using Clock = AutoSave::Clock;
 
     // Безымянный (number — «untitled N», 1 — просто «untitled»).
