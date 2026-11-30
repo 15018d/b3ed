@@ -13,7 +13,8 @@ void EditorApp::open_settings(std::string_view category) {
         if (!settings_dialog_->cancel_choices()) close_overlay();
         return true;
     });
-    settings_dialog_->open(category);
+    const auto* buffer = active_buffer();
+    settings_dialog_->open(category, buffer ? language_id(*buffer) : std::string{});
     font_catalog_requested_ = true;
     reload_themes();
 }

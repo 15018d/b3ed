@@ -70,7 +70,11 @@ with tempfile.TemporaryDirectory(prefix="b3ed-settings-dialog-") as temporary:
     (config / "keybindings.json").write_text(json.dumps(bindings))
     (config / "themes").mkdir()
     (config / "themes/local-test.json").write_text('{"base":"dark","name":"Local test"}')
-    document = root / "document.txt"
+    project = root / "project"
+    (project / ".b3ed").mkdir(parents=True)
+    project_settings = project / ".b3ed/settings.json"
+    project_settings.write_text('{"tab_size":8,"[cpp]":{"tab_size":6}}')
+    document = project / "document.cpp"
     document.write_text("original")
 
     def values():
@@ -81,7 +85,7 @@ with tempfile.TemporaryDirectory(prefix="b3ed-settings-dialog-") as temporary:
     environment = dict(os.environ, XDG_CONFIG_HOME=str(root / "config"),
                        XDG_STATE_HOME=str(root / "state"), XDG_DATA_HOME=str(root / "data"))
     with (root / "editor.log").open("w") as log:
-        editor = subprocess.Popen([str(binary), "--no-session", str(document)], env=environment,
+        editor = subprocess.Popen([str(binary), "--no-session", str(project), str(document)], env=environment,
                                   stdout=log, stderr=subprocess.STDOUT)
         try:
             time.sleep(float(os.environ.get("B3ED_E2E_STARTUP", "3")))
@@ -106,7 +110,7 @@ with tempfile.TemporaryDirectory(prefix="b3ed-settings-dialog-") as temporary:
             assert values() == before  # Открытие и навигация ничего не сохраняют.
             keys("Return")
             until(lambda: values().get("draw_white_space") == "selection")
-            keys("Return", "drag:800,314,800,314")
+            keys("Return", "drag:800,338,800,338")
             until(lambda: values().get("draw_white_space") == "all")
             keys("Return", "text:selection", "Escape")
             assert values()["draw_white_space"] == "all"
@@ -121,11 +125,15 @@ with tempfile.TemporaryDirectory(prefix="b3ed-settings-dialog-") as temporary:
             until(lambda: values().get("scroll_margin") == 2)
             keys("ctrl+z", "Return")
             assert values()["scroll_margin"] == 2
+            keys("ctrl+a", "text:-1", "ctrl+f")
+            assert values()["scroll_margin"] == 2
+            keys("drag:500,45,500,45", "text:font", "ctrl+a", "text:2", "Return")
+            assert values()["scroll_margin"] == 2  # Ошибка не теряет черновик при поиске.
             keys("ctrl+a", "text:3", "Escape")
             assert values()["scroll_margin"] == 2
             print("ok   settings_dialog_validation_undo_and_discard", flush=True)
 
-            keys("F7", "Down", "Down", "Down", "Down", "Return", "text:16", "Return")
+            keys("F7", "Down", "Down", "Down", "Down", "Down", "Return", "text:16", "Return")
             until(lambda: values().get("tab_size") == 16)
             keys("Return", "text:no-such-width", "Return")
             assert values()["tab_size"] == 16  # Пустой результат не меняет значение.
@@ -156,6 +164,10 @@ with tempfile.TemporaryDirectory(prefix="b3ed-settings-dialog-") as temporary:
             until(lambda: values().get("font_size") == 17)
             keys("F9")
             until(lambda: values().get("font_size") == 15)
+            keys("ctrl+a", "text:0", "drag:930,765,930,765", "ctrl+a", "text:17", "Return")
+            until(lambda: values().get("font_size") == 17)
+            keys("F9")
+            until(lambda: values().get("font_size") == 15)
             # Ctrl+Tab меняет категорию, а не вкладку документа.
             keys("ctrl+Tab", "Return")
             until(lambda: values().get("word_wrap") is False)
@@ -182,9 +194,34 @@ with tempfile.TemporaryDirectory(prefix="b3ed-settings-dialog-") as temporary:
             keys("Escape")
             print("ok   settings_dialog_theme_font_catalogs_and_custom_path", flush=True)
 
-            keys("F7", "ctrl+n", "ctrl+f", "text:ignored", "Escape", "ctrl+End", "text:?", "ctrl+s")
+            keys("F7", "ctrl+n", "ctrl+f", "text:ignored", "Escape", "Escape", "Escape", "ctrl+End", "text:?", "ctrl+s")
             until(lambda: document.read_text() == "original!?")
             print("ok   settings_dialog_modal_shortcuts_keep_document_safe", flush=True)
+
+            # Поиск из Editor находит Appearance; ввод и Undo принадлежат поиску/значению.
+            keys("F7", "ctrl+f", "text:font size", "Return", "ctrl+a", "text:16", "Return")
+            until(lambda: values().get("font_size") == 16)
+            keys("drag:1020,45,1020,45", "ctrl+a", "text:15", "Page_Down")
+            until(lambda: values().get("font_size") == 15)
+            keys("drag:1020,45,1020,45", "ctrl+f", "text:no-such-setting", "Down", "Return", "Tab", "Page_Down")
+            assert values()["font_size"] == 15
+            keys("ctrl+f", "text:tab width", "Return", "Return", "text:8", "Return")
+            until(lambda: values().get("tab_size") == 8)
+            # Фильтр Modified не изменяет значения, Reset удаляет строку из результатов.
+            keys("ctrl+f", "ctrl+a", "BackSpace", "Escape")
+            keys("drag:1020,45,1020,45", "ctrl+f", "text:tab width", "Return", "F9")
+            until(lambda: values().get("tab_size") == 4)
+            keys("Return", "Down", "Tab")  # Пустой результат остаётся безопасным.
+            assert values()["tab_size"] == 4
+            keys("ctrl+w")
+            print("ok   settings_dialog_global_search_modified_and_empty_results", flush=True)
+
+            # Языковой проектный слой сохраняет приоритет над пользовательским значением.
+            before_text = document.read_text()
+            keys("ctrl+End", "Return", "Tab", "text:proof", "ctrl+s")
+            until(lambda: document.read_text() == before_text + "\n      proof")
+            assert project_settings.read_text() == '{"tab_size":8,"[cpp]":{"tab_size":6}}'
+            print("ok   settings_dialog_project_language_override_is_preserved", flush=True)
 
             resize(640, 400)
             keys("F6", "Return")
@@ -193,8 +230,8 @@ with tempfile.TemporaryDirectory(prefix="b3ed-settings-dialog-") as temporary:
             until(lambda: values().get("menu_bar") is True)
             print("ok   settings_dialog_small_window", flush=True)
 
-            keys("F7", "Down", "Down", "Down", "Down", "Return", "Page_Down", "Return")
-            until(lambda: values().get("tab_size", 2) != 2)
+            keys("F7", "Down", "Down", "Down", "Down", "Down", "Return", "Page_Down", "Return")
+            until(lambda: values().get("tab_size", 4) != 4)
             keys("F9", "Escape")
             print("ok   settings_dialog_small_window_dropdown", flush=True)
 

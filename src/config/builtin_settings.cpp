@@ -69,7 +69,7 @@ const SettingsSchema& builtin_schema() {
                .min = 0,
                .max = 50,
                .per_language = true});
-        s.add({.key = "caret_blink", .title = "Blink caret", .category = "appearance",
+        s.add({.key = "caret_blink", .title = "Blink caret", .category = "editing",
                .default_value = true,
                .description = "Blink the caret (it stops blinking after 30 s of inactivity)."});
 
@@ -78,10 +78,10 @@ const SettingsSchema& builtin_schema() {
                .description = "Terminal shell argv. Empty: $SHELL or /bin/sh on Linux; %COMSPEC% on Windows.\n"
                               "Only user settings may configure programs; applies to the next terminal session.",
                .user_only = true});
-        s.add({.key = "terminal_scrollback", .title = "Terminal scrollback lines", .category = "tools", .default_value = 2000,
+        s.add({.key = "terminal_scrollback", .title = "Terminal scrollback lines", .category = "terminal", .default_value = 2000,
                .description = "Terminal scrollback lines (also limited to 2 million cells). Applies to the next session.",
                .min = 0, .max = 10000});
-        s.add({.key = "terminal_height", .title = "Terminal panel height", .category = "tools", .default_value = 260,
+        s.add({.key = "terminal_height", .title = "Terminal panel height", .category = "terminal", .default_value = 260,
                .description = "Initial terminal panel height in logical pixels. Drag its top border to resize.",
                .min = 80, .max = 1000});
 
@@ -148,15 +148,15 @@ const SettingsSchema& builtin_schema() {
                .description = "Open/Save dialogs: \"native\" (system dialog; falls back to the built-in one when\n"
                               "unavailable) or \"builtin\" (keyboard-driven path picker inside the window).",
                .choices = {"native", "builtin"}});
-        s.add({.key = "git", .title = "Git integration", .category = "tools",
+        s.add({.key = "git", .title = "Git integration", .category = "git",
                .default_value = true,
                .description = "Use the installed git command: changed lines in the gutter, blame of the current line in\n"
                               "the status bar, file status colors in the side bar. Read-only: b3ed never changes the repository."});
-        s.add({.key = "git_diff_base", .title = "Compare Git changes against", .category = "tools",
+        s.add({.key = "git_diff_base", .title = "Compare Git changes against", .category = "git",
                .default_value = "index",
                .description = "Gutter changes are against \"index\" (staged version, like Sublime Text) or \"head\" (last commit).",
                .choices = {"index", "head"}});
-        s.add({.key = "git_blame_status_bar", .title = "Show Git blame in status bar", .category = "tools",
+        s.add({.key = "git_blame_status_bar", .title = "Show Git blame in status bar", .category = "git",
                .default_value = false,
                .description = "Show the author, date and commit message of the current line in the status bar."});
         s.add({.key = "lsp", .title = "Enable language servers", .category = "tools",
@@ -185,7 +185,7 @@ const SettingsSchema& builtin_schema() {
                               "Files with unsaved changes are restored with hot_exit even when this is off."});
 
         // ---- подсветка синтаксиса
-        s.add({.key = "syntax_highlighting", .title = "Syntax highlighting", .category = "appearance",
+        s.add({.key = "syntax_highlighting", .title = "Syntax highlighting", .category = "tools",
                .default_value = true,
                .description = "Highlight syntax (tree-sitter grammars, parsed in the background)."});
         s.add({.key = "file_associations",
@@ -229,7 +229,7 @@ const SettingsSchema& builtin_schema() {
                .description = "Show the Terminal section in the top menu bar. Commands remain available in the command palette.",
                .user_only = true,
         });
-        s.add({.key = "sidebar_width", .title = "Side bar width", .category = "appearance",
+        s.add({.key = "sidebar_width", .title = "Side bar width", .category = "menu",
                .default_value = 260,
                .description = "Initial width of the side bar in logical pixels (drag its edge to resize).",
                .min = 80,

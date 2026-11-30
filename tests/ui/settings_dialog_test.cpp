@@ -90,3 +90,68 @@ TEST_CASE(
     CHECK(*decoded->as_string() == path);
     CHECK_FALSE(setting_choice("Custom...").id.empty());
 }
+
+TEST_CASE("settings search: words match titles, keys and descriptions across categories") {
+    const config::Settings settings(config::builtin_schema());
+    const auto has = [](const auto& values, std::string_view key) {
+        return std::ranges::any_of(values, [&](const auto* spec) { return spec->key == key; });
+    };
+    CHECK(has(filter_settings(settings, "all", "TAB WIDTH", false), "tab_size"));
+    CHECK(has(filter_settings(settings, "all", "tab_size", false), "tab_size"));
+    CHECK(has(filter_settings(settings, "all", "automatically delay", false), "auto_save"));
+    CHECK_FALSE(has(filter_settings(settings, "editing", "font", false), "font_face"));
+    CHECK(filter_settings(settings, "all", "no-such-setting", false).empty());
+    CHECK(filter_settings(settings, "all", std::string(513, 'a'), false).empty());
+    CHECK(filter_settings(settings, "editing", " \t\n ", false).size() ==
+          filter_settings(settings, "editing", "", false).size());
+    config::SettingsSchema schema;
+    schema.add({.key = "example",
+                .title = "Размер шрифта",
+                .category = "appearance",
+                .default_value = 15});
+    const config::Settings localized(schema);
+    CHECK(filter_settings(localized, "all", "РАЗМЕР ШРИФТА", false).size() == 1);
+}
+
+TEST_CASE(
+    "modified settings: only user differences count, not project, language or explicit defaults") {
+    config::Settings settings(config::builtin_schema());
+    REQUIRE(settings.set_layer_text(config::Layer::kProject, R"({"tab_size":8,"word_wrap":true})",
+                                    "project"));
+    REQUIRE(settings.set_layer_text(config::Layer::kUser,
+                                    R"({"font_size":15,"[cpp]":{"tab_size":3}})", "user"));
+    CHECK(filter_settings(settings, "all", "", true).empty());
+    REQUIRE(settings.set(config::Layer::kUser, "tab_size", 2));
+    const auto changed = filter_settings(settings, "all", "", true);
+    REQUIRE(changed.size() == 1);
+    CHECK(changed.front()->key == "tab_size");
+    CHECK(filter_settings(settings, "appearance", "", true).empty());
+    REQUIRE(settings.set(config::Layer::kUser, "tab_size", 4));
+    CHECK(filter_settings(settings, "all", "", true).empty());
+}
+
+TEST_CASE("settings layout: search, categories, list and details fit resized and scaled dialogs") {
+    for (const float cell : {8.0F, 12.0F, 20.0F})
+        for (const float width : {280.0F, 640.0F, 1200.0F})
+            for (const float height : {240.0F, 400.0F, 800.0F}) {
+                const render::Rect bounds{20, 30, width, height};
+                const auto g = settings_dialog_layout(bounds, cell, cell * 2);
+                CAPTURE(cell);
+                CAPTURE(width);
+                CAPTURE(height);
+                for (const auto& rect :
+                     {g.sidebar, g.search, g.modified, g.heading, g.list, g.details, g.footer}) {
+                    CHECK(rect.x >= bounds.x);
+                    CHECK(rect.y >= bounds.y);
+                    CHECK(rect.right() <= bounds.right() + 0.01F);
+                    CHECK(rect.bottom() <= bounds.bottom() + 0.01F);
+                    CHECK(rect.w >= 0);
+                    CHECK(rect.h >= 0);
+                }
+                CHECK(g.sidebar.right() < g.list.x);
+                CHECK(g.search.right() < g.modified.x);
+                CHECK(g.heading.bottom() <= g.list.y + 0.01F);
+                CHECK(g.list.bottom() <= g.details.y + 0.01F);
+                CHECK(g.details.bottom() <= g.footer.y + 0.01F);
+            }
+}

@@ -191,6 +191,12 @@ void EditorApp::register_preference_commands() {
     add_command("settings.previous", [this] {
         if (settings_dialog_->visible()) settings_dialog_->move_setting(-1);
     });
+    add_command("settings.search", [this] {
+        if (settings_dialog_->visible()) settings_dialog_->focus_search();
+    });
+    add_command("settings.modified", [this] {
+        if (settings_dialog_->visible()) settings_dialog_->toggle_modified();
+    });
     add_command("settings.open_choices", [this] {
         if (settings_dialog_->visible()) settings_dialog_->open_choices();
     });
@@ -249,7 +255,7 @@ void EditorApp::register_overlay_commands() {
         if (quick_->is_open()) (void)quick_->complete();
     });
     add_command("overlay.cancel", [this] {
-        if (settings_dialog_->visible() && settings_dialog_->cancel_choices()) return;
+        if (settings_dialog_->visible() && settings_dialog_->cancel()) return;
         close_overlay(plugin_depth_ == 0);
     });
     add_command("menu.next", [this] { step_menu(1); });

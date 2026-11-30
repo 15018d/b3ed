@@ -114,6 +114,8 @@
     X(OpenSettings, "app.open_settings", "Preferences: Settings")                                  \
     X(OpenSettingsFile, "app.open_settings_file", "Preferences: Edit Settings File")                \
     X(SettingsNext, "settings.next", "Next Setting")                                               \
+    X(SettingsSearch, "settings.search", "Search Settings")                                       \
+    X(SettingsModified, "settings.modified", "Show Modified Settings")                            \
     X(SettingsOpenChoices, "settings.open_choices", "Choose Setting Value")                         \
     X(SettingsPrevious, "settings.previous", "Previous Setting")                                   \
     X(SettingsNextCategory, "settings.next_category", "Next Settings Category")                    \

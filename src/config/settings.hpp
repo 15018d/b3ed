@@ -81,6 +81,11 @@ const SettingsSchema& builtin_schema();
 enum class Layer : std::uint8_t { kUser, kProject, kCommandLine };
 inline constexpr std::size_t kLayerCount = 3;
 
+struct SettingOrigin {
+    std::optional<Layer> layer;  // nullopt — встроенное значение
+    bool language = false;
+};
+
 // Снимок слоёв: сначала общие, затем языковые; значения разделяются через COW.
 using SettingLayers = std::array<json::Value, kLayerCount * 2>;
 
@@ -108,6 +113,8 @@ public:
     // language (id) — с учётом секций "[language]" (для настроек per_language).
     // Незарегистрированный ключ — ошибка программиста (assert), возвращается null.
     const json::Value& get(std::string_view key, std::string_view language = {}) const;
+    // Источник того же разрешённого значения; языковые секции важнее общих слоёв.
+    SettingOrigin origin(std::string_view key, std::string_view language = {}) const;
     // Значение пользовательских предпочтений без проектных и языковых переопределений.
     const json::Value& user_value(std::string_view key) const;
     SettingLayers layer_values(std::string_view key, std::string_view language = {}) const;
@@ -127,6 +134,11 @@ public:
     const SettingsSchema& schema() const noexcept { return *schema_; }
 
 private:
+    struct ResolvedValue {
+        const json::Value* value = nullptr;
+        SettingOrigin origin;
+    };
+    ResolvedValue resolve(std::string_view key, std::string_view language) const;
     struct LayerValues {
         json::Object values;
         std::vector<std::pair<std::string, json::Object>> languages;  // id языка → его секция

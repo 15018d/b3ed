@@ -346,3 +346,29 @@ TEST_CASE("settings: icon theme overrides remain user-only") {
     CHECK(*settings.get("icon_theme_overrides").as_object()->find("file")->as_string() == "source");
     CHECK(has_diag(settings, R"("icon_theme_overrides" can only be set in your user settings.json)"));
 }
+
+TEST_CASE(
+    "settings: value origins follow language and layer precedence, including equal overrides") {
+    Settings settings(builtin_schema());
+    CHECK_FALSE(settings.origin("tab_size").layer);
+    CHECK_FALSE(settings.origin("tab_size", "cpp").language);
+    REQUIRE(
+        settings.set_layer_text(Layer::kUser, R"({"tab_size":2,"[cpp]":{"tab_size":3}})", "user"));
+    REQUIRE(settings.set_layer_text(Layer::kProject, R"({"tab_size":4})", "project"));
+    CHECK(settings.get_int("tab_size") == 4);
+    CHECK(settings.origin("tab_size").layer == Layer::kProject);
+    CHECK_FALSE(settings.origin("tab_size").language);
+    REQUIRE(settings.set(Layer::kCommandLine, "tab_size", 8));
+    CHECK(settings.origin("tab_size").layer == Layer::kCommandLine);
+    CHECK(settings.get_int("tab_size", "cpp") == 3);
+    CHECK(settings.origin("tab_size", "cpp").layer == Layer::kUser);
+    CHECK(settings.origin("tab_size", "cpp").language);
+    REQUIRE(settings.set_layer_text(Layer::kProject, R"({"[cpp]":{"tab_size":3}})", "project"));
+    CHECK(settings.get_int("tab_size", "cpp") == 3);
+    CHECK(settings.origin("tab_size", "cpp").layer == Layer::kProject);
+    CHECK(settings.origin("tab_size", "cpp").language);
+    settings.clear_layer(Layer::kProject);
+    CHECK(settings.origin("tab_size", "cpp").layer == Layer::kUser);
+    CHECK(settings.origin("font_size", "cpp").layer == std::nullopt);
+    CHECK_FALSE(settings.origin("font_size", "cpp").language);
+}

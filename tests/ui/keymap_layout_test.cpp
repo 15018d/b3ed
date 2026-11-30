@@ -350,10 +350,16 @@ TEST_CASE("keymap: settings dialog owns navigation, apply and close shortcuts") 
     state.add("terminal_has_focus", [] { return json::Value(false); });
     Keymap keymap = default_keymap(&reg);
     for (const auto& [chord, command] : std::vector<std::pair<std::string, std::string>>{
-             {"tab", "settings.next"}, {"shift+tab", "settings.previous"},
-             {"ctrl+tab", "settings.next_category"}, {"ctrl+shift+tab", "settings.previous_category"},
-             {"ctrl+s", "overlay.accept"}, {"ctrl+w", "overlay.cancel"},
-             {"enter", "overlay.accept"}, {"escape", "overlay.cancel"}}) {
+             {"tab", "settings.next"},
+             {"shift+tab", "settings.previous"},
+             {"ctrl+f", "settings.search"},
+             {"alt+down", "settings.open_choices"},
+             {"ctrl+tab", "settings.next_category"},
+             {"ctrl+shift+tab", "settings.previous_category"},
+             {"ctrl+s", "overlay.accept"},
+             {"ctrl+w", "overlay.cancel"},
+             {"enter", "overlay.accept"},
+             {"escape", "overlay.cancel"}}) {
         const auto match = keymap.feed(key(chord), &state);
         REQUIRE(match.binding);
         CHECK(match.binding->command == command);

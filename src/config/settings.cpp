@@ -335,20 +335,31 @@ Status Settings::load_file(Layer layer, const std::filesystem::path& path) {
     return set_layer_text(layer, *text, fs::to_utf8(path));
 }
 
-const json::Value& Settings::get(std::string_view key, std::string_view language) const {
+Settings::ResolvedValue Settings::resolve(std::string_view key, std::string_view language) const {
     const SettingSpec* spec = schema_->find(key);
     B3ED_ASSERT_MSG(spec != nullptr, "reading an unregistered setting");
     if (!language.empty() && spec && spec->per_language) {
-        for (const LayerValues& layer : std::views::reverse(layers_)) {
+        for (std::size_t i = layers_.size(); i > 0; --i) {
+            const auto& layer = layers_[i - 1];
             const auto it = std::ranges::find(layer.languages, language, &decltype(layer.languages)::value_type::first);
             if (it == layer.languages.end()) continue;
-            if (const json::Value* v = it->second.find(key)) return *v;
+            if (const json::Value* v = it->second.find(key))
+                return {v, {static_cast<Layer>(i - 1), true}};
         }
     }
-    for (const LayerValues& layer : std::views::reverse(layers_))
-        if (const json::Value* v = layer.values.find(key)) return *v;
+    for (std::size_t i = layers_.size(); i > 0; --i)
+        if (const json::Value* v = layers_[i - 1].values.find(key))
+            return {v, {static_cast<Layer>(i - 1), false}};
     static const json::Value null;
-    return spec ? spec->default_value : null;
+    return {spec ? &spec->default_value : &null, {std::nullopt, false}};
+}
+
+const json::Value& Settings::get(std::string_view key, std::string_view language) const {
+    return *resolve(key, language).value;
+}
+
+SettingOrigin Settings::origin(std::string_view key, std::string_view language) const {
+    return resolve(key, language).origin;
 }
 
 SettingLayers Settings::layer_values(std::string_view key, std::string_view language) const {
