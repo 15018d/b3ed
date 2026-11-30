@@ -59,8 +59,16 @@ void EditorApp::attach_session(const std::filesystem::path& state,
 // Открыли другую папку (или закрыли папку): текущее уходит в свою сессию (с несохранённым —
 // hot exit), окно восстанавливает сессию новой папки, как его оставили.
 void EditorApp::switch_session(const std::optional<std::filesystem::path>& folder) {
+    if (wait_for_session_restore([this, folder] { switch_session(folder); })) return;
+    if (!session_) {
+        if (folder)
+            set_project(*folder);
+        else
+            clear_project();
+        return;
+    }
     const auto state = fs::state_dir();
-    if (!state || !session_) return;
+    if (!state) return;
     const bool hot = settings_->get_bool("hot_exit");
     save_before_leaving();
     std::vector<Buffer*> saving_buffers;
@@ -127,14 +135,17 @@ Session EditorApp::capture_session() const {
     if (panel.visible()) {
         const auto query = panel.query();
         const FindSession::HistoryDraft draft{
-            query, panel.text(ui::FindPanel::Field::kReplace),
+            query,
+            panel.text(ui::FindPanel::Field::kReplace),
             panel.text(ui::FindPanel::Field::kWhere),
         };
         // Последний ввод сохраняется одним снимком, без накопления промежуточных префиксов.
         if (!query.pattern.empty() && find_.cleared_history != draft) {
             s.search_history.queries.remember(query);
-            if (panel.mode() == ui::FindMode::kReplace) s.search_history.replacements.remember(draft.replacement);
-            if (panel.mode() == ui::FindMode::kFindInFiles) s.search_history.locations.remember(draft.where);
+            if (panel.mode() == ui::FindMode::kReplace)
+                s.search_history.replacements.remember(draft.replacement);
+            if (panel.mode() == ui::FindMode::kFindInFiles)
+                s.search_history.locations.remember(draft.where);
         }
     }
     if (remember && project_) s.folder = project_->root_path();
@@ -176,11 +187,13 @@ Session EditorApp::capture_session() const {
             if (v == g->active()) sg.active = sg.views.size();
             const ui::EditorController& c = v->controller();
             const SelectionSet& sels = c.selections();
-            sg.views.push_back({.buffer = it->second,
-                                .selections = {sels.begin(), sels.end()},
-                                .primary = sels.primary_index(),
-                                .scroll_row = c.scroll_y() / measurer_.line_height(),
-                                .scroll_column = c.scroll_x() / measurer_.cell_width()});
+            sg.views.push_back({
+                .buffer = it->second,
+                .selections = {sels.begin(), sels.end()},
+                .primary = sels.primary_index(),
+                .scroll_row = c.scroll_y() / measurer_.line_height(),
+                .scroll_column = c.scroll_x() / measurer_.cell_width(),
+            });
         }
         if (g == group_) s.active_group = gi;
         s.groups.push_back(std::move(sg));
@@ -194,33 +207,142 @@ Session EditorApp::capture_session() const {
 void EditorApp::restore_session() {
     find_.history = {};
     find_.cleared_history.reset();
-    find_.scope_changed = {}; find_.scope_buffer = 0; find_.scope = {}; find_.seed = {};
+    find_.scope_changed = {};
+    find_.scope_buffer = 0;
+    find_.scope = {};
+    find_.seed = {};
     layout_->find_panel().set_in_selection(false);
-    std::vector<std::string> warnings;
-    auto loaded = session_->load(warnings);
-    for (const auto& w : warnings) B3ED_WARN("{}", w);
-    if (!loaded) {
-        report_problem(std::format("Session not restored: {}", loaded.error().message));
-        return;
-    }
-    if (!*loaded) return;
-    const Session& s = **loaded;
-    find_.history = s.search_history;
-    if (s.folder) {
-        std::error_code ec;
-        if (std::filesystem::is_directory(*s.folder, ec)) set_project(*s.folder);
-    }
-    if (s.sidebar_width > 0)
-        layout_->set_sidebar_width(static_cast<float>(s.sidebar_width) * window_->display_scale());
-    layout_->set_sidebar_visible(s.sidebar_visible);
+    session_closed_while_loading_.clear();
+    session_restore_guard_ = {};
+    session_restore_guard_.guard = navigation_point();
+    if (auto* buffer = active_buffer())
+        session_restore_guard_.source_version = buffer->document().version();
+    const auto state = fs::state_dir();
+    if (!state) return;
+    session_restorer_ = std::make_unique<SessionRestorer>(session_dir(*state, session_folder_),
+                                                          [p = platform_] { p->wake(); });
+    set_status("Restoring session…", false);
+}
 
-    std::vector<std::string> changed;
+bool EditorApp::wait_for_session_restore(std::function<void()> action) {
+    if (!session_restorer_) return false;
+    session_restore_action_ = std::move(action);
+    set_status("Waiting for session recovery…", false);
+    return true;
+}
+
+void EditorApp::poll_session_restore() {
+    if (!session_restorer_ || !session_restorer_->ready()) return;
+    auto result = session_restorer_->take();
+    if (!result) return;
+    const bool merge =
+        !navigation_current(session_restore_guard_) || !session_closed_while_loading_.empty();
+    std::vector<bool> follow;
+    follow.reserve(opening_.size());
+    for (const auto& opening : opening_) follow.push_back(navigation_current(opening.guard));
+    session_restorer_.reset();
+    if (!*result) {
+        session_.reset();
+        session_due_.reset();
+        report_problem("Session not restored: " + result->error().message +
+                       "; session saving disabled to preserve recovery files");
+    } else {
+        apply_session_restore(std::move(**result), merge);
+    }
+    if (merge && initial_files_pending_) {
+        initial_files_cancelled_ = true;
+        std::erase_if(opening_, [](const auto& request) {
+            if (!request.initial) return false;
+            if (request.ticket) request.ticket->cancel();
+            return true;
+        });
+    }
+    if (!merge) {
+        NavigationRequest guard;
+        guard.guard = navigation_point();
+        if (auto* buffer = active_buffer()) guard.source_version = buffer->document().version();
+        for (std::size_t i = 0; i < opening_.size(); ++i)
+            if (follow[i]) opening_[i].guard = guard;
+    }
+    if (const auto action = std::exchange(session_restore_action_, {})) action();
+    touch_session();
+    force_redraw_ = true;
+}
+
+void EditorApp::apply_session_restore(RestoredSession restored, bool merge) {
+    for (const auto& warning : restored.warnings) B3ED_WARN("{}", warning);
+    if (!restored.session) return;
+    const Session& s = *restored.session;
+    auto& changed = restored.changed;
+    auto& warnings = restored.warnings;
+    if (!merge) {
+        find_.history = s.search_history;
+        if (s.folder) {
+            std::error_code ec;
+            if (std::filesystem::is_directory(*s.folder, ec)) set_project(*s.folder);
+        }
+        if (s.sidebar_width > 0)
+            layout_->set_sidebar_width(static_cast<float>(s.sidebar_width) *
+                                       window_->display_scale());
+        layout_->set_sidebar_visible(s.sidebar_visible);
+    }
     std::vector<Buffer*> buffers;
-    buffers.reserve(s.buffers.size());
-    for (const SessionBuffer& sb : s.buffers)
-        buffers.push_back(restore_buffer(sb, changed, warnings));
+    buffers.reserve(restored.buffers.size());
+    for (std::size_t i = 0; i < restored.buffers.size(); ++i)
+        buffers.push_back(
+            adopt_session_buffer(std::move(restored.buffers[i]), s.buffers[i], warnings));
+    syntax_wait_ = false;
+    if (merge) {
+        for (auto* buffer : buffers)
+            if (buffer && views_of(*buffer).empty())
+                open_view(*buffer, group_->editors().size(), false);
+    } else {
+        restore_session_layout(s, buffers);
+    }
+    syntax_wait_ = true;
+    for (auto* buffer : buffers)
+        if (buffer) check_external_change(*buffer);
+    B3ED_DEBUG("session restored: buffers={} merge={}", restored.buffers.size(), merge);
+    if (!changed.empty()) {
+        set_status(
+            std::format(
+                "{} changed on disk since the last session. Unsaved changes kept: {} reloads it "
+                "(undo restores), {} overwrites it",
+                changed.size() == 1 ? changed.front() : std::format("{} files", changed.size()),
+                key_hint("app.revert_file"), key_hint("app.save")),
+            true);
+    } else if (!warnings.empty()) {
+        report_problem(warnings.front() + (warnings.size() > 1
+                                               ? std::format(" (+{} more)", warnings.size() - 1)
+                                               : ""));
+    }
+}
 
-    syntax_wait_ = false;  // подсветку ждём только у видимых вкладок (ниже)
+Buffer* EditorApp::adopt_session_buffer(std::unique_ptr<Buffer> loaded, const SessionBuffer& saved,
+                                        std::vector<std::string>& warnings) {
+    if (!loaded) return nullptr;
+    const bool closed =
+        loaded->path() && std::ranges::any_of(session_closed_while_loading_, [&](const auto& path) {
+            return same_file(path, *loaded->path());
+        });
+    Buffer* existing = loaded->path() ? workspace_.find(*loaded->path()) : nullptr;
+    Buffer* buffer = nullptr;
+    if (existing || closed) {
+        if (!saved.unsaved) return closed ? nullptr : existing;
+        const auto name = "Recovered " + loaded->name();
+        buffer = &workspace_.add_recovered(std::move(loaded), name);
+        warnings.push_back("Recovered changes kept in a separate tab: " + name);
+    } else if (!loaded->path()) {
+        const auto name = saved.path ? loaded->name() : std::string{};
+        buffer = &workspace_.add_recovered(std::move(loaded), name);
+    } else {
+        buffer = &workspace_.add(std::move(loaded));
+    }
+    if (!saved.syntax.empty()) syntax_override_[buffer->id()] = saved.syntax;
+    return buffer;
+}
+
+void EditorApp::restore_session_layout(const Session& s, std::span<Buffer* const> buffers) {
     const std::vector<ui::EditorGroup*> groups = split_->set_shape(to_split_shape(s.layout));
     for (std::size_t gi = 0; gi < groups.size() && gi < s.groups.size(); ++gi) {
         group_ = groups[gi];
@@ -243,13 +365,6 @@ void EditorApp::restore_session() {
         }
         if (active) groups[gi]->activate(*active);
     }
-    syntax_wait_ = true;
-    for (const ui::EditorGroup* g : groups) {
-        if (const Buffer* b = buffer_of(g->active())) {
-            if (const auto it = highlighters_.find(b->id()); it != highlighters_.end())
-                (void)it->second->wait_ready(std::chrono::milliseconds(30));
-        }
-    }
     // Группы, чьи файлы не открылись, закрываются (последняя остаётся).
     for (ui::EditorGroup* g : split_->groups())
         if (g->empty() && split_->groups().size() > 1) split_->remove(*g);
@@ -259,72 +374,7 @@ void EditorApp::restore_session() {
                  ? groups[s.active_group]
                  : now_groups.front();
     workspace_.set_closed(s.recently_closed);
-
-    if (!changed.empty()) {
-        set_status(
-            std::format(
-                "{} changed on disk since the last session. Unsaved changes kept: {} reloads it "
-                "(undo restores), {} overwrites it",
-                changed.size() == 1 ? changed.front() : std::format("{} files", changed.size()),
-                key_hint("app.revert_file"), key_hint("app.save")),
-            true);
-    } else if (!warnings.empty()) {
-        report_problem(warnings.front() + (warnings.size() > 1
-                                               ? std::format(" (+{} more)", warnings.size() - 1)
-                                               : ""));
-    }
-}
-
-// Буфер из сессии: файл — с диска, несохранённое — правкой поверх. nullptr — не открылся.
-Buffer* EditorApp::restore_buffer(const SessionBuffer& sb, std::vector<std::string>& changed,
-                                  std::vector<std::string>& warnings) {
-    Buffer* b = nullptr;
-    if (sb.path) {
-        std::error_code ec;
-        if (!sb.unsaved && !std::filesystem::exists(*sb.path, ec))
-            return nullptr;  // удалён — вкладку не воскрешаем
-        auto opened = workspace_.open(*sb.path);
-        if (!opened) {
-            warnings.push_back(opened.error().message);
-            return nullptr;
-        }
-        b = opened->buffer;
-    } else {
-        b = &workspace_.new_untitled();
-    }
-    if (!sb.syntax.empty()) syntax_override_[b->id()] = sb.syntax;
-    if (const auto& u = sb.unsaved) {
-        // Удаление между запусками тоже сохраняем. У нового именованного файла
-        // disk_mtime отсутствовал изначально: автосоздание для него остаётся доступным.
-        const bool missing = b->path() && (u->disk_missing || (u->disk_mtime && !b->disk_mtime()));
-        // Новые сессии замечают замену с сохранённым mtime; старые читаются как раньше.
-        const bool changed_on_disk = u->disk_revision
-            ? b->disk_revision().value_or("") != *u->disk_revision
-            : mtime_ticks(b->disk_mtime()) != u->disk_mtime;
-        auto revision = u->disk_revision;
-        // У старой конфликтной сессии исходная версия уже неизвестна. Метка,
-        // которую не выдаёт fs::file_revision, сохраняет необходимость явного
-        // решения и после миграции; текущее состояние диска не становится исходным.
-        if (!revision && changed_on_disk) revision = "legacy-conflict1";
-        if (const Status st =
-                b->restore_unsaved(u->text.text(), u->line_ending, u->encoding, u->bom, missing,
-                                   std::move(revision), u->disk_digest);
-            !st) {
-            warnings.push_back(std::format("{}: {}", b->name(), st.error().message));
-        } else if (b->path() && b->is_modified() &&
-                   (missing || changed_on_disk || b->changed_on_disk())) {
-            (void)b->changed_on_disk();
-            Buffer* target = b;
-            if (defer_disk_action(std::span(&target, 1), [this, id = b->id()] {
-                    if (auto* buffer = workspace_.find(id)) check_external_change(*buffer);
-                }))
-                return b;
-            // Файл изменили, пока редактор был закрыт: правки сохраняем, перезапись — только явно.
-            b->auto_save().on_disk_conflict();
-            changed.push_back(b->name());
-        }
-    }
-    return b;
+    host_->set_focus(group_->active());
 }
 
 void EditorApp::zoom(int dir) {

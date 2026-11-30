@@ -4,8 +4,9 @@
 #include "core/piece_tree.hpp"
 
 #include <algorithm>
-#include <ranges>
+#include <cerrno>
 #include <cstring>
+#include <ranges>
 #include <utility>
 #include <vector>
 
@@ -319,23 +320,34 @@ TextSnapshot::Chunk TextSnapshot::chunk_at(std::size_t offset) const noexcept {
 PieceTree::PieceTree() { storage_ = std::make_shared<Storage>(); }
 
 PieceTree::PieceTree(std::string_view initial) : PieceTree() {
-    if (!initial.empty()) build(storage_->append(initial), initial.size());
+    if (!initial.empty()) B3ED_VERIFY(build(storage_->append(initial), initial.size()));
 }
 
 PieceTree PieceTree::adopt(std::string&& text) {
+    return adopt(std::move(text), {}).value();
+}
+Result<PieceTree> PieceTree::adopt(std::string&& text, const std::function<bool()>& cancelled) {
+    if (cancelled && cancelled()) return Error{ECANCELED, "Indexing cancelled"};
     PieceTree t;
     const std::size_t size = text.size();
-    if (size > 0) t.build(t.storage_->adopt(std::move(text)), size);
+    if (size > 0) {
+        const auto status = t.build(t.storage_->adopt(std::move(text)), size, cancelled);
+        if (!status) return status.error();
+    }
     return t;
 }
 
-void PieceTree::build(const char* data, std::size_t size) {
+Status PieceTree::build(const char* data, std::size_t size,
+                        const std::function<bool()>& cancelled) {
     // Режем исходный текст на куски по kMaxPiece (ограничивает поиск '\n' в куске).
     for (std::size_t pos = 0; pos < size; pos += kMaxPiece) {
+        if (pos % 65536 == 0 && cancelled && cancelled())
+            return Error{ECANCELED, "Indexing cancelled"};
         const auto len = static_cast<uint32_t>(std::min(kMaxPiece, size - pos));
         const Piece p{data + pos, len, count_nl(data + pos, len)};
         root_ = merge(root_, make(p, next_priority(), nullptr, nullptr));
     }
+    return {};
 }
 
 uint32_t PieceTree::next_priority() noexcept {

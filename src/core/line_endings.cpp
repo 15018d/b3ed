@@ -3,6 +3,7 @@
 
 #include "core/line_endings.hpp"
 
+#include <cerrno>
 #include <cstring>
 
 namespace b3ed {
@@ -33,8 +34,17 @@ LineEnding LineEndingStats::dominant(LineEnding fallback) const noexcept {
 }
 
 LineEndingStats count_line_endings(std::string_view text) noexcept {
+    return count_line_endings(text, {}).value();
+}
+Result<LineEndingStats> count_line_endings(std::string_view text,
+                                           const std::function<bool()>& cancelled) {
+    std::size_t checkpoint = 0;
     LineEndingStats s;
     for (std::size_t i = 0; i < text.size(); ++i) {
+        if (i >= checkpoint) {
+            if (cancelled && cancelled()) return Error{ECANCELED, "Line ending scan cancelled"};
+            checkpoint = i + 65536;
+        }
         if (text[i] == '\n') {
             ++s.lf;
         } else if (text[i] == '\r') {
@@ -50,12 +60,22 @@ LineEndingStats count_line_endings(std::string_view text) noexcept {
 }
 
 LineEndingStats normalize_to_lf(std::string& text) {
-    const LineEndingStats s = count_line_endings(text);
+    return normalize_to_lf(text, {}).value();
+}
+Result<LineEndingStats> normalize_to_lf(std::string& text, const std::function<bool()>& cancelled) {
+    const auto scanned = count_line_endings(text, cancelled);
+    if (!scanned) return scanned.error();
+    const LineEndingStats s = *scanned;
     if (s.crlf == 0 && s.cr == 0) return s;  // частый случай — ничего не трогаем
 
     // Сжатие на месте: результат никогда не длиннее исходника.
     std::size_t w = 0;
+    std::size_t checkpoint = 0;
     for (std::size_t r = 0; r < text.size(); ++r) {
+        if (r >= checkpoint) {
+            if (cancelled && cancelled()) return Error{ECANCELED, "Normalization cancelled"};
+            checkpoint = r + 65536;
+        }
         if (text[r] == '\r') {
             text[w++] = '\n';
             if (r + 1 < text.size() && text[r + 1] == '\n') ++r;

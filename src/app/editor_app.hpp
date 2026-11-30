@@ -81,6 +81,7 @@
 #include "workspace/project_search.hpp"
 #include "workspace/project_tree.hpp"
 #include "workspace/session.hpp"
+#include "workspace/session_restorer.hpp"
 #include "workspace/workspace.hpp"
 
 namespace b3ed::plugins { struct Effects; }
@@ -128,13 +129,6 @@ inline ui::SplitShape to_split_shape(const SessionLayout& layout) {
     for (const double w : layout.weights) out.weights.push_back(static_cast<float>(w));
     for (const SessionLayout& c : layout.children) out.children.push_back(to_split_shape(c));
     return out;
-}
-
-// Время изменения файла — числом для session.json (сравнивается только с самим собой).
-inline std::optional<std::int64_t> mtime_ticks(
-    const std::optional<std::filesystem::file_time_type>& t) {
-    if (!t) return std::nullopt;
-    return static_cast<std::int64_t>(t->time_since_epoch().count());
 }
 
 // Буфер обмена ОС для редакторов.
@@ -200,7 +194,8 @@ private:
     ui::EditorController* active_editor();
     Buffer* active_buffer() const;
     std::vector<ui::EditorWidget*> views_of(const Buffer& b) const;
-    ui::EditorWidget& open_view(Buffer& b, std::optional<std::size_t> index = std::nullopt);
+    ui::EditorWidget& open_view(Buffer& b, std::optional<std::size_t> index = std::nullopt,
+                                bool activate_now = true);
     void on_saved(const std::filesystem::path& path);
     void open_file(const std::filesystem::path& path);
     void poll_reads();
@@ -498,8 +493,12 @@ private:
     void touch_session();
     Session capture_session() const;
     void restore_session();
-    Buffer* restore_buffer(const SessionBuffer& sb, std::vector<std::string>& changed,
-                           std::vector<std::string>& warnings);
+    void poll_session_restore();
+    void apply_session_restore(RestoredSession restored, bool merge);
+    Buffer* adopt_session_buffer(std::unique_ptr<Buffer> loaded, const SessionBuffer& saved,
+                                 std::vector<std::string>& warnings);
+    void restore_session_layout(const Session& saved, std::span<Buffer* const> buffers);
+    bool wait_for_session_restore(std::function<void()> action);
     void zoom(int dir);
     void reload_font();
     void set_status(std::string text, bool error);
@@ -701,6 +700,7 @@ private:
         std::filesystem::path path;
         NavigationRequest guard;
         std::shared_ptr<FileReader::Ticket> ticket;
+        bool initial = false;
     };
     struct ReadingBuffer {
         std::filesystem::path path;
@@ -997,6 +997,10 @@ private:
     // ---- сессия (nullptr — без неё: --no-session или её ведёт другое окно)
     std::optional<fs::FileLock> session_lock_;  // переживает писателя
     std::unique_ptr<SessionWriter> session_;
+    std::unique_ptr<SessionRestorer> session_restorer_;
+    NavigationRequest session_restore_guard_;
+    std::vector<std::filesystem::path> session_closed_while_loading_;
+    std::function<void()> session_restore_action_;
     std::string session_instance_;                         // префикс ключей несохранённых текстов
     std::optional<std::filesystem::path> session_folder_;  // чья сессия (nullopt — окна без папки)
     std::optional<Clock::time_point> session_due_;         // когда записать в фоне

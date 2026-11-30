@@ -26,13 +26,20 @@ EditorGroup::EditorGroup(FontMeasurer& measurer)
     };
 }
 
-EditorWidget& EditorGroup::add(std::unique_ptr<EditorWidget> editor, std::optional<std::size_t> index) {
+EditorWidget& EditorGroup::add(std::unique_ptr<EditorWidget> editor,
+                               std::optional<std::size_t> index, bool activate_now) {
     EditorWidget* raw = add_child(std::move(editor));
     std::size_t at = active() ? index_of(*active()).value_or(order_.size() - 1) + 1 : order_.size();
     if (index) at = std::min(*index, order_.size());
     order_.insert(order_.begin() + static_cast<std::ptrdiff_t>(at), raw);
     mru_.push_back(raw);  // activate переставит в начало
-    activate(*raw);
+    if (activate_now) {
+        activate(*raw);
+    } else {
+        raw->set_visible(active() == raw);
+        refresh_tabs();
+        layout();
+    }
     return *raw;
 }
 
@@ -90,7 +97,9 @@ std::optional<std::size_t> EditorGroup::index_of(const EditorWidget& editor) con
 void EditorGroup::refresh_tabs() {
     std::vector<TabInfo> infos;
     infos.reserve(order_.size());
-    for (const EditorWidget* e : order_) infos.push_back(provider_ ? provider_(*e) : TabInfo{.title = "untitled", .detail = {}, .modified = false});
+    for (const EditorWidget* e : order_)
+        infos.push_back(provider_ ? provider_(*e)
+                                  : TabInfo{.title = "untitled", .detail = {}, .modified = false});
     tabs_->set_tabs(std::move(infos), active() ? index_of(*active()).value_or(0) : 0);
 }
 
@@ -107,7 +116,8 @@ void EditorGroup::show_active() {
 
 void EditorGroup::layout() {
     const render::Rect& b = bounds();
-    const float th = order_.empty() ? 0 : tabs_->preferred_height();  // пустая группа — без полосы вкладок
+    const float th =
+        order_.empty() ? 0 : tabs_->preferred_height();  // пустая группа — без полосы вкладок
     tabs_->set_visible(!order_.empty());
     tabs_->set_bounds({b.x, b.y, b.w, th});
     if (EditorWidget* a = active()) a->set_bounds({b.x, b.y + th, b.w, std::max(0.0F, b.h - th)});
@@ -119,10 +129,12 @@ void EditorGroup::paint(PaintContext& ctx) {
         ctx.renderer.fill_rect(b, ctx.theme.background);
         const render::Font& font = measurer_->font();
         const float lh = std::round(measurer_->line_height() * 1.6F);
-        float y = b.y + std::round((b.h - (lh * static_cast<float>(empty_hint_.size()))) / 2) + font.metrics().ascent;
+        float y = b.y + std::round((b.h - (lh * static_cast<float>(empty_hint_.size()))) / 2) +
+                  font.metrics().ascent;
         for (const std::string& line : empty_hint_) {
             const float w = measurer_->layout(line).width;
-            measurer_->draw_text(ctx.glyphs, line, b.x + std::round((b.w - w) / 2), y, ctx.theme.dim_text);
+            measurer_->draw_text(ctx.glyphs, line, b.x + std::round((b.w - w) / 2), y,
+                                 ctx.theme.dim_text);
             y += lh;
         }
         return;

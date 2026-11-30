@@ -30,6 +30,7 @@ public:
     // Новый безымянный буфер (номер — наименьший свободный).
     Buffer& new_untitled(std::string_view text = {});
     Buffer& add(std::unique_ptr<Buffer> buffer);
+    Buffer& add_recovered(std::unique_ptr<Buffer> buffer, std::string name = {});
     void set_file_verifier(std::shared_ptr<FileVerifier> verifier);
     const std::shared_ptr<FileVerifier>& file_verifier() const noexcept { return verifier_; }
 

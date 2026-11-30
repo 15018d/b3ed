@@ -4,6 +4,7 @@ add_executable(b3ed_tests
   config/settings_file_test.cpp
   config/settings_test.cpp
   core/document_test.cpp
+  core/load_cancellation_test.cpp
   core/auto_pairs_test.cpp
   core/editing_test.cpp
   core/encoding_test.cpp
@@ -68,6 +69,7 @@ add_executable(b3ed_tests
   workspace/project_search_test.cpp
   workspace/project_tree_test.cpp
   workspace/session_test.cpp
+  workspace/session_restorer_test.cpp
   workspace/document_search_test.cpp
   workspace/document_file_test.cpp
   workspace/file_ops_test.cpp

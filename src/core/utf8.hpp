@@ -7,8 +7,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
+
+#include "core/result.hpp"
 
 namespace b3ed::utf8 {
 
@@ -31,6 +34,7 @@ std::size_t encode(char32_t cp, char out[4]) noexcept;
 void append(std::string& s, char32_t cp);
 
 bool is_valid(std::string_view s) noexcept;
+Result<bool> is_valid(std::string_view s, const std::function<bool()>& cancelled);
 
 // Количество кодовых точек.
 std::size_t length(std::string_view s) noexcept;

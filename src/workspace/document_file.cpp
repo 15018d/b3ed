@@ -19,9 +19,15 @@ Result<LoadedDocument> load_document(const std::filesystem::path& path, LineEndi
     if (!file) return file.error();
     if (cancelled && cancelled()) return Error{ECANCELED, "Loading cancelled"};
     LoadInfo info;
-    Document doc = Document::from_bytes(std::move(file->bytes), &info, fallback);
+    auto doc = Document::from_bytes(std::move(file->bytes), &info, fallback, cancelled);
+    if (!doc) return doc.error();
     if (cancelled && cancelled()) return Error{ECANCELED, "Loading cancelled"};
-    return LoadedDocument{std::move(doc), info, std::move(file->digest), std::move(file->revision)};
+    return LoadedDocument{
+        std::move(*doc),
+        info,
+        std::move(file->digest),
+        std::move(file->revision),
+    };
 }
 
 SavedDocument save_document_snapshot(const DocumentSnapshot& snapshot,

@@ -80,11 +80,12 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
         }
     }
     for (auto& pending : opening_) {
+        pending.initial = true;
         pending.guard.guard = navigation_point();
         if (auto* buffer = active_buffer())
             pending.guard.source_version = buffer->document().version();
     }
-    initial_files_pending_ = !opening_.empty();
+    initial_files_pending_ = !opening_.empty() || session_restorer_;
     if (workspace_.buffers().empty() && !project_ && !initial_files_pending_)
         open_view(workspace_.new_untitled(kWelcome));
     if (ui::EditorWidget* e = group_->active())
@@ -266,6 +267,7 @@ void EditorApp::run_exec(std::string_view spec) {
 
 // После пачки событий: отложенные действия, автосохранение, вкладки, дерево, заголовок, IME.
 void EditorApp::after_events() {
+    poll_session_restore();
     poll_saves();
     poll_reads();
     process_file_changes();
@@ -358,7 +360,7 @@ std::optional<std::chrono::milliseconds> EditorApp::next_timeout() const {
         if (t && (!at || *t < *at)) at = t;
     };
     earliest(workspace_.next_auto_save());
-    earliest(session_due_);
+    if (!session_restorer_) earliest(session_due_);
     earliest(git_diff_due_);
     if (!status_.empty() && !confirm_) earliest(status_time_ + (status_error_ ? kErrorStatusTtl : kStatusTtl));
     earliest(git_blame_due_);
@@ -374,7 +376,7 @@ void EditorApp::on_timers() {
     host_->tick(now);
     for (const auto& b : workspace_.buffers())
         if (b->auto_save().due(now)) auto_save_buffer(*b);
-    if (session_due_ && now >= *session_due_) {
+    if (session_due_ && !session_restorer_ && now >= *session_due_) {
         session_due_.reset();
         session_->submit(capture_session());
     }
@@ -394,6 +396,7 @@ bool EditorApp::needs_redraw() const {
 }
 
 void EditorApp::request_quit() {
+    if (wait_for_session_restore([this] { request_quit(); })) return;
     cancel_reads();
     std::vector<Buffer*> all;
     for (const auto& b : workspace_.buffers()) all.push_back(b.get());

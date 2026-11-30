@@ -56,6 +56,14 @@ Buffer& Workspace::add(std::unique_ptr<Buffer> buffer) {
     buffers_.push_back(std::move(buffer));
     return *buffers_.back();
 }
+Buffer& Workspace::add_recovered(std::unique_ptr<Buffer> buffer, std::string name) {
+    int number = 1;
+    while (std::ranges::any_of(buffers_,
+                               [&](const auto& b) { return b->untitled_number() == number; }))
+        ++number;
+    buffer->recover_as_untitled(number, std::move(name));
+    return add(std::move(buffer));
+}
 void Workspace::set_file_verifier(std::shared_ptr<FileVerifier> verifier) {
     verifier_ = std::move(verifier);
     for (const auto& buffer : buffers_) buffer->set_file_verifier(verifier_);

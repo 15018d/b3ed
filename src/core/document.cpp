@@ -3,6 +3,7 @@
 
 #include "core/document.hpp"
 
+#include <cerrno>
 #include <format>
 #include <ranges>
 #include <utility>
@@ -31,37 +32,43 @@ Document Document::from_text(std::string_view text, LineEnding fallback) {
 }
 
 Document Document::from_bytes(std::string&& bytes, LoadInfo* info, LineEnding fallback) {
+    return from_bytes(std::move(bytes), info, fallback, {}).value();
+}
+
+Result<Document> Document::from_bytes(std::string&& bytes, LoadInfo* info, LineEnding fallback,
+                                      const std::function<bool()>& cancelled) {
+    const auto stopped = [&] { return cancelled && cancelled(); };
+    if (stopped()) return Error{ECANCELED, "Decoding cancelled"};
     LoadInfo li;
-    const DetectedEncoding det = detect_encoding(bytes);
+    const auto det = detect_encoding(bytes);
     li.encoding = det.encoding;
     li.bom = det.bom;
-
     std::string text;
     if (det.encoding == Encoding::Utf8) {
         if (det.bom) bytes.erase(0, bom_bytes(Encoding::Utf8).size());
         text = std::move(bytes);
         li.binary = looks_binary(text);
-        li.invalid_utf8 = !utf8::is_valid(text);
+        const auto valid = utf8::is_valid(text, cancelled);
+        if (!valid) return valid.error();
+        li.invalid_utf8 = !*valid;
     } else {
-        DecodeResult r =
-            decode_to_utf8(std::string_view(bytes).substr(bom_bytes(det.encoding).size()), det.encoding);
-        std::string().swap(bytes);  // освобождаем исходный буфер как можно раньше
-        text = std::move(r.utf8);
-        li.lossy = r.lossy;
+        auto decoded =
+            decode_to_utf8(std::string_view(bytes).substr(bom_bytes(det.encoding).size()),
+                           det.encoding, cancelled);
+        if (!decoded) return decoded.error();
+        std::string().swap(bytes);
+        text = std::move(decoded->utf8);
+        li.lossy = decoded->lossy;
     }
-
-    LineEnding eol = fallback;
-    if (li.binary) {
-        // Бинарные данные не нормализуем: иначе сохранение испортило бы байты '\r'.
-        li.line_endings = count_line_endings(text);
-        eol = LineEnding::LF;
-    } else {
-        li.line_endings = normalize_to_lf(text);
-        eol = li.line_endings.dominant(fallback);
-    }
-
+    auto stats = li.binary ? count_line_endings(text, cancelled) : normalize_to_lf(text, cancelled);
+    if (!stats) return stats.error();
+    li.line_endings = *stats;
+    const auto eol = li.binary ? LineEnding::LF : stats->dominant(fallback);
+    auto tree = PieceTree::adopt(std::move(text), cancelled);
+    if (!tree) return tree.error();
+    if (stopped()) return Error{ECANCELED, "Decoding cancelled"};
     if (info) *info = li;
-    return Document(PieceTree::adopt(std::move(text)), eol, det.encoding, det.bom);
+    return Document(std::move(*tree), eol, det.encoding, det.bom);
 }
 
 // ------------------------------------------------------------------- правки

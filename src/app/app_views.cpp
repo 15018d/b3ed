@@ -330,7 +330,8 @@ std::vector<ui::EditorWidget*> EditorApp::views_of(const Buffer& b) const {
 }
 
 // Новый вид буфера — вкладкой в активной группе (index — место; по умолчанию справа от активной).
-ui::EditorWidget& EditorApp::open_view(Buffer& b, std::optional<std::size_t> index) {
+ui::EditorWidget& EditorApp::open_view(Buffer& b, std::optional<std::size_t> index,
+                                       bool activate_now) {
     const bool first_view = !saved_connections_.contains(b.id());
     if (!saved_connections_.contains(b.id()))
         saved_connections_[b.id()] =
@@ -373,7 +374,7 @@ ui::EditorWidget& EditorApp::open_view(Buffer& b, std::optional<std::size_t> ind
         plugin_changed_connections_[b.id()] = b.document().on_change().connect(
             [this, id = b.id()](const DocumentChange& change) { plugin_document_changed(id, change); });
     buffer_of_[view] = &b;  // до add: группа сразу спросит заголовок вкладки
-    group_->add(std::move(editor), index);
+    group_->add(std::move(editor), index, activate_now);
     attach_syntax(b);
     git_track(b);
     git_apply_changes(b);  // новый вид того же файла — сразу с отметками
@@ -464,6 +465,8 @@ void EditorApp::close_view(ui::EditorWidget& view, bool force) {
             return;
         if (!discard) return;
     }
+    if (last_view && session_restorer_ && b->path())
+        session_closed_while_loading_.push_back(*b->path());
     if (last_view) {
         cancel_reload(b->id());
         plugin_event("document_closed", b);

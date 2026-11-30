@@ -3,6 +3,7 @@
 
 #include "core/utf8.hpp"
 
+#include <cerrno>
 #include <cstring>
 
 namespace b3ed::utf8 {
@@ -67,7 +68,16 @@ void append(std::string& s, char32_t cp) {
 }
 
 bool is_valid(std::string_view s) noexcept {
+    return is_valid(s, {}).value();
+}
+
+Result<bool> is_valid(std::string_view s, const std::function<bool()>& cancelled) {
+    std::size_t checkpoint = 0;
     for (std::size_t i = 0; i < s.size();) {
+        if (i >= checkpoint) {
+            if (cancelled && cancelled()) return Error{ECANCELED, "Validation cancelled"};
+            checkpoint = i + 65536;
+        }
         // Быстрый путь: 8 байт ASCII за раз (исходный код почти целиком ASCII).
         if (i + 8 <= s.size()) {
             std::uint64_t word = 0;

@@ -4,6 +4,7 @@
 #include "core/encoding.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstring>
 
 #include "core/utf8.hpp"
@@ -84,6 +85,12 @@ bool looks_binary(std::string_view bytes) noexcept {
 }
 
 DecodeResult decode_to_utf8(std::string_view bytes, Encoding from) {
+    return decode_to_utf8(bytes, from, {}).value();
+}
+
+Result<DecodeResult> decode_to_utf8(std::string_view bytes, Encoding from,
+                                    const std::function<bool()>& cancelled) {
+    if (cancelled && cancelled()) return Error{ECANCELED, "Decoding cancelled"};
     DecodeResult r;
     if (from == Encoding::Utf8) {
         r.utf8.assign(bytes);
@@ -97,9 +104,14 @@ DecodeResult decode_to_utf8(std::string_view bytes, Encoding from) {
         return static_cast<uint16_t>(be ? (b0 << 8) | b1 : (b1 << 8) | b0);
     };
 
-    r.utf8.reserve(bytes.size() + (bytes.size() / 2));
+    r.utf8.reserve(std::min<std::size_t>(bytes.size() + (bytes.size() / 2), 65536));
+    std::size_t checkpoint = 0;
     const std::size_t n = bytes.size() & ~std::size_t{1};
     for (std::size_t i = 0; i < n;) {
+        if (i >= checkpoint) {
+            if (cancelled && cancelled()) return Error{ECANCELED, "Decoding cancelled"};
+            checkpoint = i + 65536;
+        }
         const uint16_t u = unit_at(i);
         i += 2;
         if (u >= 0xD800 && u <= 0xDBFF) {

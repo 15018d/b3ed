@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cmath>
 #include <format>
 #include <iterator>
@@ -463,39 +464,58 @@ void migrate_legacy_session(const std::filesystem::path& state) {
 
 std::filesystem::path SessionStore::text_file(const std::string& key) const { return dir_ / "buffers" / (key + ".txt"); }
 
-Result<std::optional<Session>> SessionStore::load(std::vector<std::string>& warnings) {
+Result<std::optional<Session>> SessionStore::load(std::vector<std::string>& warnings,
+                                                  const std::function<bool()>& cancelled,
+                                                  bool require_backups) {
+    const auto stopped = [&] { return cancelled && cancelled(); };
+    if (stopped()) return Error{ECANCELED, "Session loading cancelled"};
     const std::filesystem::path file = session_file();
     std::error_code ec;
-    if (!std::filesystem::exists(file, ec)) return std::optional<Session>{};
-    auto text = fs::read_file(file);
-    if (!text) return Error{text.error()};
-    auto parsed = json::parse(*text);
+    const bool exists = std::filesystem::exists(file, ec);
+    if (ec)
+        return Error{
+            ec.value(),
+            std::format("cannot inspect '{}': {}", fs::to_utf8(file), ec.message()),
+        };
+    if (!exists) return std::optional<Session>{};
+    auto snapshot = fs::read_file_snapshot(file, cancelled);
+    if (!snapshot) return snapshot.error();
+    auto text = std::move(snapshot->bytes);
+    auto parsed = json::parse(text);
     if (!parsed) return Error{0, std::format("{}: {}", fs::to_utf8(file), parsed.error().message)};
     auto session = session_from_json(*parsed, warnings);
-    if (!session) return Error{0, std::format("{}: {}", fs::to_utf8(file), session.error().message)};
+    if (!session)
+        return Error{0, std::format("{}: {}", fs::to_utf8(file), session.error().message)};
 
     texts_.clear();
     for (SessionBuffer& b : session->buffers) {
         if (!b.unsaved) continue;
-        auto bytes = fs::read_file(text_file(b.unsaved->key));
+        if (stopped()) return Error{ECANCELED, "Session loading cancelled"};
+        texts_.insert(b.unsaved->key);
+        auto bytes = fs::read_file_snapshot(text_file(b.unsaved->key), cancelled);
+        if (stopped()) return Error{ECANCELED, "Session loading cancelled"};
         if (!bytes) {
-            warnings.push_back(std::format("session: unsaved changes of {} are lost: {}",
-                                           b.path ? fs::to_utf8(b.path->filename()) : std::string("an untitled file"),
-                                           bytes.error().message));
+            if (require_backups) return bytes.error();
+            warnings.push_back(std::format(
+                "session: unsaved changes of {} are lost: {}",
+                b.path ? fs::to_utf8(b.path->filename()) : std::string("an untitled file"),
+                bytes.error().message));
             b.unsaved.reset();
             continue;
         }
-        texts_.insert(b.unsaved->key);
-        const PieceTree tree = PieceTree::adopt(std::move(*bytes));
-        b.unsaved->text = tree.snapshot();
+        auto tree = PieceTree::adopt(std::move(bytes->bytes), cancelled);
+        if (!tree) return tree.error();
+        b.unsaved->text = tree->snapshot();
     }
     // Остатки прерванной записи: тексты, на которые сессия не ссылается.
     for (const auto& entry : std::filesystem::directory_iterator(dir_ / "buffers", ec)) {
+        if (stopped()) return Error{ECANCELED, "Session loading cancelled"};
         const std::filesystem::path& p = entry.path();
-        if (p.extension() == ".txt" && valid_key(fs::to_utf8(p.stem())) && !texts_.contains(fs::to_utf8(p.stem())))
+        if (p.extension() == ".txt" && valid_key(fs::to_utf8(p.stem())) &&
+            !texts_.contains(fs::to_utf8(p.stem())))
             std::filesystem::remove(p, ec);
     }
-    last_json_ = *text;
+    last_json_ = std::move(text);
     return std::optional<Session>(std::move(*session));
 }
 

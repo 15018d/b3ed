@@ -101,6 +101,8 @@ public:
     // Разбор сырых байт файла: BOM/кодировка, переводы строк. Буфер забирается без копии.
     static Document from_bytes(std::string&& bytes, LoadInfo* info = nullptr,
                                LineEnding fallback = native_line_ending());
+    static Result<Document> from_bytes(std::string&& bytes, LoadInfo* info, LineEnding fallback,
+                                       const std::function<bool()>& cancelled);
 
     Document(Document&&) noexcept = default;
     Document& operator=(Document&&) noexcept = default;

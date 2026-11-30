@@ -10,8 +10,11 @@
 // преобладающему — UI должен предупредить об этом (LineEndingStats::mixed()).
 
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <string_view>
+
+#include "core/result.hpp"
 
 namespace b3ed {
 
@@ -40,6 +43,10 @@ LineEndingStats count_line_endings(std::string_view text) noexcept;
 
 // Приводит все окончания к '\n' на месте. Возвращает статистику исходного текста.
 LineEndingStats normalize_to_lf(std::string& text);
+Result<LineEndingStats> count_line_endings(std::string_view text,
+                                           const std::function<bool()>& cancelled);
+// Отмена допускает частичное сжатие временного буфера; живой текст сюда не передают.
+Result<LineEndingStats> normalize_to_lf(std::string& text, const std::function<bool()>& cancelled);
 
 // Дописывает в out текст (с окончаниями '\n'), заменяя '\n' на окончания style.
 // Без состояния: можно вызывать для кусков в любом порядке.

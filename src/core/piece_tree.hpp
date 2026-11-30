@@ -23,11 +23,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
+
+#include "core/result.hpp"
 
 namespace b3ed {
 
@@ -102,6 +105,7 @@ public:
     explicit PieceTree(std::string_view initial);  // копирует текст
     // Забирает буфер строки без копирования (для загрузки больших файлов).
     static PieceTree adopt(std::string&& text);
+    static Result<PieceTree> adopt(std::string&& text, const std::function<bool()>& cancelled);
 
     PieceTree(const PieceTree&) = delete;
     PieceTree& operator=(const PieceTree&) = delete;
@@ -139,7 +143,7 @@ public:
     }
 
 private:
-    void build(const char* data, std::size_t size);
+    Status build(const char* data, std::size_t size, const std::function<bool()>& cancelled = {});
     uint32_t next_priority() noexcept;
     uint64_t rng_ = 0x9E3779B97F4A7C15ull;
 };

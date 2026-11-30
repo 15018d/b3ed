@@ -67,10 +67,13 @@ public:
     // Имя для вкладки и заголовка: имя файла, заданное имя безымянного («Default Settings»)
     // или «untitled N».
     std::string name() const;
+    void recover_as_untitled(int number, std::string name);
     void set_display_name(std::string name) { display_name_ = std::move(name); }
     // Служебный буфер (Find Results, справочные вкладки): никогда не «изменён» — без ● и без
     // вопросов при закрытии/выходе; автосохранению не подлежит.
-    bool is_modified() const noexcept { return !scratch_ && (doc_->is_modified() || disk_missing_); }
+    bool is_modified() const noexcept {
+        return !scratch_ && (doc_->is_modified() || disk_missing_ || unsaved_copy_);
+    }
     bool scratch() const noexcept { return scratch_; }
     void set_scratch(bool scratch) noexcept { scratch_ = scratch; }
     // Предупреждения загрузки ("looks like a binary file") — показать пользователю.
@@ -157,6 +160,7 @@ private:
     std::string display_name_;  // для безымянных: «Default Settings» и т. п.
     bool scratch_ = false;
     bool disk_missing_ = false;
+    bool unsaved_copy_ = false;  // отдельная копия требует собственного успешного сохранения
     std::optional<std::filesystem::file_time_type> disk_mtime_;  // при последней загрузке/сохранении
     mutable std::optional<std::string> disk_revision_;
     std::optional<std::string> disk_digest_;

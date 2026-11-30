@@ -14,8 +14,11 @@
 // для UTF-16 без BOM.
 
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <string_view>
+
+#include "core/result.hpp"
 
 namespace b3ed {
 
@@ -45,6 +48,8 @@ struct DecodeResult {
 
 // UTF-16 (без BOM) → UTF-8. Для Encoding::Utf8 возвращает копию как есть.
 DecodeResult decode_to_utf8(std::string_view bytes, Encoding from);
+Result<DecodeResult> decode_to_utf8(std::string_view bytes, Encoding from,
+                                    const std::function<bool()>& cancelled);
 
 // Потоковое кодирование UTF-8 → целевая кодировка. Вход можно подавать
 // произвольными кусками: многобайтовый символ на границе кусков склеивается.

@@ -36,6 +36,7 @@ void EditorApp::open_file(const std::filesystem::path& path) {
     for (auto& pending : opening_)
         if (same_file(pending.path, destination)) {
             pending.guard = std::move(guard);
+            pending.initial = false;
             return;
         }
     if (opening_.size() >= 128) {
@@ -82,6 +83,12 @@ void EditorApp::request_reload(Buffer& buffer, bool automatic) {
 
 void EditorApp::poll_open_files() {
     while (!opening_.empty()) {
+        if (session_restorer_ && opening_.front().initial) {
+            const auto interactive = std::ranges::find_if(
+                opening_, [](const auto& request) { return !request.initial; });
+            if (interactive == opening_.end()) break;
+            std::rotate(opening_.begin(), interactive, std::next(interactive));
+        }
         auto& front = opening_.front();
         if (!navigation_current(front.guard)) {
             if (front.ticket) front.ticket->cancel();
@@ -130,7 +137,7 @@ void EditorApp::poll_open_files() {
 }
 
 void EditorApp::finish_initial_files() {
-    if (!initial_files_pending_ || !opening_.empty()) return;
+    if (!initial_files_pending_ || !opening_.empty() || session_restorer_) return;
     initial_files_pending_ = false;
     if (initial_files_cancelled_) return;
     if (workspace_.buffers().empty() && !project_) open_view(workspace_.new_untitled(kWelcome));

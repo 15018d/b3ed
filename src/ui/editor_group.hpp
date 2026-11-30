@@ -25,8 +25,10 @@ class EditorGroup final : public Widget {
 public:
     explicit EditorGroup(FontMeasurer& measurer);
 
-    // Добавить редактор вкладкой (по умолчанию — справа от активной) и сделать активным.
-    EditorWidget& add(std::unique_ptr<EditorWidget> editor, std::optional<std::size_t> index = std::nullopt);
+    // Добавить редактор вкладкой (по умолчанию — справа от активной).
+    // activate_now=false сохраняет текущую вкладку и фокус.
+    EditorWidget& add(std::unique_ptr<EditorWidget> editor,
+                      std::optional<std::size_t> index = std::nullopt, bool activate_now = true);
     // Переставить вкладку на место index (0..size(), в координатах до перестановки).
     void move(EditorWidget& editor, std::size_t index);
     // Убрать вкладку; активной становится последняя использованная.

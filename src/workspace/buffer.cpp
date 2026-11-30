@@ -195,6 +195,17 @@ Status Buffer::save() {
     return {};
 }
 
+void Buffer::recover_as_untitled(int number, std::string name) {
+    unsaved_copy_ = unsaved_copy_ || path_.has_value();
+    cancel_disk_check();
+    path_.reset();
+    untitled_number_ = number;
+    display_name_ = std::move(name);
+    disk_mtime_.reset();
+    disk_revision_.reset();
+    disk_digest_.reset();
+}
+
 void Buffer::set_path(const std::filesystem::path& path) {
     path_ = absolute_path(path);
     disk_mtime_ = fs::modification_time(
@@ -244,6 +255,7 @@ void Buffer::finish_save(const DocumentSnapshot& snapshot, const std::filesystem
         }
         return;
     }
+    unsaved_copy_ = false;
     doc_->mark_saved(snapshot);
     auto_save_.on_saved(is_modified(), Clock::now());
     if (path_) saved_.emit(*path_);
@@ -305,6 +317,7 @@ Status Buffer::finish_reload(const ReloadChange& change, const Buffer& fresh) {
     doc_->set_line_ending(fresh.document().line_ending());
     doc_->set_encoding(fresh.document().encoding(), fresh.document().has_bom());
     doc_->mark_saved();
+    unsaved_copy_ = false;
     disk_mtime_ = fresh.disk_mtime_;
     disk_revision_ = fresh.disk_revision_;
     disk_digest_ = fresh.disk_digest_;

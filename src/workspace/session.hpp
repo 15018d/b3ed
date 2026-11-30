@@ -121,6 +121,13 @@ json::Value session_to_json(const Session& s);
 // не совпадающая с числом групп, заменяется рядом. Тексты не загружены (text пустой).
 Result<Session> session_from_json(const json::Value& v, std::vector<std::string>& warnings);
 
+// Время изменения файла — числом для session.json (сравнивается только с самим собой).
+inline std::optional<std::int64_t> mtime_ticks(
+    const std::optional<std::filesystem::file_time_type>& t) {
+    if (!t) return std::nullopt;
+    return static_cast<std::int64_t>(t->time_since_epoch().count());
+}
+
 // ---- сессии папок в каталоге состояния
 // Каталог сессии папки (nullopt — окно без папки).
 std::filesystem::path session_dir(const std::filesystem::path& state, const std::optional<std::filesystem::path>& folder);
@@ -144,7 +151,10 @@ public:
     // nullopt — сессии нет. Отсутствующий текст — буфер без несохранённых правок и
     // предупреждение. Успешная загрузка удаляет тексты, на которые сессия не ссылается
     // (остатки сбоя); при ошибке разбора ничего не удаляется — данные можно спасти вручную.
-    Result<std::optional<Session>> load(std::vector<std::string>& warnings);
+    // require_backups: ошибка чтения резервного текста останавливает восстановление.
+    Result<std::optional<Session>> load(std::vector<std::string>& warnings,
+                                        const std::function<bool()>& cancelled = {},
+                                        bool require_backups = false);
     // Записать сессию (то, что не изменилось с прошлой записи, не переписывается).
     Status save(const Session& s);
 
