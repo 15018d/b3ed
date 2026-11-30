@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "render/text/font_set.hpp"
+#include "render/text/glyph_cache.hpp"
 #include "ui/text_layout.hpp"
 
 namespace b3ed::ui {
@@ -35,6 +36,10 @@ public:
     const LineLayout& layout(std::string_view line) override { return layout(line, tab_width_); }
     // Раскладка с заданной шириной таба (строки без табов кешируются одинаково для всех).
     const LineLayout& layout(std::string_view line, int tab_width);
+    // Надписи интерфейса используют те же глифы и запасные шрифты, что измерение.
+    // Отрисовка не вытесняет кеш: вызывающий код может держать ссылку на раскладку.
+    void draw_text(render::GlyphCache& glyphs, std::string_view text, float x, float baseline,
+                   render::Color color);
     std::uint64_t revision() const noexcept { return revision_; }
     float line_height() const override { return font().metrics().line_height; }
     float cell_width() const override { return font().metrics().cell_width; }
@@ -55,6 +60,7 @@ private:
     std::vector<render::ShapedGlyph> shaped_;
     std::vector<std::uint32_t> cluster_starts_;
     std::vector<std::uint32_t> grapheme_starts_;
+    LineLayout paint_layout_;
     std::string key_;
 };
 

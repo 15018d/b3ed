@@ -122,7 +122,7 @@ void EditorGroup::paint(PaintContext& ctx) {
         float y = b.y + std::round((b.h - (lh * static_cast<float>(empty_hint_.size()))) / 2) + font.metrics().ascent;
         for (const std::string& line : empty_hint_) {
             const float w = measurer_->layout(line).width;
-            ctx.glyphs.draw_text(font, line, b.x + std::round((b.w - w) / 2), y, ctx.theme.dim_text);
+            measurer_->draw_text(ctx.glyphs, line, b.x + std::round((b.w - w) / 2), y, ctx.theme.dim_text);
             y += lh;
         }
         return;

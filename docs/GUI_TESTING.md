@@ -28,7 +28,7 @@ Python-сценарии — `python3 tools/e2e/<имя>.py [бинарник]`.
 | Применение настроек | `settings.py`, `settings_dialog.py`: ручные переключатели, точечное применение, языковые слои и независимые виды в сплитах |
 | LSP | `completion.sh`, `completion_colors.py`, `navigation.sh`, `rename.sh`, `formatting.sh`, `code_actions.sh` |
 | Символы документа без LSP | `symbols.sh`: Ctrl+R, Unicode, история, отмена, несохранённые и внешние правки |
-| Терминал и оформление | `terminal.sh`, `themes.sh`, `whitespace.py` (метки, выделения, языки, перенос и прокрутка), `file_icons.sh`, `icon_fonts.sh` |
+| Терминал и оформление | `terminal.sh`, `themes.sh`, `whitespace.py` (метки, выделения, языки, перенос и прокрутка), `file_icons.sh`, `icon_fonts.sh`, `font_fallback.py` (подстановка отсутствующих символов в надписях меню) |
 | Плагины и ресурсы | `plugins.sh`, `plugin_resources.sh`, `plugin_languages.sh`, `plugin_settings.sh` |
 | UI плагинов | `plugin_ui.sh`, `plugin_panels.sh`, `plugin_forms.py`, `plugin_decorations.sh` |
 | Markdown и дополнения плагинов | `markdown.py` |

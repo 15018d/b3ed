@@ -42,6 +42,27 @@ const LineLayout& FontMeasurer::layout(std::string_view line, int tab_width) {
     return cache_.emplace(key_, std::move(l)).first->second;
 }
 
+void FontMeasurer::draw_text(render::GlyphCache& glyphs, std::string_view text, float x,
+                             float baseline, render::Color color) {
+    // layout() может очистить полный кеш. Во время рисования это недопустимо:
+    // например, подсветка совпадений ещё использует раскладку полной строки.
+    key_.assign(text);
+    const auto cached = text.find('\t') == std::string_view::npos ? cache_.find(key_) : cache_.end();
+    const LineLayout* shaped = nullptr;
+    if (cached != cache_.end()) {
+        shaped = &cached->second;
+    } else {
+        paint_layout_.carets.clear();
+        paint_layout_.glyphs.clear();
+        paint_layout_.has_rtl = false;
+        build(text, tab_width_, paint_layout_);
+        shaped = &paint_layout_;
+    }
+    for (const auto& glyph : shaped->glyphs)
+        glyphs.draw_glyph(fonts_->font(glyph.font), glyph.id, x + glyph.x, baseline,
+                          glyph.y_offset, color);
+}
+
 void FontMeasurer::shape_run(std::string_view line, std::size_t base, std::size_t end,
                              render::FontSet::Index font_index, float& pen, LineLayout& out) {
     const std::string_view seg = line.substr(base, end - base);

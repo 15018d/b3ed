@@ -123,7 +123,7 @@ void InfoPopup::paint(PaintContext& ctx) {
     const std::size_t last = std::min(lines_.size(), scroll_ + kMaxVisibleLines);
     for (std::size_t i = scroll_; i < last; ++i) {
         const float top = b.y + pad + (static_cast<float>(i - scroll_) * rh);
-        ctx.glyphs.draw_text(font, lines_[i], b.x + pad, top + baseline_in_row, th.text);
+        measurer_->draw_text(ctx.glyphs, lines_[i], b.x + pad, top + baseline_in_row, th.text);
         // Диапазон задан в исходном тексте: подсветка сохраняется и после переноса.
         const std::size_t offset = line_offsets_[i];
         const std::size_t start = std::max(offset, highlight_start_);
@@ -132,7 +132,7 @@ void InfoPopup::paint(PaintContext& ctx) {
             const LineLayout& layout = measurer_->layout(lines_[i]);
             const std::string part = lines_[i].substr(start - offset, end - start);
             const float x = b.x + pad + layout.x_of(start - offset);
-            ctx.glyphs.draw_text(font, part, x, top + baseline_in_row, th.list_match);
+            measurer_->draw_text(ctx.glyphs, part, x, top + baseline_in_row, th.list_match);
             ctx.renderer.fill_rect(
                 {x, top + rh - 2, layout.x_of(end - offset) - layout.x_of(start - offset), 1},
                 th.list_match);

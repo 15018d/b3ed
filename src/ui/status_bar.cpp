@@ -35,14 +35,14 @@ void StatusBar::paint(PaintContext& ctx) {
     // Ширины — по настоящей раскладке (запасные шрифты, лигатуры), не по числу символов.
     const float left_w = ctx.measurer.layout(left_).width;
     const float right_w = ctx.measurer.layout(right_).width;
-    ctx.glyphs.draw_text(font, left_, b.x + pad, baseline, ctx.theme.status_text);
-    ctx.glyphs.draw_text(font, right_, b.right() - right_w - pad, baseline, ctx.theme.status_text);
+    ctx.measurer.draw_text(ctx.glyphs, left_, b.x + pad, baseline, ctx.theme.status_text);
+    ctx.measurer.draw_text(ctx.glyphs, right_, b.right() - right_w - pad, baseline, ctx.theme.status_text);
 
     const float msg_x = b.x + left_w + (pad * 4);
     const float msg_w = b.right() - right_w - (pad * 3) - msg_x;
     if (!message_.empty() && msg_w > pad * 4) {
         ctx.renderer.push_clip({msg_x, b.y, msg_w, b.h});
-        ctx.glyphs.draw_text(font, fit_text(ctx.measurer, message_, msg_w), msg_x, baseline,
+        ctx.measurer.draw_text(ctx.glyphs, fit_text(ctx.measurer, message_, msg_w), msg_x, baseline,
                              error_ ? ctx.theme.status_error : ctx.theme.status_text);
         ctx.renderer.pop_clip();
     }

@@ -190,7 +190,7 @@ void TreeView::paint(PaintContext& ctx) {
     if (rows_.empty()) {
         float y = b.y + rh;
         for (const std::string& line : empty_hint_) {
-            ctx.glyphs.draw_text(font, fit_text(*measurer_, line, b.w - (m.cell_width * 2)), b.x + m.cell_width, y + baseline_in_row,
+            measurer_->draw_text(ctx.glyphs, fit_text(*measurer_, line, b.w - (m.cell_width * 2)), b.x + m.cell_width, y + baseline_in_row,
                                  th.dim_text);
             y += rh;
         }
@@ -213,7 +213,7 @@ void TreeView::paint(PaintContext& ctx) {
         const float x = b.x + std::round(m.cell_width * 0.8F) + (static_cast<float>(r.depth) * indent);
         const float baseline = top + baseline_in_row;
         if (r.expandable)
-            ctx.glyphs.draw_text(font, std::string(r.expanded ? kExpanded : kCollapsed), x, baseline, th.dim_text);
+            measurer_->draw_text(ctx.glyphs, std::string(r.expanded ? kExpanded : kCollapsed), x, baseline, th.dim_text);
         float label_x = x + std::round(m.cell_width * 1.6F);
         if (has_icons_) {
             const float icon_width = std::ceil(font.size() * 1.25F);
@@ -228,7 +228,7 @@ void TreeView::paint(PaintContext& ctx) {
             case TreeDecoration::kIgnored: color = th.git_ignored; break;
             case TreeDecoration::kConflict: color = th.git_conflict; break;
         }
-        ctx.glyphs.draw_text(font, fit_text(*measurer_, r.label, b.right() - label_x - m.cell_width), label_x, baseline,
+        measurer_->draw_text(ctx.glyphs, fit_text(*measurer_, r.label, b.right() - label_x - m.cell_width), label_x, baseline,
                              color);
     }
     ctx.renderer.pop_clip();

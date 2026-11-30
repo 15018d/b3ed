@@ -299,8 +299,7 @@ void SettingsDialog::layout() {
 void SettingsDialog::draw_text(PaintContext& context, std::string_view text,
                                const render::Rect& rect, render::Color color) const {
     const auto& font = measurer_->font();
-    context.glyphs.draw_text(
-        font, fit_text(*measurer_, std::string(text), rect.w), rect.x,
+    measurer_->draw_text(context.glyphs, fit_text(*measurer_, std::string(text), rect.w), rect.x,
         rect.y + ((rect.h - measurer_->line_height()) / 2) + font.metrics().ascent, color);
 }
 

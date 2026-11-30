@@ -72,8 +72,8 @@ void OutputPanel::paint(PaintContext& context) {
     context.renderer.fill_rect({b.x, b.y, b.w, h}, context.theme.panel_background);
     const float pad = measurer_->cell_width();
     const float baseline = b.y + ((h - measurer_->line_height()) / 2) + measurer_->font().metrics().ascent;
-    context.glyphs.draw_text(measurer_->font(), fit_text(*measurer_, title_, std::max(0.0F, b.w - (pad * 7))), b.x + pad, baseline, context.theme.text);
-    context.glyphs.draw_text(measurer_->font(), "x", b.right() - (pad * 2), baseline, context.theme.dim_text);
+    measurer_->draw_text(context.glyphs, fit_text(*measurer_, title_, std::max(0.0F, b.w - (pad * 7))), b.x + pad, baseline, context.theme.text);
+    measurer_->draw_text(context.glyphs, "x", b.right() - (pad * 2), baseline, context.theme.dim_text);
     if (editor_) editor_->view().set_theme(context.theme);
     paint_children(context);
 }

@@ -186,7 +186,7 @@ void FindPanel::paint(PaintContext& ctx) {
         ctx.renderer.fill_rect(r, on[i] ? th.list_selected : th.panel_input_background);
         const std::string label(kToggleLabels[i]);
         const float w = measurer_->layout(label).width;
-        ctx.glyphs.draw_text(font, label, r.x + std::round((r.w - w) / 2), r.y + std::round(((r.h - (m.ascent + m.descent)) / 2) + m.ascent),
+        measurer_->draw_text(ctx.glyphs, label, r.x + std::round((r.w - w) / 2), r.y + std::round(((r.h - (m.ascent + m.descent)) / 2) + m.ascent),
                              on[i] ? th.tab_active_text : th.dim_text);
     }
 
@@ -195,7 +195,7 @@ void FindPanel::paint(PaintContext& ctx) {
         if (!field_visible(static_cast<Field>(i))) continue;
         const render::Rect& in = fields_[i]->bounds();
         const float baseline = in.y + m.ascent;
-        ctx.glyphs.draw_text(font, std::string(kFieldLabels[i]), toggle_rect(3).right() + pad + m.cell_width, baseline, th.status_text);
+        measurer_->draw_text(ctx.glyphs, std::string(kFieldLabels[i]), toggle_rect(3).right() + pad + m.cell_width, baseline, th.status_text);
         ctx.renderer.fill_rect({in.x - pad, in.y - std::round((rh - in.h) / 2) + border, in.w + (pad * 2), rh - (border * 2)},
                                th.panel_input_background);
         EditorTheme input_theme = th;
@@ -207,7 +207,7 @@ void FindPanel::paint(PaintContext& ctx) {
     if (!status_.empty()) {
         const render::Rect& in = fields_[0]->bounds();
         const float x = in.right() + (pad * 3);
-        ctx.glyphs.draw_text(font, fit_text(*measurer_, status_, b.right() - x - pad), x, in.y + m.ascent,
+        measurer_->draw_text(ctx.glyphs, fit_text(*measurer_, status_, b.right() - x - pad), x, in.y + m.ascent,
                              status_error_ ? th.status_error : th.status_text);
     }
 }

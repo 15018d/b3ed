@@ -219,7 +219,7 @@ void MenuBar::paint(PaintContext& ctx) {
         } else if (hover_ == i) {
             ctx.renderer.fill_rect(r, th.tab_hover_background);
         }
-        ctx.glyphs.draw_text(font, captions_[i], r.x + m.cell_width, baseline,
+        measurer_->draw_text(ctx.glyphs, captions_[i], r.x + m.cell_width, baseline,
                              open_ == i ? th.tab_active_text : th.status_text);
     }
 }
@@ -327,13 +327,13 @@ void MenuPopup::paint(PaintContext& ctx) {
         }
         if (selected_ == i) ctx.renderer.fill_rect({b.x + border, top, b.w - (border * 2), h}, th.list_selected);
         const float baseline = top + std::round(((h - (m.ascent + m.descent)) / 2) + m.ascent);
-        if (r.checkbox && r.checked) ctx.glyphs.draw_text(font, std::string(kCheck), b.x + m.cell_width, baseline, th.text);
+        if (r.checkbox && r.checked) measurer_->draw_text(ctx.glyphs, std::string(kCheck), b.x + m.cell_width, baseline, th.text);
         const float shortcut_w = r.shortcut.empty() ? 0 : measurer_->layout(r.shortcut).width;
         const float caption_x = b.x + (m.cell_width * 3);
-        ctx.glyphs.draw_text(font, fit_text(*measurer_, r.caption, b.right() - caption_x - shortcut_w - (m.cell_width * 3)),
+        measurer_->draw_text(ctx.glyphs, fit_text(*measurer_, r.caption, b.right() - caption_x - shortcut_w - (m.cell_width * 3)),
                              caption_x, baseline, th.text);
         if (!r.shortcut.empty())
-            ctx.glyphs.draw_text(font, r.shortcut, b.right() - shortcut_w - (m.cell_width * 2), baseline, th.dim_text);
+            measurer_->draw_text(ctx.glyphs, r.shortcut, b.right() - shortcut_w - (m.cell_width * 2), baseline, th.dim_text);
         top += h;
     }
     ctx.renderer.pop_clip();

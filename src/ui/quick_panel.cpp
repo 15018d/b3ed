@@ -238,16 +238,16 @@ void QuickPanel::paint(PaintContext& ctx) {
     input_->view().set_theme(input_theme);
     paint_children(ctx);
     if (input_doc_->text().empty() && !spec_.placeholder.empty())
-        ctx.glyphs.draw_text(font, spec_.placeholder, in.x + std::round(m.cell_width * 0.5F), in.y + m.ascent, th.dim_text);
+        measurer_->draw_text(ctx.glyphs, spec_.placeholder, in.x + std::round(m.cell_width * 0.5F), in.y + m.ascent, th.dim_text);
 
     const float text_x = b.x + (pad * 2);
     if (!message_.empty()) {
         const float top = in.bottom() + pad;
-        ctx.glyphs.draw_text(font, fit_text(*measurer_, message_, b.w - (pad * 4)), text_x, top + baseline_in_row,
+        measurer_->draw_text(ctx.glyphs, fit_text(*measurer_, message_, b.w - (pad * 4)), text_x, top + baseline_in_row,
                              message_error_ ? th.status_error : th.dim_text);
     }
     const float top0 = list_top();
-    if (items_.empty()) ctx.glyphs.draw_text(font, spec_.empty_text, text_x, top0 + baseline_in_row, th.dim_text);
+    if (items_.empty()) measurer_->draw_text(ctx.glyphs, spec_.empty_text, text_x, top0 + baseline_in_row, th.dim_text);
     for (std::size_t row = 0; row < visible_rows(); ++row) {
         const std::size_t i = scroll_ + row;
         if (i >= items_.size()) break;
@@ -259,24 +259,24 @@ void QuickPanel::paint(PaintContext& ctx) {
         const float hint_w = it.hint.empty() ? 0 : measurer_->layout(it.hint).width;
         const float label_avail = b.w - (pad * 6) - hint_w;
         const std::string label = fit_text(*measurer_, it.label, label_avail);
-        ctx.glyphs.draw_text(font, label, text_x, baseline, it.disabled ? th.dim_text : th.text);
+        measurer_->draw_text(ctx.glyphs, label, text_x, baseline, it.disabled ? th.dim_text : th.text);
         // Совпавшие символы — поверх, цветом подсветки (в пределах показанной части).
         if (!it.disabled && !it.match.positions.empty()) {
             const LineLayout& layout = measurer_->layout(it.label);
             for (const std::size_t pos : it.match.positions) {
                 if (pos >= label.size() || label.compare(0, pos + 1, it.label, 0, pos + 1) != 0) continue;
                 const std::size_t len = utf8::decode(it.label, pos).len;
-                ctx.glyphs.draw_text(font, it.label.substr(pos, len), text_x + layout.x_of(pos), baseline, th.list_match);
+                measurer_->draw_text(ctx.glyphs, it.label.substr(pos, len), text_x + layout.x_of(pos), baseline, th.list_match);
             }
         }
         if (!it.detail.empty()) {
             const float label_w = measurer_->layout(label).width;
             const float detail_avail = label_avail - label_w - m.cell_width;
             if (detail_avail > m.cell_width * 3)
-                ctx.glyphs.draw_text(font, fit_text(*measurer_, it.detail, detail_avail), text_x + label_w + m.cell_width,
+                measurer_->draw_text(ctx.glyphs, fit_text(*measurer_, it.detail, detail_avail), text_x + label_w + m.cell_width,
                                      baseline, th.dim_text);
         }
-        if (!it.hint.empty()) ctx.glyphs.draw_text(font, it.hint, b.right() - hint_w - (pad * 2), baseline, th.dim_text);
+        if (!it.hint.empty()) measurer_->draw_text(ctx.glyphs, it.hint, b.right() - hint_w - (pad * 2), baseline, th.dim_text);
     }
     ctx.renderer.pop_clip();
 }

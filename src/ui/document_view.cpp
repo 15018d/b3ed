@@ -332,9 +332,7 @@ void DocumentView::paint(PaintContext& context) {
                 context.renderer.fill_rect({b.x, y, navigation_width_, line * 1.4F},
                                            context.theme.selection);
             const auto color = item.item ? context.theme.text : context.theme.tab_accent;
-            context.glyphs.draw_text(
-                measurer_->font(),
-                fit_text(*measurer_, item.text, std::max(0.0F, navigation_width_ - (cell * 2))),
+            measurer_->draw_text(context.glyphs, fit_text(*measurer_, item.text, std::max(0.0F, navigation_width_ - (cell * 2))),
                 b.x + cell, y + measurer_->font().metrics().ascent + (line * 0.2F), color);
         }
         context.renderer.pop_clip();

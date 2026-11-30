@@ -335,7 +335,7 @@ void TerminalView::paint_cells(PaintContext& context) {
     }
     if (!preedit_.empty() && focused() && scrollback_ == 0) {
         const auto caret = caret_rect();
-        context.glyphs.draw_text(measurer_->font(), preedit_, caret.x, caret.y + (height * 0.8F),
+        measurer_->draw_text(context.glyphs, preedit_, caret.x, caret.y + (height * 0.8F),
                                  render::Color::rgb(context.theme.terminal.foreground));
     }
 }
@@ -362,10 +362,10 @@ void TerminalView::paint(PaintContext& context) {
     const float cell = measurer_->cell_width();
     context.renderer.push_clip(
         {bounds.x, bounds.y, std::max(0.0F, bounds.w - cell * 27), area.y - bounds.y});
-    context.glyphs.draw_text(measurer_->font(), title, bounds.x + cell,
+    measurer_->draw_text(context.glyphs, title, bounds.x + cell,
                              bounds.y + measurer_->line_height(), context.theme.text);
     context.renderer.pop_clip();
-    context.glyphs.draw_text(measurer_->font(), "[Restart] [Hide] [Close]",
+    measurer_->draw_text(context.glyphs, "[Restart] [Hide] [Close]",
                              bounds.right() - (cell * 26), bounds.y + measurer_->line_height(),
                              context.theme.status_text);
     context.renderer.push_clip(area);

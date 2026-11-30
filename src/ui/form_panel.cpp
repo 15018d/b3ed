@@ -20,7 +20,7 @@ public:
         const auto& metrics = form_->measurer_->font().metrics();
         const float pad = form_->measurer_->cell_width();
         const auto text = fit_text(*form_->measurer_, form_->spec_.actions[index_].label, std::max(0.0F, b.w - (pad * 2)));
-        context.glyphs.draw_text(form_->measurer_->font(), text, b.x + pad,
+        form_->measurer_->draw_text(context.glyphs, text, b.x + pad,
             b.y + ((b.h - form_->measurer_->line_height()) / 2) + metrics.ascent,
             focusable() ? context.theme.text : context.theme.dim_text);
     }
@@ -92,13 +92,13 @@ void FormPanel::paint(PaintContext& context) {
     context.renderer.push_clip(b); context.renderer.fill_rect(b, context.theme.panel_background);
     for (std::size_t i = 0; i < fields_.size(); ++i) {
         const auto& input = fields_[i]->bounds();
-        context.glyphs.draw_text(font, fit_text(*measurer_, spec_.fields[i].label, std::max(0.0F, input.x - b.x - pad)),
+        measurer_->draw_text(context.glyphs, fit_text(*measurer_, spec_.fields[i].label, std::max(0.0F, input.x - b.x - pad)),
             b.x + pad, input.y + font.metrics().ascent, context.theme.text);
         context.renderer.fill_rect({input.x, b.y + (row * static_cast<float>(i)), input.w, row - (pad / 2)}, context.theme.panel_input_background);
         auto theme = context.theme; theme.background = theme.panel_input_background; fields_[i]->view().set_theme(theme);
     }
     paint_children(context);
-    context.glyphs.draw_text(font, fit_text(*measurer_, message_, std::max(0.0F, b.w - (pad * 2))),
+    measurer_->draw_text(context.glyphs, fit_text(*measurer_, message_, std::max(0.0F, b.w - (pad * 2))),
         b.x + pad, b.y + (row * static_cast<float>(fields_.size() + 1)) + font.metrics().ascent,
         error_ ? context.theme.status_error : context.theme.dim_text);
     context.renderer.pop_clip();

@@ -104,26 +104,26 @@ void CompletionPopup::paint(PaintContext& ctx) {
         const float top = b.y + 1 + (static_cast<float>(row) * rh);
         const float baseline = top + baseline_in_row;
         if (i == selected_) ctx.renderer.fill_rect({b.x + 1, top, b.w - 2, rh}, th.list_selected);
-        ctx.glyphs.draw_text(font, fit_text(*measurer_, r.kind, m.cell_width * 4), kind_x, baseline,
+        measurer_->draw_text(ctx.glyphs, fit_text(*measurer_, r.kind, m.cell_width * 4), kind_x, baseline,
                              th.dim_text);
         const float detail_w =
             r.detail.empty() ? 0 : std::min(measurer_->layout(r.detail).width, b.w * 0.45F);
         const float label_avail = b.right() - text_x - detail_w - (m.cell_width * 2);
         const std::string label = fit_text(*measurer_, r.label, label_avail);
-        ctx.glyphs.draw_text(font, label, text_x, baseline, th.text);
+        measurer_->draw_text(ctx.glyphs, label, text_x, baseline, th.text);
         if (!r.match.positions.empty()) {
             const LineLayout& layout = measurer_->layout(r.label);
             for (const std::size_t pos : r.match.positions) {
                 if (pos >= label.size() || label.compare(0, pos + 1, r.label, 0, pos + 1) != 0)
                     continue;
                 const std::size_t len = utf8::decode(r.label, pos).len;
-                ctx.glyphs.draw_text(font, r.label.substr(pos, len), text_x + layout.x_of(pos),
+                measurer_->draw_text(ctx.glyphs, r.label.substr(pos, len), text_x + layout.x_of(pos),
                                      baseline, th.list_match);
             }
         }
         if (!r.detail.empty()) {
             const std::string detail = fit_text(*measurer_, r.detail, detail_w);
-            ctx.glyphs.draw_text(font, detail,
+            measurer_->draw_text(ctx.glyphs, detail,
                                  b.right() - measurer_->layout(detail).width - m.cell_width,
                                  baseline, th.dim_text);
         }

@@ -206,12 +206,12 @@ void TabBar::paint(PaintContext& ctx) {
         const float avail = close.x - (m.cell_width * kGap) - text_x;
         const std::string title = fit_text(*measurer_, t.title, avail);
         const auto& color = active ? th.tab_active_text : th.tab_text;
-        ctx.glyphs.draw_text(font, title, text_x, baseline, color);
+        measurer_->draw_text(ctx.glyphs, title, text_x, baseline, color);
         if (!t.detail.empty()) {
             const float title_w = measurer_->layout(title).width;
             const float detail_avail = avail - title_w - m.cell_width;
             if (detail_avail >= m.cell_width * 0.5F)
-                ctx.glyphs.draw_text(font, fit_text(*measurer_, t.detail, detail_avail), text_x + title_w + m.cell_width,
+                measurer_->draw_text(ctx.glyphs, fit_text(*measurer_, t.detail, detail_avail), text_x + title_w + m.cell_width,
                                      baseline, th.dim_text);
         }
 
@@ -227,7 +227,7 @@ void TabBar::paint(PaintContext& ctx) {
         if (!glyph.empty()) {
             const std::string g(glyph);
             const float gw = measurer_->layout(g).width;
-            ctx.glyphs.draw_text(font, g, close.x + std::round((close.w - gw) / 2), baseline, color);
+            measurer_->draw_text(ctx.glyphs, g, close.x + std::round((close.w - gw) / 2), baseline, color);
         }
     }
     ctx.renderer.pop_clip();
