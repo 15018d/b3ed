@@ -89,6 +89,13 @@ void EditorApp::configure_group(ui::EditorGroup& g) {
     g.set_empty_hint(empty_hint_);
 }
 
+// Отмена завершает жест до отпускания мыши и убирает также отложенный перенос.
+void EditorApp::cancel_tab_drag() {
+    for (ui::EditorGroup* group : split_->groups()) group->tab_bar().cancel_drag();
+    split_->set_drop_highlight(std::nullopt);
+    pending_tab_drop_.reset();
+}
+
 // Вкладку бросили: на полосу — на это место, в середину группы — в неё, к краю — в новый сплит.
 void EditorApp::drop_tab(ui::EditorWidget& view, const ui::TabDropTarget& target) {
     ui::EditorGroup* source = group_of(&view);
@@ -210,6 +217,10 @@ std::vector<ui::EditorWidget*> EditorApp::all_views() const {
 }
 
 void EditorApp::register_contexts() {
+    state_context_.add("tab_dragging", [this] {
+        return json::Value(std::ranges::any_of(
+            split_->groups(), [](ui::EditorGroup* group) { return group->tab_bar().dragging(); }));
+    });
     state_context_.add("editor_has_focus", [this] {
         const auto* view = dynamic_cast<const ui::EditorWidget*>(host_->focus());
         return json::Value(view && buffer_of(view));

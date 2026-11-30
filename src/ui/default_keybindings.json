@@ -272,4 +272,7 @@
     { "keys": ["ctrl+c"], "command": "plugins.view_copy", "context": [{ "key": "plugin_document_view_has_focus" }, { "key": "overlay_visible", "operand": false }] },
     { "keys": ["ctrl+a"], "command": "plugins.view_select_all", "context": [{ "key": "plugin_document_view_has_focus" }, { "key": "overlay_visible", "operand": false }] },
     { "keys": ["ctrl+enter"], "command": "editor.toggle_markdown_task", "context": [{ "key": "selector", "operand": "text.markdown" }, { "key": "editor_has_focus" }] },
+
+    // ---- Escape отменяет текущий жест, сохраняя выделение и всплывающие панели.
+    { "keys": ["escape"], "command": "app.cancel_tab_drag", "context": [{ "key": "tab_dragging" }] },
 ]

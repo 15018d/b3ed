@@ -128,6 +128,13 @@ void TabBar::on_mouse_drag(const platform::MouseMoveEvent& e) {
     if (on_drag) on_drag(drag_->tab, e.x, e.y);
 }
 
+bool TabBar::cancel_drag() {
+    if (!drag_) return false;
+    drag_.reset();
+    request_redraw();
+    return true;
+}
+
 void TabBar::on_mouse_up(const platform::MouseButtonEvent& e) {
     const std::optional<Drag> drag = std::exchange(drag_, std::nullopt);
     if (drag && drag->active && drag->tab < tabs_.size() && on_drop) on_drop(drag->tab, e.x, e.y);

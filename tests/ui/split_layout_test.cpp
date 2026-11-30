@@ -202,3 +202,68 @@ TEST_CASE("tab bar: drag beyond the threshold reports positions, a click does no
     REQUIRE(drops.size() == 1);
     CHECK(drops.front().first == 0);
 }
+
+TEST_CASE("tab bar: cancellation stops the gesture until a new press") {
+    auto fonts = system_fonts();
+    if (!fonts) {
+        MESSAGE("no monospace font installed — skipping");
+        return;
+    }
+    FontMeasurer measurer(*fonts);
+    auto owner = std::make_unique<TabBar>(measurer);
+    TabBar& bar = *owner;
+    WidgetHost host(std::move(owner));
+    host.set_bounds({0, 0, 800, 30});
+    bar.set_tabs({{.title = "a.txt"}, {.title = "b.txt"}}, 0);
+    int drags = 0, drops = 0;
+    bar.on_drag = [&](std::size_t, float, float) { ++drags; };
+    bar.on_drop = [&](std::size_t, float, float) { ++drops; };
+    CHECK_FALSE(bar.cancel_drag());
+    host.mouse_button({.x = 10,
+                       .y = 15,
+                       .button = platform::MouseButton::Left,
+                       .clicks = 1,
+                       .mods = 0,
+                       .down = true});
+    SUBCASE("cancel a press before the drag threshold") {
+        CHECK_FALSE(bar.dragging());
+    }
+    SUBCASE("cancel an active drag outside the tab bar") {
+        host.mouse_move({.x = 400, .y = 300, .mods = 0, .left_down = true});
+        REQUIRE(bar.dragging());
+        CHECK(drags == 1);
+    }
+    const auto revision = host.revision();
+    CHECK(bar.cancel_drag());
+    CHECK_FALSE(bar.dragging());
+    CHECK(host.revision() > revision);
+    CHECK_FALSE(bar.cancel_drag());
+    drags = 0;
+    host.mouse_move({.x = 600, .y = 300, .mods = 0, .left_down = true});
+    host.mouse_button({.x = 600,
+                       .y = 300,
+                       .button = platform::MouseButton::Left,
+                       .clicks = 1,
+                       .mods = 0,
+                       .down = false});
+    CHECK(drags == 0);
+    CHECK(drops == 0);
+    // После нового нажатия обычное перетаскивание снова работает.
+    host.mouse_button({.x = 10,
+                       .y = 15,
+                       .button = platform::MouseButton::Left,
+                       .clicks = 1,
+                       .mods = 0,
+                       .down = true});
+    host.mouse_move({.x = 400, .y = 300, .mods = 0, .left_down = true});
+    REQUIRE(bar.dragging());
+    host.mouse_button({.x = 400,
+                       .y = 300,
+                       .button = platform::MouseButton::Left,
+                       .clicks = 1,
+                       .mods = 0,
+                       .down = false});
+    CHECK(drags == 1);
+    CHECK(drops == 1);
+    CHECK_FALSE(bar.dragging());
+}

@@ -91,6 +91,7 @@ void EditorApp::register_view_commands() {
         layout_->set_sidebar_visible(show);
     });
     add_command("app.focus_sidebar", [this] { focus_sidebar(); });
+    add_command("app.cancel_tab_drag", [this] { cancel_tab_drag(); });
     add_command("app.refresh_folder", [this] {
         if (project_) project_->refresh();
         index_dirty_ = true;

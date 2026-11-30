@@ -383,3 +383,38 @@ TEST_CASE("keymap: unconditional disable removes contextual defaults and can be 
     REQUIRE(keymap.bind("ctrl+q", "custom.quit"));
     CHECK(keymap.feed(key("ctrl+q"), &state).binding->command == "custom.quit");
 }
+
+TEST_CASE("keymap: Escape cancels a tab drag before other actions and returns to them afterward") {
+    const commands::CommandRegistry registry = full_registry();
+    bool dragging = false;
+    StateContext state;
+    state.add("tab_dragging", [&] { return json::Value(dragging); });
+    state.add("terminal_has_focus", [] { return json::Value(false); });
+    std::string expected = "editor.collapse_selections";
+    SUBCASE("document selections") {}
+    SUBCASE("completion popup") {
+        state.add("completion_active", [] { return json::Value(true); });
+        expected = "completion.close";
+    }
+    SUBCASE("snippet selection") {
+        state.add("snippet_active", [] { return json::Value(true); });
+        state.add("editor_has_focus", [] { return json::Value(true); });
+        expected = "editor.snippet_cancel";
+    }
+    SUBCASE("overlay") {
+        state.add("overlay_visible", [] { return json::Value(true); });
+        expected = "overlay.cancel";
+    }
+    Keymap keymap = default_keymap(&registry);
+    const auto before = keymap.feed(key("escape"), &state);
+    REQUIRE(before.binding);
+    CHECK(before.binding->command == expected);
+    dragging = true;
+    const auto during = keymap.feed(key("escape"), &state);
+    REQUIRE(during.binding);
+    CHECK(during.binding->command == "app.cancel_tab_drag");
+    dragging = false;
+    const auto after = keymap.feed(key("escape"), &state);
+    REQUIRE(after.binding);
+    CHECK(after.binding->command == expected);
+}

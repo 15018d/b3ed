@@ -442,6 +442,7 @@ tabs tab_drag_split '' 'p.txt q.txt' drag:120,52,1150,400 sleep:0.3 text:Q ctrl+
 tabs tab_drag_reorder '' 'r.txt s.txt t.txt' drag:210,52,5,52 sleep:0.3 ctrl+Tab alt+1 text:T ctrl+s sleep:0.3 &&
     expect_tab tab_drag_reorder t.txt 'T' && expect_tab tab_drag_reorder r.txt - && finish tab_drag_reorder ctrl+q
 
+python3 "$HERE/tab_drag.py" "$B3ED" || failed=1
 bash "$HERE/comments.sh" "$B3ED" || failed=1
 bash "$HERE/graphemes.sh" "$B3ED" || failed=1
 bash "$HERE/indentation.sh" "$B3ED" || failed=1

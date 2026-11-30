@@ -178,6 +178,7 @@ private:
     void build_widgets();
     void configure_group(ui::EditorGroup& g);
     void drop_tab(ui::EditorWidget& view, const ui::TabDropTarget& target);
+    void cancel_tab_drag();
     static std::optional<ui::SplitDirection> parse_direction(const json::Object& args);
     static void copy_view_state(const ui::EditorWidget& from, ui::EditorWidget& to);
     void split_active(ui::SplitDirection direction);

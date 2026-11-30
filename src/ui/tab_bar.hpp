@@ -43,6 +43,8 @@ public:
     std::function<void(std::size_t tab, float x, float y)> on_drag;
     std::function<void(std::size_t tab, float x, float y)> on_drop;
     bool dragging() const noexcept { return drag_ && drag_->active; }
+    // Отменить жест, включая нажатие до порога. Отпускание после отмены не вызывает drop.
+    bool cancel_drag();
 
     // Куда встанет вкладка, брошенная в точке x: индекс 0..size() (между вкладками).
     std::size_t insertion_index(float x) const;

@@ -36,6 +36,7 @@
     X(GotoSymbol, "app.goto_symbol", "Go to Symbol...")                                            \
     X(NavigateBack, "app.navigate_back", "Navigate Back")                                          \
     X(NavigateForward, "app.navigate_forward", "Navigate Forward")                                 \
+    X(CancelTabDrag, "app.cancel_tab_drag", "Cancel Tab Drag")                                     \
     X(CancelNavigation, "app.cancel_navigation", "Cancel Navigation")                              \
     X(RevertFile, "app.revert_file", "Revert File")                                                \
     X(SetSyntax, "app.set_syntax", "Set Syntax...")                                                \
@@ -197,7 +198,8 @@ namespace b3ed::ui {
 // Ключи состояния окна для "context" в кеймапе и "checkbox" в меню (StateContext
 // приложения). Единый список: приложение при старте проверяет, что все заданы, а тесты
 // проверяют встроенные кеймап и меню против него.
-inline constexpr std::array<std::string_view, 26> kAppStateKeys{
+inline constexpr std::array<std::string_view, 27> kAppStateKeys{
+    "tab_dragging",
     "overlay_visible",      "overlay_name",       "sidebar_visible",      "sidebar_has_focus", "editor_has_focus",
     "folder_open",          "find_panel_visible", "find_panel_has_focus", "find_panel_field",
     "find_panel_mode",      "find_in_selection", "find_regex",         "find_case_sensitive",  "find_whole_word",

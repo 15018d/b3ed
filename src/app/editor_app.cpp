@@ -199,6 +199,7 @@ void EditorApp::on_window_focus(bool gained) {
         for (const auto& b : workspace_.buffers()) check_external_change(*b);
         git_refresh();  // коммит, checkout, git add в терминале
     } else {
+        cancel_tab_drag();
         close_popups();
         // Без фокуса окна каретка не мигает (процессор спит) и не рисуется.
         // Поле настроек может смениться, пока окно неактивно; сам диалог живёт до выхода.
@@ -224,10 +225,12 @@ void EditorApp::on_key(const platform::KeyEvent& k) {
             if (settings_dialog_->visible()) {
                 const std::string_view command = m.binding->command;
                 // Модальное окно не передаёт глобальные действия документу под ним.
-                const bool allowed = command.starts_with("settings.") || command.starts_with("overlay.") ||
+                const bool allowed =
+                    command.starts_with("settings.") || command.starts_with("overlay.") ||
                     command.starts_with("editor.") || command == "app.open_settings" ||
                     command == "app.command_palette" || command == "app.open_menu" ||
-                    command == "app.reload_config" || command == "app.quit";
+                    command == "app.reload_config" || command == "app.cancel_tab_drag" ||
+                    command == "app.quit";
                 if (!allowed) break;
             }
             execute(m.binding->command, m.binding->args);
