@@ -31,6 +31,7 @@ struct SearchScope {
     std::vector<std::filesystem::path> roots;  // абсолютные
     std::vector<std::string> include;          // шаблоны имени файла (пусто — все)
     std::vector<std::string> exclude;          // шаблоны имени файла или каталога
+    std::filesystem::path project_root;        // база правил .gitignore для Where-подкаталогов
     FileFilter filter;                         // исключения из настроек
 };
 // Разобрать поле Where относительно папки проекта.

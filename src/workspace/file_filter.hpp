@@ -27,6 +27,7 @@ int natural_compare(std::string_view a, std::string_view b) noexcept;
 struct FileFilter {
     std::vector<std::string> folder_exclude = {};  // имена каталогов (шаблоны)
     std::vector<std::string> file_exclude = {};    // имена файлов (шаблоны)
+    bool respect_gitignore = true;                 // только индекс Ctrl+P и рекурсивный поиск
     bool excluded(std::string_view name, bool is_dir) const noexcept;
     friend bool operator==(const FileFilter&, const FileFilter&) = default;
 };

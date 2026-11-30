@@ -387,6 +387,7 @@ ui::EditorWidget& EditorApp::open_view(Buffer& b, std::optional<std::size_t> ind
 
 // Сохранён файл: settings.json и т. п. применяются сразу, дерево видит новые файлы.
 void EditorApp::on_saved(const std::filesystem::path& path) {
+    if (path.filename() == ".gitignore") index_dirty_ = true;
     for (const auto& buffer : workspace_.buffers())
         if (buffer->path() && *buffer->path() == path) plugin_event("document_saved", buffer.get());
     for (const auto& b : workspace_.buffers())

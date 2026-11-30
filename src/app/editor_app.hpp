@@ -110,8 +110,11 @@ constexpr std::string_view kWelcome =
     "Ctrl+Z / Ctrl+Shift+Z undo / redo · Ctrl+D next occurrence · Ctrl+Q quit\n";
 
 inline FileFilter file_filter_from_settings(const config::Settings& s) {
-    return FileFilter{.folder_exclude = s.get_strings("folder_exclude_patterns"),
-                      .file_exclude = s.get_strings("file_exclude_patterns")};
+    return FileFilter{
+        .folder_exclude = s.get_strings("folder_exclude_patterns"),
+        .file_exclude = s.get_strings("file_exclude_patterns"),
+        .respect_gitignore = s.get_bool("respect_gitignore"),
+    };
 }
 
 // Раскладка сплитов: виджет ↔ сессия (одна и та же форма дерева).

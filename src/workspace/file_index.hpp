@@ -10,6 +10,7 @@
 // результат poll(). Новый rebuild() отменяет незаконченный обход.
 
 #include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <filesystem>
 #include <functional>
@@ -27,12 +28,14 @@ class FileIndex {
 public:
     static constexpr std::size_t kMaxFiles = 300000;
 
-    explicit FileIndex(std::function<void()> notify) : notify_(std::move(notify)) {}
+    using Scan = std::function<std::vector<std::string>(
+        const std::filesystem::path&, const FileFilter&, const std::atomic<bool>&, bool&)>;
+    explicit FileIndex(std::function<void()> notify, Scan scan = {});
     FileIndex(const FileIndex&) = delete;
     FileIndex& operator=(const FileIndex&) = delete;
     FileIndex(FileIndex&&) = delete;
     FileIndex& operator=(FileIndex&&) = delete;
-    ~FileIndex() { cancel(); }
+    ~FileIndex();
 
     // Начать обход (прежний отменяется). Пустой root — очистить индекс.
     void rebuild(const std::filesystem::path& root, const FileFilter& filter);
@@ -64,10 +67,20 @@ private:
     bool truncated_ = false;
     std::uint64_t generation_ = 0;
 
-    std::jthread worker_;
     std::shared_ptr<std::atomic<bool>> cancelled_;
     std::mutex mutex_;
+    struct Job {
+        std::filesystem::path root;
+        FileFilter filter;
+        std::uint64_t generation;
+        std::shared_ptr<std::atomic<bool>> cancelled;
+    };
+    void work(const std::stop_token& stop);
+    Scan scan_;
+    std::condition_variable_any cv_;
+    std::optional<Job> pending_;
     std::optional<Result> ready_;
+    std::jthread worker_;  // последний: общие данные переживают работника
 };
 
 }  // namespace b3ed

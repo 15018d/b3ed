@@ -217,6 +217,7 @@ void EditorApp::apply_settings(const std::vector<std::string>& keys) {
         project_->set_filter(file_filter_from_settings(*settings_));
         index_dirty_ = true;
     }
+    if (changed("respect_gitignore")) index_dirty_ = true;
     const bool editor_changed = ui::EditorSettings::affected(keys);
     if (changed("caret_blink") || editor_changed) {
         for (ui::EditorWidget* e : all_views()) {

@@ -11,6 +11,7 @@
 #include "core/document.hpp"
 #include "core/utf8.hpp"
 #include "platform/fs.hpp"
+#include "workspace/ignore_files.hpp"
 
 namespace b3ed {
 namespace {
@@ -128,12 +129,18 @@ std::optional<FileHits> search_file(const Finder& finder, const std::filesystem:
             return std::nullopt;
         }
         LoadInfo info;
-        const auto document = Document::from_bytes(std::move(*bytes), &info);
+        const auto document = Document::from_bytes(std::move(*bytes), &info, native_line_ending(),
+                                                   [&] { return stop.stop_requested(); });
+        if (stop.stop_requested()) return std::nullopt;
+        if (!document) {
+            report_issue(stats, issues, path, IssueReason::kError, document.error().message);
+            return std::nullopt;
+        }
         if (info.binary) {
             report_issue(stats, issues, path, IssueReason::kBinary, "Binary file skipped");
             return std::nullopt;
         }
-        text = document.snapshot();
+        text = document->snapshot();
     }
     auto hits = ProjectSearch::search_text(finder, text, ProjectSearch::kMaxHits - stats.hits,
                                            &truncated, stop);
@@ -152,11 +159,101 @@ std::optional<FileHits> search_file(const Finder& finder, const std::filesystem:
     return fh;
 }
 
+// Обход каталога отделён от публикации порций и поиска в снимках документов.
+void search_directory(
+    const std::filesystem::path& root, const SearchScope& scope, const std::stop_token& stop,
+    const std::map<std::filesystem::path, TextSnapshot>& open,
+    std::unordered_set<std::filesystem::path>& visited_directories, const bool& truncated,
+    const std::function<void(const std::filesystem::path&)>& visit_file,
+    const std::function<void(const std::filesystem::path&, IssueReason, std::string_view)>&
+        report) {
+    std::error_code ec;
+    IgnoreFiles ignores([&] { return stop.stop_requested(); },
+                        [&](const auto& path, auto message) {
+                            report(path, IssueReason::kError,
+                                   "Cannot apply .gitignore: " + std::string(message));
+                        });
+    IgnoreFiles::Scope root_rules;
+    auto base = scope.project_root;
+    const auto relative = root.lexically_relative(base);
+    if (base.empty() || relative.empty() || *relative.begin() == "..") base = root;
+    if (scope.filter.respect_gitignore && ignores.root(base, root, root_rules)) return;
+    struct Directory {
+        std::filesystem::path path;
+        IgnoreFiles::Scope rules;
+    };
+    std::vector<Directory> dirs{{root, root_rules}};
+    for (std::size_t next = 0; next < dirs.size() && !truncated; ++next) {
+        if (stop.stop_requested()) return;
+        const auto dir = dirs[next];
+        auto directory = dir.path.lexically_normal();
+        if (!directory.has_filename()) directory = directory.parent_path();
+        if (!visited_directories.insert(std::move(directory)).second) continue;
+        std::vector<std::filesystem::path> files;
+        std::filesystem::directory_iterator it(dir.path, ec);
+        if (ec) {
+            report(dir.path, IssueReason::kError, "Cannot read directory: " + ec.message());
+            continue;
+        }
+        const auto rules = scope.filter.respect_gitignore && next != 0
+                               ? ignores.enter(dir.path, dir.rules)
+                               : dir.rules;
+        const std::filesystem::directory_iterator end;
+        while (it != end) {
+            if (stop.stop_requested()) return;
+            const auto entry = *it;
+            it.increment(ec);
+            if (ec)
+                report(dir.path, IssueReason::kError,
+                       "Cannot continue directory traversal: " + ec.message());
+            std::error_code type_ec;
+            const auto status = entry.status(type_ec);
+            const bool is_dir = !type_ec && std::filesystem::is_directory(status);
+            const std::string name = fs::to_utf8(entry.path().filename());
+            if (scope.filter.excluded(name, is_dir) || matches_any(scope.exclude, name)) continue;
+            if (scope.filter.respect_gitignore && ignores.excluded(rules, entry.path(), is_dir))
+                continue;
+            if (type_ec) {
+                if (includes_file(scope, name))
+                    report(entry.path(), IssueReason::kError,
+                           "Cannot inspect entry: " + type_ec.message());
+                continue;
+            }
+            if (is_dir) {
+                const bool is_link = entry.is_symlink(type_ec);
+                if (type_ec) {
+                    report(entry.path(), IssueReason::kError,
+                           "Cannot inspect directory: " + type_ec.message());
+                } else if (is_link) {
+                    report(entry.path(), IssueReason::kOther, "Directory symlink not followed");
+                } else {
+                    dirs.push_back({entry.path(), rules});
+                }
+            } else if (includes_file(scope, name)) {
+                if (std::filesystem::is_regular_file(status) || open.contains(entry.path()))
+                    files.push_back(entry.path());
+                else
+                    report(entry.path(), IssueReason::kOther, "Not a regular file");
+            }
+        }
+        // Внутри каталога — по имени: результаты в предсказуемом порядке.
+        std::ranges::sort(files, [](const auto& a, const auto& b) {
+            return natural_compare(fs::to_utf8(a.filename()), fs::to_utf8(b.filename())) < 0;
+        });
+        for (const auto& f : files) {
+            if (stop.stop_requested()) return;
+            if (truncated) break;
+            visit_file(f);
+        }
+    }
+}
+
 }  // namespace
 
 SearchScope parse_where(std::string_view where, const std::filesystem::path& project_root,
                         FileFilter filter) {
     SearchScope scope;
+    scope.project_root = project_root;
     scope.filter = std::move(filter);
     std::size_t pos = 0;
     while (pos <= where.size()) {
@@ -301,63 +398,8 @@ void ProjectSearch::run(const Finder& finder, const SearchScope& scope,
             report(root, IssueReason::kOther, "Not a regular file or directory");
             continue;
         }
-        std::vector<std::filesystem::path> dirs{root};
-        for (std::size_t next = 0; next < dirs.size() && !stats.truncated; ++next) {
-            if (stop.stop_requested()) return;
-            auto directory = dirs[next].lexically_normal();
-            if (!directory.has_filename()) directory = directory.parent_path();
-            if (!visited_directories.insert(std::move(directory)).second) continue;
-            std::vector<std::filesystem::path> files;
-            std::filesystem::directory_iterator it(dirs[next], ec);
-            if (ec) {
-                report(dirs[next], IssueReason::kError, "Cannot read directory: " + ec.message());
-                continue;
-            }
-            const std::filesystem::directory_iterator end;
-            while (it != end) {
-                if (stop.stop_requested()) return;
-                const auto entry = *it;
-                it.increment(ec);
-                if (ec)
-                    report(dirs[next], IssueReason::kError,
-                           "Cannot continue directory traversal: " + ec.message());
-                std::error_code type_ec;
-                const auto status = entry.status(type_ec);
-                const bool is_dir = !type_ec && std::filesystem::is_directory(status);
-                const std::string name = fs::to_utf8(entry.path().filename());
-                if (scope.filter.excluded(name, is_dir) || matches_any(scope.exclude, name)) continue;
-                if (type_ec) {
-                    if (includes_file(scope, name))
-                        report(entry.path(), IssueReason::kError,
-                               "Cannot inspect entry: " + type_ec.message());
-                    continue;
-                }
-                if (is_dir) {
-                    const bool is_link = entry.is_symlink(type_ec);
-                    if (type_ec)
-                        report(entry.path(), IssueReason::kError,
-                               "Cannot inspect directory: " + type_ec.message());
-                    else if (is_link)
-                        report(entry.path(), IssueReason::kOther, "Directory symlink not followed");
-                    else
-                        dirs.push_back(entry.path());
-                } else if (includes_file(scope, name)) {
-                    if (std::filesystem::is_regular_file(status) || open.contains(entry.path()))
-                        files.push_back(entry.path());
-                    else
-                        report(entry.path(), IssueReason::kOther, "Not a regular file");
-                }
-            }
-            // Внутри каталога — по имени: результаты в предсказуемом порядке.
-            std::ranges::sort(files, [](const auto& a, const auto& b) {
-                return natural_compare(fs::to_utf8(a.filename()), fs::to_utf8(b.filename())) < 0;
-            });
-            for (const auto& f : files) {
-                if (stop.stop_requested()) return;
-                if (stats.truncated) break;
-                visit_file(f);
-            }
-        }
+        search_directory(root, scope, stop, open, visited_directories, stats.truncated, visit_file,
+                         report);
     }
     // Папки нет (и Where пуст) — ищем по открытым файлам. Иначе открытые файлы, которых
     // обход не встретил, исключены (Where, настройки) — их не трогаем.

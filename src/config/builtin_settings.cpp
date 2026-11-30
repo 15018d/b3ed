@@ -194,6 +194,16 @@ const SettingsSchema& builtin_schema() {
                               "Language ids are declared by language packages (View > Set Syntax); \"plain\" — no highlighting.",});
 
         // ---- проект и интерфейс
+        s.add({
+            .key = "respect_gitignore",
+            .title = "Respect .gitignore",
+            .category = "files",
+            .default_value = true,
+            .description =
+                "Use local and nested .gitignore files in Go to File and Find in Files.\n"
+                "Explicit file paths in Where are still searched. Does not hide files in the "
+                "side bar.",
+        });
         s.add({.key = "folder_exclude_patterns",
                .default_value = json::Array{".git", ".svn", ".hg", "CVS", ".Trash", ".Trash-*"},
                .description = "Folders hidden in the side bar and the built-in dialogs ('*' and '?' wildcards)."});

@@ -93,6 +93,7 @@ void EditorApp::register_view_commands() {
     add_command("app.focus_sidebar", [this] { focus_sidebar(); });
     add_command("app.refresh_folder", [this] {
         if (project_) project_->refresh();
+        index_dirty_ = true;
     });
     add_command("app.reveal_in_sidebar", [this] { reveal_in_sidebar(); });
     add_command("app.split_right", [this] { split_active(ui::SplitDirection::kRight); });

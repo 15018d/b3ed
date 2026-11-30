@@ -27,16 +27,20 @@ void put(const std::filesystem::path& p, std::string_view text) {
 }
 
 // Запустить поиск и дождаться конца; результаты — путь (относительно root) → строки (с 1).
-std::map<std::string, std::vector<std::size_t>> run(const std::filesystem::path& root, const FindQuery& q,
-                                                    std::string_view where,
-                                                    std::map<std::filesystem::path, TextSnapshot> open = {},
-                                                    ProjectSearch::Stats* out_stats = nullptr) {
+std::map<std::string, std::vector<std::size_t>> run(
+    const std::filesystem::path& root, const FindQuery& q, std::string_view where,
+    std::map<std::filesystem::path, TextSnapshot> open = {},
+    ProjectSearch::Stats* out_stats = nullptr, bool respect_gitignore = true) {
     std::mutex m;
     std::condition_variable cv;
     ProjectSearch search([&] { cv.notify_all(); });
     auto finder = Finder::create(q);
     REQUIRE(finder);
-    search.start(std::move(*finder), parse_where(where, root, FileFilter{.folder_exclude = {".git"}, .file_exclude = {}}),
+    search.start(std::move(*finder),
+                 parse_where(where, root,
+                             FileFilter{.folder_exclude = {".git"},
+                                        .file_exclude = {},
+                                        .respect_gitignore = respect_gitignore}),
                  std::move(open));
     std::map<std::string, std::vector<std::size_t>> out;
     ProjectSearch::Stats stats;
@@ -302,4 +306,41 @@ TEST_CASE("project search: reaching the match cap is reported as an incomplete s
     CHECK(result.size() == 1);
     CHECK(result.contains("a_many.txt"));
     CHECK_FALSE(result.contains("z_after.txt"));
+}
+
+TEST_CASE("project search: local and nested gitignore apply to disk and unsaved snapshots") {
+    const test::TempDir dir;
+    const auto root = dir.path();
+    put(root / ".gitignore", "build/\n*.log\n");
+    put(root / "build/output.txt", "needle");
+    put(root / "src/.gitignore", "!keep.log\n");
+    put(root / "src/keep.log", "needle");
+    put(root / "src/hidden.log", "needle");
+    put(root / "visible.txt", "needle");
+    const std::map<std::filesystem::path, TextSnapshot> open{
+        {root / "src/hidden.log", Document::from_bytes("unsaved needle").snapshot()}};
+    const auto found = run(root, {.pattern = "needle"}, "", open);
+    CHECK(found.size() == 2);
+    CHECK(found.contains("src/keep.log"));
+    CHECK(found.contains("visible.txt"));
+    const auto nested = run(root, {.pattern = "needle"}, "src", open);
+    CHECK(nested.size() == 1);
+    CHECK(nested.contains("src/keep.log"));
+    CHECK(run(root, {.pattern = "needle"}, "build", open).empty());
+    const auto direct = run(root, {.pattern = "unsaved"}, "src/hidden.log", open);
+    CHECK(direct.contains("src/hidden.log"));
+    const auto all = run(root, {.pattern = "needle"}, "", open, nullptr, false);
+    CHECK(all.size() == 4);
+}
+
+TEST_CASE("project search: excessive ignore rules are reported without hiding source files") {
+    const test::TempDir dir;
+    put(dir.path() / ".gitignore", std::string(4097, 'x'));
+    put(dir.path() / "source.txt", "needle");
+    ProjectSearch::Stats stats;
+    const auto found = run(dir.path(), {.pattern = "needle"}, "", {}, &stats);
+    CHECK(found.contains("source.txt"));
+    CHECK(stats.errors == 1);
+    REQUIRE(stats.issues.size() == 1);
+    CHECK(stats.issues.front().path.ends_with(".gitignore"));
 }
