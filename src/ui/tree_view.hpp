@@ -110,6 +110,13 @@ private:
 // границы между колонками, y — для горизонтальной между строками).
 class Splitter final : public Widget {
 public:
+    enum class Direction : std::uint8_t { Columns, Rows };
+    explicit Splitter(Direction direction = Direction::Columns) : direction_(direction) {}
+    void set_direction(Direction direction) { direction_ = direction; }
+    platform::MouseCursor mouse_cursor() const override {
+        return direction_ == Direction::Columns ? platform::MouseCursor::ResizeHorizontal
+                                                : platform::MouseCursor::ResizeVertical;
+    }
     std::function<void(float x, float y)> on_drag;
 
     bool on_mouse_down(const platform::MouseButtonEvent& e) override { return e.button == platform::MouseButton::Left; }
@@ -121,6 +128,7 @@ public:
     void paint(PaintContext& ctx) override;
 
 private:
+    Direction direction_;
     bool hover_ = false;
 };
 

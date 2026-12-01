@@ -240,7 +240,8 @@ void SplitLayout::rebuild_splitters() {
     const auto visit = [this](auto& self, Node& n) -> void {
         if (n.group) return;
         for (std::size_t i = 0; i + 1 < n.children.size(); ++i) {
-            Splitter* s = add_child(std::make_unique<Splitter>());
+            Splitter* s = add_child(std::make_unique<Splitter>(n.row ? Splitter::Direction::Columns
+                                                                     : Splitter::Direction::Rows));
             Node* node = &n;
             s->on_drag = [this, node, i](float x, float y) {
                 // Граница i между детьми i и i+1: новая доля по положению мыши в узле.

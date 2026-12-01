@@ -164,6 +164,7 @@ void WidgetHost::set_focus(Widget* w) {
 }
 
 bool WidgetHost::mouse_button(const platform::MouseButtonEvent& e) {
+    pointer_ = PointerPosition{e.x, e.y};
     // Дополнительная кнопка не завершает жест и не запускает действие под курсором.
     if (captured_ && e.button != captured_button_) return true;
     if (!e.down) {
@@ -196,6 +197,16 @@ void WidgetHost::cancel_mouse() {
     if (Widget* captured = std::exchange(captured_, nullptr)) captured->on_mouse_cancel();
 }
 
+platform::MouseCursor WidgetHost::mouse_cursor() const {
+    const Widget* target = captured_;
+    if (!target && pointer_) {
+        const auto [x, y] = *pointer_;
+        // Оверлей блокирует действие на границе за его пределами.
+        target = overlay_ ? overlay_->hit_test(x, y) : hit(x, y);
+    }
+    return target ? target->mouse_cursor() : platform::MouseCursor::Arrow;
+}
+
 void WidgetHost::forget(const Widget& subtree) {
     if (focus_ && focus_->is_within(subtree)) focus_ = nullptr;  // без on_focus_changed: виджет уходит
     if (captured_ && captured_->is_within(subtree)) captured_ = nullptr;
@@ -209,6 +220,7 @@ void WidgetHost::forget(const Widget& subtree) {
 }
 
 bool WidgetHost::mouse_move(const platform::MouseMoveEvent& e) {
+    pointer_ = PointerPosition{e.x, e.y};
     if (captured_ && captured_button_ == platform::MouseButton::Left && e.left_down) {
         captured_->on_mouse_drag(e);
         return true;
@@ -226,10 +238,12 @@ bool WidgetHost::mouse_move(const platform::MouseMoveEvent& e) {
 }
 
 void WidgetHost::mouse_leave() {
+    pointer_.reset();
     if (Widget* h = std::exchange(hovered_, nullptr)) h->on_hover_leave();
 }
 
 bool WidgetHost::wheel(const platform::WheelEvent& e) {
+    pointer_ = PointerPosition{e.x, e.y};
     Widget* hit = overlay_ ? overlay_->hit_test(e.x, e.y) : this->hit(e.x, e.y);
     for (Widget* w = hit; w; w = w->parent())
         if (w->on_wheel(e)) return true;

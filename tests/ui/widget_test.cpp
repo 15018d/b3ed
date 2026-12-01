@@ -21,6 +21,7 @@ public:
         : name_(std::move(name)), log_(&log), focusable_(focusable), captures_(captures) {}
 
     bool focusable() const override { return focusable_; }
+    platform::MouseCursor mouse_cursor() const override { return cursor; }
     std::uint64_t content_revision() const override { return revision; }
     std::optional<Clock::time_point> next_tick() const override { return tick_at; }
     void tick(Clock::time_point /*now*/) override {
@@ -44,6 +45,7 @@ public:
     void on_hover(const platform::MouseMoveEvent& /*e*/) override { ++hovers; }
     void on_hover_leave() override { log_->push_back(name_ + ":leave"); }
 
+    platform::MouseCursor cursor = platform::MouseCursor::Arrow;
     int hovers = 0;
 
     std::uint64_t revision = 0;
@@ -320,4 +322,68 @@ TEST_CASE("widgets: cancelling capture stops the gesture without releasing or ac
     right.down = false;
     CHECK(f.host->mouse_button(right));
     CHECK(f.log == std::vector<std::string>{"field:down", "field:up"});
+}
+
+TEST_CASE("widgets: cursor follows the pointer and stays with the captured widget") {
+    Fixture f;
+    using Cursor = platform::MouseCursor;
+    f.field->cursor = Cursor::ResizeHorizontal;
+    f.panel->cursor = Cursor::ResizeVertical;
+    CHECK(f.host->mouse_cursor() == Cursor::Arrow);
+    f.host->mouse_move({.x = 30, .y = 50});
+    CHECK(f.host->mouse_cursor() == Cursor::ResizeHorizontal);
+    f.host->mouse_button(press(30, 50));
+    f.host->mouse_move({.x = 90, .y = 50, .left_down = true});
+    CHECK(f.host->mouse_cursor() == Cursor::ResizeHorizontal);
+    SUBCASE("release") {
+        f.host->mouse_leave();
+        CHECK(f.host->mouse_cursor() == Cursor::ResizeHorizontal);
+        f.host->mouse_button(press(90, 50, false));
+    }
+    SUBCASE("cancel") {
+        f.host->cancel_mouse();
+    }
+    CHECK(f.host->mouse_cursor() == Cursor::ResizeVertical);
+    f.host->mouse_leave();
+    CHECK(f.host->mouse_cursor() == Cursor::Arrow);
+}
+
+TEST_CASE("widgets: overlays and popups update the cursor without pointer movement") {
+    Fixture f;
+    using Cursor = platform::MouseCursor;
+    f.field->cursor = Cursor::ResizeHorizontal;
+    f.host->mouse_move({.x = 30, .y = 50});
+    Probe overlay("overlay", f.log);
+    overlay.cursor = Cursor::ResizeVertical;
+    overlay.set_bounds({20, 20, 20, 20});
+    f.host->show_overlay(overlay, {});
+    CHECK(f.host->mouse_cursor() == Cursor::Arrow);  // за модальным оверлеем граница недоступна
+    overlay.set_bounds({20, 20, 20, 60});
+    CHECK(f.host->mouse_cursor() == Cursor::ResizeVertical);
+    f.host->hide_overlay();
+    CHECK(f.host->mouse_cursor() == Cursor::ResizeHorizontal);
+    Probe popup("popup", f.log);
+    popup.set_bounds({20, 20, 20, 60});
+    f.host->add_popup(popup);
+    CHECK(f.host->mouse_cursor() == Cursor::Arrow);
+    f.host->remove_popup(popup);
+    CHECK(f.host->mouse_cursor() == Cursor::ResizeHorizontal);
+}
+
+TEST_CASE("widgets: cursor is recomputed after layout, visibility and widget removal") {
+    Fixture f;
+    using Cursor = platform::MouseCursor;
+    f.field->cursor = Cursor::ResizeHorizontal;
+    f.host->mouse_move({.x = 30, .y = 50});
+    f.field->set_bounds({0, 0, 50, 20});
+    CHECK(f.host->mouse_cursor() == Cursor::Arrow);
+    f.field->set_bounds({0, 0, 50, 100});
+    CHECK(f.host->mouse_cursor() == Cursor::ResizeHorizontal);
+    f.field->set_visible(false);
+    CHECK(f.host->mouse_cursor() == Cursor::Arrow);
+    f.field->set_visible(true);
+    CHECK(f.host->mouse_cursor() == Cursor::ResizeHorizontal);
+    auto removed = f.host->root().remove_child(*f.field);
+    REQUIRE(removed);
+    CHECK(f.host->mouse_cursor() == Cursor::Arrow);
 }

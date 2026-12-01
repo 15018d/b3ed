@@ -443,6 +443,7 @@ tabs tab_drag_reorder '' 'r.txt s.txt t.txt' drag:210,52,5,52 sleep:0.3 ctrl+Tab
     expect_tab tab_drag_reorder t.txt 'T' && expect_tab tab_drag_reorder r.txt - && finish tab_drag_reorder ctrl+q
 
 python3 "$HERE/tab_drag.py" "$B3ED" || failed=1
+python3 "$HERE/resize_cursor.py" "$B3ED" || failed=1
 bash "$HERE/comments.sh" "$B3ED" || failed=1
 bash "$HERE/graphemes.sh" "$B3ED" || failed=1
 bash "$HERE/indentation.sh" "$B3ED" || failed=1

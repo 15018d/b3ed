@@ -3,6 +3,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <array>
 #include <format>
 #include <memory>
 #include <utility>
@@ -181,6 +182,8 @@ std::string take_sdl_string(char* s) {
 struct Window::Impl {
     SDL_Window* window = nullptr;
     SDL_GLContext gl = nullptr;
+    std::array<SDL_Cursor*, 2> cursors{};
+    std::array<bool, 2> cursor_attempted{};
 
     Impl() = default;
     Impl(const Impl&) = delete;
@@ -188,6 +191,11 @@ struct Window::Impl {
     Impl(Impl&&) = delete;
     Impl& operator=(Impl&&) = delete;
     ~Impl() {
+        for (SDL_Cursor* cursor : cursors) {
+            if (!cursor) continue;
+            if (SDL_GetCursor() == cursor) SDL_SetCursor(SDL_GetDefaultCursor());
+            SDL_DestroyCursor(cursor);
+        }
         if (gl) SDL_GL_DestroyContext(gl);
         if (window) SDL_DestroyWindow(window);
     }
@@ -216,6 +224,23 @@ float Window::display_scale() const noexcept {
 }
 
 void Window::set_title(std::string_view title) { SDL_SetWindowTitle(impl_->window, std::string(title).c_str()); }
+
+void Window::set_mouse_cursor(MouseCursor cursor) {
+    if (!impl_) return;
+    SDL_Cursor* selected = SDL_GetDefaultCursor();
+    if (cursor != MouseCursor::Arrow) {
+        const bool horizontal = cursor == MouseCursor::ResizeHorizontal;
+        const std::size_t index = horizontal ? 0 : 1;
+        // Лениво и однократно: неподдерживаемая форма оставляет обычную стрелку.
+        if (!impl_->cursor_attempted[index]) {
+            impl_->cursor_attempted[index] = true;
+            impl_->cursors[index] = SDL_CreateSystemCursor(
+                horizontal ? SDL_SYSTEM_CURSOR_EW_RESIZE : SDL_SYSTEM_CURSOR_NS_RESIZE);
+        }
+        if (impl_->cursors[index]) selected = impl_->cursors[index];
+    }
+    if (selected && SDL_GetCursor() != selected) SDL_SetCursor(selected);
+}
 
 void Window::swap_buffers() { SDL_GL_SwapWindow(impl_->window); }
 

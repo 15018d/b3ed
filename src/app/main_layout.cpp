@@ -93,6 +93,7 @@ void MainLayout::layout() {
         const float maximum = std::max(0.0F, width - (cell * 12) - separator);
         const float preview = std::clamp(preview_width_, std::min(maximum, cell * 24), maximum);
         width = std::max(0.0F, width - preview - separator);
+        terminal_splitter_->set_direction(ui::Splitter::Direction::Columns);
         terminal_splitter_->set_bounds({left + width, top, separator, middle_h});
         output_->set_bounds({left + width + separator, top, preview, middle_h});
     } else if (terminal_->visible() || output_->visible()) {
@@ -102,6 +103,7 @@ void MainLayout::layout() {
         const float minimum = std::min(maximum, output_->visible() && output_->form() ? output_->preferred_height() : measurer_->line_height() * 5);
         const float height = std::clamp(output_->visible() ? output_height_ : terminal_height_, minimum, maximum);
         editor_height = std::max(0.0F, middle_h - height - separator);
+        terminal_splitter_->set_direction(ui::Splitter::Direction::Rows);
         terminal_splitter_->set_bounds({left, top + editor_height, width, separator});
         dock->set_bounds({left, top + editor_height + separator, width, height});
     }

@@ -77,6 +77,9 @@ struct TextEditingEvent {
     int cursor = 0;  // позиция курсора внутри композиции (в символах)
 };
 
+// Системная форма указателя; SDL-типы остаются внутри платформенного слоя.
+enum class MouseCursor : std::uint8_t { Arrow, ResizeHorizontal, ResizeVertical };
+
 enum class MouseButton : std::uint8_t { Left, Middle, Right, X1, X2 };
 
 struct MouseButtonEvent {
@@ -164,6 +167,7 @@ public:
     float display_scale() const noexcept;
 
     void set_title(std::string_view title);
+    void set_mouse_cursor(MouseCursor cursor);
     void swap_buffers();
 
     // Ввод текста (включает IME). Прямоугольник — где сейчас каретка, чтобы окно

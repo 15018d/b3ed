@@ -354,6 +354,7 @@ void EditorApp::after_events() {
         window_->set_text_input_area(static_cast<int>(caret.x), static_cast<int>(caret.y),
                                      static_cast<int>(caret.w), static_cast<int>(caret.h));
     }
+    window_->set_mouse_cursor(host_->mouse_cursor());
     // Выделенный текст становится «первичным выделением» (поведение X11).
     if (!active) return;
     const Selection& p = active->selections().primary();

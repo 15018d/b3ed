@@ -334,3 +334,30 @@ TEST_CASE("tree view: cancelling a press or drag never activates or moves a file
                                    .down = false}));
     CHECK(actions == 0);
 }
+
+TEST_CASE("splitters: cursor matches the resize direction in nested groups") {
+    auto fonts = system_fonts();
+    REQUIRE(fonts);
+    FontMeasurer measurer(*fonts);
+    auto owner = std::make_unique<SplitLayout>(measurer);
+    SplitLayout& split = *owner;
+    WidgetHost host(std::move(owner));
+    host.set_bounds({0, 0, 1000, 600});
+    EditorGroup& left = *split.groups().front();
+    EditorGroup& top = split.split(left, SplitDirection::kRight);
+    const float x = (left.bounds().right() + top.bounds().x) / 2;
+    host.mouse_move({.x = x, .y = 100});
+    CHECK(host.mouse_cursor() == platform::MouseCursor::ResizeHorizontal);
+    EditorGroup& bottom = split.split(top, SplitDirection::kDown);
+    CHECK(host.mouse_cursor() == platform::MouseCursor::ResizeHorizontal);
+    const float y = (top.bounds().bottom() + bottom.bounds().y) / 2;
+    const float right_x = top.bounds().x + top.bounds().w / 2;
+    host.mouse_move({.x = right_x, .y = y});
+    CHECK(host.mouse_cursor() == platform::MouseCursor::ResizeVertical);
+    host.mouse_button({.x = right_x, .y = y, .button = platform::MouseButton::Left});
+    host.mouse_move({.x = right_x, .y = 500, .left_down = true});
+    CHECK(host.mouse_cursor() == platform::MouseCursor::ResizeVertical);
+    host.mouse_button(
+        {.x = right_x, .y = 550, .button = platform::MouseButton::Left, .down = false});
+    CHECK(host.mouse_cursor() == platform::MouseCursor::Arrow);
+}

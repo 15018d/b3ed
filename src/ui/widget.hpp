@@ -80,6 +80,7 @@ public:
     virtual void layout() {}                       // расставить детей внутри bounds()
     virtual void paint(PaintContext& ctx);         // по умолчанию — дети
     virtual bool focusable() const { return false; }
+    virtual platform::MouseCursor mouse_cursor() const { return platform::MouseCursor::Arrow; }
     virtual std::uint64_t content_revision() const { return 0; }
     // Ближайший момент, когда виджету нужен tick() (мигание, анимация, автопрокрутка).
     virtual std::optional<Clock::time_point> next_tick() const { return std::nullopt; }
@@ -151,6 +152,8 @@ public:
     bool mouse_button(const platform::MouseButtonEvent& e);
     // Например, при потере фокуса окна. Получатель извещается после снятия захвата.
     void cancel_mouse();
+    // Захват имеет приоритет; без него заново проверяем точку после смены раскладки/оверлея.
+    platform::MouseCursor mouse_cursor() const;
     bool mouse_move(const platform::MouseMoveEvent& e);
     void mouse_leave();  // мышь ушла из окна
     bool wheel(const platform::WheelEvent& e);
@@ -178,6 +181,11 @@ private:
     Widget* focus_ = nullptr;
     Widget* captured_ = nullptr;  // получает протягивание до отпускания своей кнопки
     platform::MouseButton captured_button_ = platform::MouseButton::Left;
+    struct PointerPosition {
+        float x;
+        float y;
+    };
+    std::optional<PointerPosition> pointer_;
     Widget* hovered_ = nullptr;   // под мышью (для on_hover_leave)
     std::uint64_t revision_ = 1;
 };
