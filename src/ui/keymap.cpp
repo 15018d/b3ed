@@ -36,6 +36,10 @@ constexpr std::array<std::pair<std::string_view, Key>, 21> kNamedKeys = {{
     {"pgdn", Key::PageDown},   {"ins", Key::Insert},       {"bksp", Key::Backspace},
 }};
 
+bool extends_keys(const std::vector<KeyChord>& prefix, const std::vector<KeyChord>& keys) {
+    return keys.size() > prefix.size() && std::equal(prefix.begin(), prefix.end(), keys.begin());
+}
+
 std::string lower(std::string_view s) {
     std::string out(s);
     std::ranges::transform(out, out.begin(), [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
@@ -180,12 +184,25 @@ std::vector<std::string> ContextChain::keys() const {
 }
 
 void Keymap::bind(Binding binding) {
+    index_dirty_ = true;
     // Безусловное отключение снимает и контекстные варианты стандартной привязки.
     std::erase_if(bindings_, [&](const Binding& b) {
         return b.keys == binding.keys &&
                ((binding.command.empty() && binding.context.empty()) || b.context == binding.context);
     });
     if (!binding.command.empty() && !binding.keys.empty()) bindings_.push_back(std::move(binding));
+}
+
+void Keymap::ensure_index() const {
+    if (!index_dirty_) return;
+    by_first_.clear();
+    by_command_.clear();
+    for (std::size_t i = 0; i < bindings_.size(); ++i) {
+        const auto& binding = bindings_[i];
+        by_first_[binding.keys.front()].push_back(i);
+        by_command_[binding.command].push_back(i);
+    }
+    index_dirty_ = false;
 }
 
 bool Keymap::bind(std::string_view chord, std::string command, json::Object args) {
@@ -318,37 +335,31 @@ Status Keymap::load_json(std::string_view text, std::string_view source, const c
         b.command = *command;
         bind(std::move(b));  // пустая команда — отключение
     }
+    ensure_index();
     return {};
 }
 
 Keymap::Match Keymap::feed(const platform::KeyEvent& ev, const ContextProvider* contexts) {
     // Отпускания и «голые» модификаторы не меняют начатую последовательность.
     if (!ev.down || ev.key == Key::Unknown) return {};
-    std::vector<KeyChord> seq = pending_;
-    seq.push_back({ev.key, ev.key == Key::Char ? ev.ch : 0, ev.mods});
-
-    // Привязка активна, если выполнены все условия её контекста.
-    const auto active = [&](const Binding& b) {
-        if (b.context.empty()) return true;
-        if (!contexts) return false;
-        return conditions_hold(b.context, contexts);
-    };
+    ensure_index();
+    const bool was_pending = !pending_.empty();
+    // Буфер сохраняет ёмкость: обычное нажатие не выделяет память заново.
+    pending_.push_back({ev.key, ev.key == Key::Char ? ev.ch : 0, ev.mods});
     const Binding* exact = nullptr;
     bool longer = false;
-    for (const Binding& b : bindings_) {
-        const bool is_exact = b.keys == seq;
-        const bool is_longer = b.keys.size() > seq.size() && std::equal(seq.begin(), seq.end(), b.keys.begin());
-        if ((!is_exact && !is_longer) || !active(b)) continue;
-        if (is_exact) exact = &b;  // последняя подходящая побеждает
-        if (is_longer) longer = true;
+    if (const auto found = by_first_.find(pending_.front()); found != by_first_.end()) {
+        for (const auto index : found->second) {
+            const Binding& binding = bindings_[index];
+            const bool is_exact = binding.keys == pending_;
+            const bool is_longer = extends_keys(pending_, binding.keys);
+            if ((!is_exact && !is_longer) || !conditions_hold(binding.context, contexts)) continue;
+            if (is_exact) exact = &binding;  // последняя подходящая побеждает
+            if (is_longer) longer = true;
+        }
     }
-    const bool was_pending = !pending_.empty();
-    // Есть более длинная (активная) последовательность с этим началом — ждём (как в VS Code:
-    // одиночная привязка того же сочетания перекрывается аккордом).
-    if (longer) {
-        pending_ = std::move(seq);
-        return {Match::Kind::kPrefix, nullptr, false};
-    }
+    // Активное продолжение перекрывает одиночную привязку того же префикса.
+    if (longer) return {Match::Kind::kPrefix, nullptr, false};
     pending_.clear();
     if (exact) return {Match::Kind::kCommand, exact, false};
     return {Match::Kind::kNone, nullptr, was_pending};
@@ -356,19 +367,26 @@ Keymap::Match Keymap::feed(const platform::KeyEvent& ev, const ContextProvider* 
 
 std::optional<std::string> Keymap::shortcut_for(std::string_view command, const json::Object& args,
                                                 const ContextProvider* contexts) const {
-    // Проверяем контексты только кандидата и поздних привязок тех же клавиш.
-    // Палитра запрашивает подсказку для каждой команды при каждом изменении запроса:
-    // полный перебор контекстов остальных команд здесь заметно задерживает ввод.
-    const auto active = [&](const Binding& b) {
-        return b.context.empty() || (contexts && conditions_hold(b.context, contexts));
-    };
-    for (auto it = bindings_.rbegin(); it != bindings_.rend(); ++it) {
-        const Binding& b = *it;
-        if (b.command != command || b.args != args || !active(b)) continue;
-        const bool shadowed = std::any_of(bindings_.rbegin(), it, [&](const Binding& later) {
-            return later.keys == b.keys && active(later);
-        });
-        if (!shadowed) return format_keys(b.keys);
+    ensure_index();
+    const auto commands = by_command_.find(command);
+    if (commands == by_command_.end()) return std::nullopt;
+    for (const auto index : std::views::reverse(commands->second)) {
+        const Binding& binding = bindings_[index];
+        if (binding.args != args || !conditions_hold(binding.context, contexts)) continue;
+        bool shadowed = false;
+        const auto candidates = by_first_.find(binding.keys.front());
+        if (candidates != by_first_.end()) {
+            for (const auto other_index : candidates->second) {
+                const Binding& other = bindings_[other_index];
+                const bool later_exact = other_index > index && other.keys == binding.keys;
+                if ((later_exact || extends_keys(binding.keys, other.keys)) &&
+                    conditions_hold(other.context, contexts)) {
+                    shadowed = true;
+                    break;
+                }
+            }
+        }
+        if (!shadowed) return format_keys(binding.keys);
     }
     return std::nullopt;
 }

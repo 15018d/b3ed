@@ -114,6 +114,7 @@ if(B3ED_BUILD_GUI)
     ui/editor_settings_test.cpp
     ui/font_measurer_test.cpp
     ui/keymap_layout_test.cpp
+    ui/keymap_index_test.cpp
     ui/menu_test.cpp
     ui/path_picker_test.cpp
     ui/quick_panel_test.cpp

@@ -20,8 +20,11 @@
 // Значения ключей дают провайдеры (ContextProvider): редактор, настройки, позже — панели,
 // язык файла, плагины. Привязки с одной последовательностью клавиш, но разными
 // контекстами сосуществуют; побеждает последняя подходящая.
+// Объект принадлежит UI-потоку. Индексы меняются вместе с привязками, контексты — живые.
 
+#include <compare>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -39,7 +42,7 @@ struct KeyChord {
     char32_t ch = 0;  // для Key::Char — символ клавиши (строчный латинский)
     platform::Modifiers mods = platform::kModNone;
 
-    friend bool operator==(const KeyChord&, const KeyChord&) = default;
+    friend auto operator<=>(const KeyChord&, const KeyChord&) = default;
 };
 
 // "ctrl+shift+z", "alt+up", "f3", "ctrl+/" → KeyChord. Регистр не важен.
@@ -142,8 +145,13 @@ public:
     std::size_t size() const noexcept { return bindings_.size(); }
 
 private:
+    void ensure_index() const;
     std::vector<Binding> bindings_;
     std::vector<KeyChord> pending_;
+    // Только индексы привязок: результаты проверки контекстов никогда не кешируются.
+    mutable std::map<KeyChord, std::vector<std::size_t>> by_first_;
+    mutable std::map<std::string, std::vector<std::size_t>, std::less<>> by_command_;
+    mutable bool index_dirty_ = true;
 };
 
 // Кеймап по умолчанию: встроенный default_keybindings.json. Ошибки в нём — ошибка сборки
