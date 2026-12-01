@@ -121,7 +121,23 @@ void QuickPanel::close() {
 }
 
 void QuickPanel::refresh() {
-    if (open_) refilter();
+    if (!open_) return;
+    // Порядок может измениться при фоновом обновлении. Позиционные id владельцев
+    // иногда переиспользуются: сохраняем выбор только при прежнем содержимом пункта.
+    std::optional<QuickItem> chosen;
+    if (selected_ < items_.size() && !items_[selected_].id.empty()) chosen = items_[selected_];
+    const auto previous_scroll = scroll_;
+    refilter();
+    if (!chosen) return;
+    const auto& previous = *chosen;
+    const auto found = std::ranges::find_if(items_, [&](const QuickItem& item) {
+        return item.id == previous.id && item.label == previous.label &&
+               item.detail == previous.detail && item.hint == previous.hint;
+    });
+    if (found == items_.end()) return;
+    selected_ = static_cast<std::size_t>(found - items_.begin());
+    scroll_ = std::min(previous_scroll, items_.size() - visible_rows());
+    ensure_selected_visible();
 }
 
 void QuickPanel::set_empty_text(std::string text) {

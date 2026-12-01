@@ -458,6 +458,7 @@ bash "$HERE/search_results.sh" "$B3ED" || failed=1
 python3 "$HERE/search_diagnostics.py" "$B3ED" || failed=1
 python3 "$HERE/gitignore.py" "$B3ED" || failed=1
 python3 "$HERE/file_index_refresh.py" "$B3ED" || failed=1
+python3 "$HERE/quick_selection.py" "$B3ED" || failed=1
 
 # Управляемый LSP-сервер: дополнение, сниппеты, диапазоны, отмена, подсказки параметров.
 bash "$HERE/completion.sh" "$B3ED" || failed=1
