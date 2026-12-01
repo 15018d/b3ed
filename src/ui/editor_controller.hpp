@@ -221,7 +221,9 @@ private:
     };
     // Прямоугольник между (row_a, x_a) и (row_b, x_b): по выделению на каждый визуальный
     // ряд; основное — в ряду row_b (где мышь).
-    SelectionSet column_selection(std::size_t row_a, float x_a, std::size_t row_b, float x_b);
+    SelectionSet column_selection(std::size_t row_a, float x_a, std::size_t row_b, float x_b,
+                                  bool include_end = false);
+    void extend_column(EditorCommand cmd);
     std::size_t row_at(float y) const;
 
     std::string line_text(std::size_t line) const;
@@ -282,6 +284,15 @@ private:
     std::string preedit_;
     int preedit_cursor_ = 0;
     std::optional<Drag> drag_;
+    // Позиции углов привязаны к тексту: уточнение числа рядов выше них не сдвигает рамку.
+    // Желаемый x сохраняется и за концом короткого ряда.
+    struct KeyboardColumn {
+        Selection anchor;
+        Selection head;
+        float anchor_x;
+        float head_x;
+    };
+    std::optional<KeyboardColumn> keyboard_column_;
     std::string last_error_;
     std::uint64_t revision_ = 1;
     bool own_edit_ = false;               // идёт наша правка (не переносить курсоры повторно)

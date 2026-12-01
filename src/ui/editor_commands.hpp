@@ -44,6 +44,10 @@ namespace b3ed::ui {
     X(ExpandToLine, "editor.expand_to_line", "Expand Selection to Line")            \
     X(SplitIntoLines, "editor.split_into_lines", "Split Selection into Lines")        \
     X(AddNextOccurrence, "editor.add_next_occurrence", "Add Next Occurrence")  \
+    X(ColumnSelectUp, "editor.column_select_up", "Column Select Up") \
+    X(ColumnSelectDown, "editor.column_select_down", "Column Select Down") \
+    X(ColumnSelectLeft, "editor.column_select_left", "Column Select Left") \
+    X(ColumnSelectRight, "editor.column_select_right", "Column Select Right") \
     X(AddCursorAbove, "editor.add_cursor_above", "Add Cursor Above")        \
     X(AddCursorBelow, "editor.add_cursor_below", "Add Cursor Below")        \
     X(CollapseSelections, "editor.collapse_selections", "Single Selection") \

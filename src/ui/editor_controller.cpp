@@ -44,6 +44,7 @@ EditorController::EditorController(std::shared_ptr<Document> doc, TextMeasurer& 
     wrap_.reset(doc_->text());
     syntax_indent_.reset(options.indent_syntax);
     doc_changed_ = doc_->on_change().connect([this](const DocumentChange& c) {
+        keyboard_column_.reset();
         // Карту переноса обновляем при ЛЮБОЙ правке (и своей тоже)...
         wrap_.on_change(c.before, c.after, c.changes);
         syntax_indent_.invalidate(c.changes);
@@ -111,6 +112,7 @@ void EditorController::map_highlights(std::span<const TextChange> changes) {
 }
 
 void EditorController::set_selections(SelectionSet sels) {
+    keyboard_column_.reset();
     sels_ = std::move(sels);
     sels_.clamp(doc_->text().size());
     occurrence_whole_word_ = false;
@@ -146,6 +148,7 @@ void EditorController::invalidate_layout() {
 }
 
 void EditorController::update_wrap_width() {
+    keyboard_column_.reset();
     // Ширина переноса — область текста минус ячейка (чтобы каретка в конце ряда была видна).
     const float w = options_.word_wrap ? std::max(measurer_->cell_width() * 8, view_w_ - measurer_->cell_width()) : 0;
     wrap_.set_width(view_w_ > 0 ? w : 0, doc_->text());
@@ -298,6 +301,7 @@ void EditorController::align_selections() {
 }
 
 void EditorController::after_edit() {
+    keyboard_column_.reset();
     align_selections();
     occurrence_whole_word_ = occurrence_whole_word_ && sels_.size() > 1;
     reveal_primary();
@@ -811,8 +815,16 @@ void EditorController::paste() {
 bool EditorController::execute(EditorCommand cmd) {
     using C = EditorCommand;
     const float lh = measurer_->line_height();
+    const bool column = cmd == C::ColumnSelectLeft || cmd == C::ColumnSelectRight ||
+                        cmd == C::ColumnSelectUp || cmd == C::ColumnSelectDown;
+    if (!column && cmd != C::Copy && cmd != C::ScrollLineUp && cmd != C::ScrollLineDown)
+        keyboard_column_.reset();
     const int page = std::max(1, static_cast<int>(view_h_ / lh) - 1);
     switch (cmd) {
+        case C::ColumnSelectLeft: case C::ColumnSelectRight:
+        case C::ColumnSelectUp: case C::ColumnSelectDown:
+            extend_column(cmd);
+            return true;
         case C::CursorLeft: case C::CursorRight: case C::CursorWordLeft: case C::CursorWordRight:
         case C::CursorHome: case C::CursorEnd: case C::CursorDocumentStart: case C::CursorDocumentEnd:
             apply_motion(cmd, false);
@@ -918,6 +930,34 @@ bool EditorController::execute(EditorCommand cmd) {
     return false;
 }
 
+void EditorController::extend_column(EditorCommand cmd) {
+    using C = EditorCommand;
+    drag_.reset();
+    if (!keyboard_column_) {
+        const Selection& primary = sels_.primary();
+        const float x = visual_x(primary);
+        keyboard_column_ = KeyboardColumn{primary, primary, x, x};
+    }
+    auto& box = *keyboard_column_;
+    // Перед шагом вверх уточняем высоту предыдущей строки: оценка переноса
+    // по числу ячеек может отличаться от разбиения по словам.
+    if (cmd == C::ColumnSelectUp && wrap_.enabled()) {
+        const auto line = doc_->text().line_of_offset(box.head.head);
+        if (line > 0) line_wrap(line - 1);
+    }
+    auto row = visual_row(box.head);
+    if (cmd == C::ColumnSelectUp && row > 0) --row;
+    if (cmd == C::ColumnSelectDown && row + 1 < wrap_.total_rows()) ++row;
+    if (cmd == C::ColumnSelectLeft) box.head_x = std::max(0.0F, box.head_x - measurer_->cell_width());
+    if (cmd == C::ColumnSelectRight) box.head_x += measurer_->cell_width();
+
+    box.head = caret_at_row(row, box.head_x, true);
+    sels_ = column_selection(visual_row(box.anchor), box.anchor_x, row, box.head_x, true);
+    occurrence_whole_word_ = false;
+    reveal_primary();
+    touch();
+}
+
 // ------------------------------------------------------------------ мышь
 
 std::size_t EditorController::row_at(float y) const {
@@ -925,7 +965,8 @@ std::size_t EditorController::row_at(float y) const {
     return std::min(static_cast<std::size_t>(doc_y / measurer_->line_height()), wrap_.total_rows() - 1);
 }
 
-SelectionSet EditorController::column_selection(std::size_t row_a, float x_a, std::size_t row_b, float x_b) {
+SelectionSet EditorController::column_selection(std::size_t row_a, float x_a, std::size_t row_b, float x_b,
+                                                bool include_end) {
     const std::size_t lo = std::min(row_a, row_b);
     const std::size_t hi = std::max(row_a, row_b);
     std::vector<Selection> v;
@@ -934,16 +975,18 @@ SelectionSet EditorController::column_selection(std::size_t row_a, float x_a, st
     for (std::size_t row = lo; row <= hi; ++row) {
         // Ряд короче левого края прямоугольника даёт пустую каретку в своём конце
         // (как в VS Code): набор текста в колонку получает курсор в каждом ряду.
-        const std::size_t anchor = caret_at_row(row, x_a).head;
-        const std::size_t head = caret_at_row(row, x_b).head;
+        auto selection = caret_at_row(row, x_b, include_end);
+        selection.anchor = caret_at_row(row, x_a, include_end).head;
+        selection.goal = goal_from_x(x_b);
         if (row == row_b) primary = v.size();
-        v.push_back({anchor, head, goal_from_x(x_b)});
+        v.push_back(selection);
     }
     return SelectionSet(std::move(v), primary);
 }
 
 void EditorController::mouse_down(float x, float y, int clicks, platform::Modifiers mods) {
     const TextSnapshot& t = doc_->text();
+    keyboard_column_.reset();
     const std::size_t off = offset_at(x, y);
     occurrence_whole_word_ = false;
 

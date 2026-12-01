@@ -748,6 +748,88 @@ TEST_CASE("controller: column selection with Alt+Shift+drag") {
     }
 }
 
+TEST_CASE("controller: keyboard column grows, shrinks and crosses its anchor") {
+    Fixture f("abcde\nx\nABCDE");
+    f.caret(2);
+    f.ed->execute(C::ColumnSelectRight);
+    f.ed->execute(C::ColumnSelectDown);
+    f.ed->execute(C::ColumnSelectDown);
+    CHECK(f.heads() == std::vector<std::size_t>{3, 7, 11});
+    CHECK(f.ed->selections().primary_index() == 2);
+    f.ed->execute(C::ColumnSelectUp);
+    f.ed->execute(C::ColumnSelectLeft);
+    CHECK(f.heads() == std::vector<std::size_t>{2, 7});
+    f.ed->execute(C::ColumnSelectLeft);
+    f.ed->execute(C::ColumnSelectDown);
+    REQUIRE(f.ed->selections().size() == 3);
+    CHECK(f.ed->selections()[0].reversed());
+    CHECK(f.ed->selections()[2].reversed());
+    f.ed->type("!");
+    CHECK(f.text() == "a!cde\nx!\nA!CDE");
+    f.ed->execute(C::Undo);
+    CHECK(f.text() == "abcde\nx\nABCDE");
+    // После правки новый прямоугольник начинается у основной каретки.
+    f.ed->execute(C::ColumnSelectUp);
+    CHECK(f.heads() == std::vector<std::size_t>{7, 9});
+    CHECK(f.ed->selections().primary_index() == 0);
+}
+
+TEST_CASE("controller: keyboard column projects tabs and graphemes onto visual rows") {
+    Fixture f("12345678abcdefgh\n\tZ\né2345678", {.word_wrap = true});
+    f.ed->set_viewport(90, 200);
+    f.caret(3);
+    f.ed->execute(C::ColumnSelectRight);
+    f.ed->execute(C::ColumnSelectDown);
+    f.ed->execute(C::ColumnSelectDown);
+    f.ed->execute(C::ColumnSelectDown);
+    REQUIRE(f.ed->selections().size() == 4);
+    CHECK(f.ed->selections()[2].empty());  // Обе границы ближе к правому краю таба.
+    f.ed->type("|");
+    CHECK(f.text() == "123|5678abc|efgh\n\t|Z\né23|5678");
+    f.ed->execute(C::Undo);
+    f.caret(7);
+    f.ed->execute(C::ColumnSelectRight);
+    CHECK(f.head() == 8);
+    CHECK(f.ed->selections().primary().row_end);
+    f.ed->execute(C::ColumnSelectDown);
+    f.ed->type("!");
+    CHECK(f.text() == "1234567!abcdefg!\n\tZ\né2345678");
+}
+
+TEST_CASE("controller: keyboard column starts afresh after selection or geometry changes") {
+    Fixture f("1234\n1234\n1234");
+    f.caret(1);
+    f.ed->execute(C::ColumnSelectDown);
+    SUBCASE("mouse caret") {
+        f.ed->mouse_down(20, 45, 1, platform::kModNone);
+        f.ed->mouse_up();
+        f.ed->execute(C::ColumnSelectUp);
+        CHECK(f.heads() == std::vector<std::size_t>{7, 12});
+    }
+    SUBCASE("keyboard takes over an active mouse drag") {
+        f.ed->mouse_down(20, 45, 1, platform::kModNone);
+        f.ed->execute(C::ColumnSelectUp);
+        f.ed->mouse_drag(0, 0);
+        CHECK_FALSE(f.ed->dragging());
+        CHECK(f.heads() == std::vector<std::size_t>{7, 12});
+    }
+    SUBCASE("external selection") {
+        f.caret(13);
+        f.ed->execute(C::ColumnSelectLeft);
+        CHECK(f.heads() == std::vector<std::size_t>{12});
+    }
+    SUBCASE("external edit") {
+        REQUIRE(f.doc->insert(0, "x\n"));
+        f.ed->execute(C::ColumnSelectRight);
+        CHECK(f.heads() == std::vector<std::size_t>{9});
+    }
+    SUBCASE("wrap width") {
+        f.ed->set_viewport(90, 200);
+        f.ed->execute(C::ColumnSelectRight);
+        CHECK(f.heads() == std::vector<std::size_t>{7});
+    }
+}
+
 TEST_CASE("controller: highlights follow edits; touched ones disappear") {
     Fixture f("foo bar foo baz foo");
     f.ed->set_highlights({{0, 3}, {8, 11}, {16, 19}});

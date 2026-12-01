@@ -74,6 +74,7 @@ scenario typing         'Hello, World!\nsecond line'   'text:Hello, World!' Retu
 scenario undo_by_word   'one '                         'text:one two' ctrl+z
 scenario auto_indent    '    x\n    y'                 Tab text:x Return text:y
 scenario multi_cursor   'aa!\nbb!\ncc!'                text:aa Return text:bb Return text:cc ctrl+Home ctrl+alt+Down ctrl+alt+Down End 'text:!'
+scenario keyboard_column 'aXc\nxX\nAXC' 'text:abc' Return 'text:x' Return 'text:ABC' ctrl+Home Right alt+shift+Right alt+shift+Down alt+shift+Down text:X
 scenario next_occurrence 'Z Z x'                       'text:ab ab x' Home ctrl+d ctrl+d text:Z
 scenario line_ops       'b\na\nb'                      text:a Return text:b ctrl+shift+d ctrl+Home ctrl+shift+k End Return text:a
 scenario copy_line      'a\na\nb'                      text:a Return text:b ctrl+Home ctrl+c ctrl+v
