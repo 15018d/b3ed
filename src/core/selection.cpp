@@ -49,6 +49,7 @@ void SelectionSet::collapse_to_primary() {
 
 void SelectionSet::clamp(std::size_t text_size) {
     for (Selection& s : sels_) {
+        if (s.head > text_size) s.row_end = false;
         s.anchor = std::min(s.anchor, text_size);
         s.head = std::min(s.head, text_size);
     }
@@ -58,6 +59,7 @@ void SelectionSet::clamp(std::size_t text_size) {
 void SelectionSet::map_through(std::span<const TextChange> changes, Bias bias) {
     if (changes.empty()) return;
     for (Selection& s : sels_) {
+        s.row_end = false;
         if (s.empty()) {
             s.anchor = s.head = map_offset(s.head, changes, bias);
             continue;
@@ -100,6 +102,7 @@ void SelectionSet::normalize() {
         Selection s = lead;
         s.anchor = lead.reversed() ? end : start;
         s.head = lead.reversed() ? start : end;
+        if (s.head != lead.head) s.row_end = false;
         out.push_back(s);
     };
 

@@ -147,3 +147,24 @@ TEST_CASE("selection_set: randomized invariants") {
         check_invariants(s);
     }
 }
+
+TEST_CASE("selection_set: wrapped row side follows the head through normalization") {
+    const Selection end{4, 8, Selection::kNoGoal, true};
+    SelectionSet s({end, Selection::caret(8)}, 0);
+    CHECK(s.primary() == end);
+    s.collapse_to_primary();
+    CHECK(s.primary().row_end);
+    s.clamp(8);
+    CHECK(s.primary().row_end);
+    s.clamp(6);
+    CHECK_FALSE(s.primary().row_end);
+
+    SelectionSet merged({end, Selection::range(6, 12)}, 0);
+    CHECK(merged.primary().head == 12);
+    CHECK_FALSE(merged.primary().row_end);
+    SelectionSet mapped(end);
+    const TextChange insertion{0, 0, 1};
+    mapped.map_through(std::span(&insertion, 1));
+    CHECK(mapped.primary().head == 9);
+    CHECK_FALSE(mapped.primary().row_end);
+}

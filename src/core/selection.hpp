@@ -30,6 +30,9 @@ struct Selection {
     std::size_t anchor = 0;
     std::size_t head = 0;
     std::size_t goal = kNoGoal;
+    // На границе мягкого переноса head показывается в конце предыдущего ряда.
+    // Вне такой границы флаг не влияет на геометрию; ядро не вычисляет переносы.
+    bool row_end = false;
 
     static constexpr Selection caret(std::size_t pos) noexcept { return {pos, pos, kNoGoal}; }
     static constexpr Selection range(std::size_t anchor, std::size_t head) noexcept {

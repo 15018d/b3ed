@@ -1252,3 +1252,177 @@ TEST_CASE("controller: XML invalid comment selections never partially apply") {
     Fixture mixed("<ok/>\na--b", options); mixed.carets({0, 6}); mixed.ed->execute(C::ToggleLineComment);
     CHECK(mixed.text() == "<ok/>\na--b"); CHECK_FALSE(mixed.doc->can_undo());
 }
+
+TEST_CASE("controller: Home and End follow wrapped rows") {
+    Fixture f("abcdefghijklmnopqrstuvwx\n  tail\n\n", {.word_wrap = true});
+    f.ed->set_viewport(90, 200);  // Перенос после восьми графем.
+    REQUIRE(f.ed->line_wrap(0).starts == std::vector<std::uint32_t>{0, 8, 16});
+
+    SUBCASE("End includes the last character and stays on the same row") {
+        f.caret(3);
+        f.ed->execute(C::CursorEnd);
+        CHECK(f.head() == 8);
+        CHECK(f.ed->selections().primary().row_end);
+        CHECK(f.ed->primary_caret_rect().x == doctest::Approx(80));
+        CHECK(f.ed->primary_caret_rect().y == doctest::Approx(0));
+        f.ed->execute(C::CursorEnd);
+        CHECK(f.head() == 8);
+        f.ed->execute(C::CursorHome);
+        CHECK(f.head() == 0);
+        f.caret(8);  // Та же позиция, но начало следующего ряда.
+        f.ed->execute(C::CursorHome);
+        CHECK(f.head() == 8);
+        f.ed->execute(C::CursorEnd);
+        CHECK(f.head() == 16);
+        CHECK(f.ed->primary_caret_rect().y == doctest::Approx(20));
+    }
+    SUBCASE("Shift selects complete rows without crossing the wrap") {
+        f.caret(3);
+        f.ed->execute(C::SelectEnd);
+        CHECK(f.ed->selections().primary() == Selection{3, 8, Selection::kNoGoal, true});
+        f.ed->execute(C::Copy);
+        CHECK(f.clipboard.text() == "defgh");
+        f.ed->execute(C::SelectHome);
+        CHECK(f.ed->selections().primary() == Selection::range(3, 0));
+        f.caret(11);
+        f.ed->execute(C::SelectHome);
+        CHECK(f.ed->selections().primary() == Selection::range(11, 8));
+        f.ed->execute(C::SelectEnd);
+        CHECK(f.ed->selections().primary() == Selection{11, 16, Selection::kNoGoal, true});
+    }
+    SUBCASE("vertical movement and added cursors keep the end column") {
+        f.caret(3);
+        f.ed->execute(C::CursorEnd);
+        f.ed->execute(C::CursorDown);
+        CHECK(f.head() == 16);
+        CHECK(f.ed->selections().primary().row_end);
+        CHECK(f.ed->primary_caret_rect().y == doctest::Approx(20));
+        f.ed->execute(C::CursorDown);
+        CHECK(f.head() == 24);
+        CHECK_FALSE(f.ed->selections().primary().row_end);
+        f.ed->execute(C::CursorUp);
+        CHECK(f.head() == 16);
+        f.ed->execute(C::AddCursorAbove);
+        CHECK(f.heads() == std::vector<std::size_t>{8, 16});
+        CHECK(f.ed->selections().primary().row_end);
+        CHECK(f.ed->primary_caret_rect().y == doctest::Approx(0));
+        f.ed->execute(C::CursorHome);
+        CHECK(f.heads() == std::vector<std::size_t>{0, 8});
+        for (const auto& s : f.ed->selections()) CHECK(s.goal == Selection::kNoGoal);
+    }
+    SUBCASE("multicursors retain their anchors and primary selection") {
+        f.ed->set_selections(
+            SelectionSet({Selection::caret(3), Selection::caret(11), Selection::caret(20)}, 1));
+        f.ed->execute(C::SelectEnd);
+        REQUIRE(f.ed->selections().size() == 3);
+        CHECK(f.ed->selections()[0] == Selection{3, 8, Selection::kNoGoal, true});
+        CHECK(f.ed->selections()[1] == Selection{11, 16, Selection::kNoGoal, true});
+        CHECK(f.ed->selections()[2] == Selection::range(20, 24));
+        CHECK(f.ed->selections().primary_index() == 1);
+        f.ed->execute(C::CursorHome);
+        CHECK(f.heads() == std::vector<std::size_t>{0, 8, 16});
+        CHECK(f.ed->selections().primary_index() == 1);
+    }
+    SUBCASE("typing and undo use the actual boundary position") {
+        f.caret(3);
+        f.ed->execute(C::SelectEnd);
+        f.ed->type("X");
+        CHECK(f.text() == "abcXijklmnopqrstuvwx\n  tail\n\n");
+        f.ed->execute(C::Undo);
+        CHECK(f.text() == "abcdefghijklmnopqrstuvwx\n  tail\n\n");
+        CHECK(f.ed->selections().primary() == Selection{3, 8, Selection::kNoGoal, true});
+        CHECK(f.ed->primary_caret_rect().y == doctest::Approx(0));
+    }
+    SUBCASE("horizontal and document movements discard the old row side") {
+        f.caret(3);
+        f.ed->execute(C::CursorEnd);
+        f.ed->execute(C::CursorRight);
+        CHECK(f.head() == 9);
+        CHECK_FALSE(f.ed->selections().primary().row_end);
+        f.ed->execute(C::CursorLeft);
+        CHECK(f.head() == 8);
+        CHECK(f.ed->primary_caret_rect().y == doctest::Approx(20));
+        f.ed->execute(C::CursorDocumentEnd);
+        CHECK(f.head() == f.doc->text().size());
+        f.ed->execute(C::CursorDocumentStart);
+        CHECK(f.head() == 0);
+    }
+    SUBCASE("rewrapping and disabling wrap recompute the boundary") {
+        f.caret(3);
+        f.ed->execute(C::CursorEnd);
+        f.ed->set_viewport(170, 200);
+        CHECK(f.ed->primary_caret_rect().x == doctest::Approx(80));
+        CHECK(f.ed->primary_caret_rect().y == doctest::Approx(0));
+        f.ed->execute(C::CursorEnd);
+        CHECK(f.head() == 16);
+        f.ed->execute(C::ToggleWordWrap);
+        f.ed->execute(C::CursorEnd);
+        CHECK(f.head() == 24);
+        CHECK_FALSE(f.ed->selections().primary().row_end);
+    }
+    SUBCASE("external changes discard the old row side") {
+        f.caret(3);
+        f.ed->execute(C::CursorEnd);
+        REQUIRE(f.doc->insert(0, "X"));
+        CHECK(f.head() == 9);
+        CHECK_FALSE(f.ed->selections().primary().row_end);
+    }
+    SUBCASE("short and empty lines keep logical line behavior") {
+        f.caret(30);
+        f.ed->execute(C::CursorHome);
+        CHECK(f.head() == 27);
+        f.ed->execute(C::CursorHome);
+        CHECK(f.head() == 25);
+        f.ed->execute(C::CursorEnd);
+        CHECK(f.head() == 31);
+        f.caret(32);
+        f.ed->execute(C::CursorHome);
+        f.ed->execute(C::CursorEnd);
+        CHECK(f.head() == 32);
+        CHECK_FALSE(f.ed->selections().primary().row_end);
+    }
+}
+
+TEST_CASE("controller: wrapped Home keeps smart indentation in the first row") {
+    Fixture f("  abc defghijklmnopqrstuvwxyz", {.word_wrap = true});
+    f.ed->set_viewport(90, 200);
+    REQUIRE(f.ed->line_wrap(0).starts[1] == 6);
+    f.caret(4);
+    f.ed->execute(C::CursorHome);
+    CHECK(f.head() == 2);
+    f.ed->execute(C::CursorHome);
+    CHECK(f.head() == 0);
+    f.caret(9);
+    f.ed->execute(C::CursorHome);
+    CHECK(f.head() == 6);
+    CHECK(f.ed->primary_caret_rect().x == doctest::Approx(20));
+    f.ed->execute(C::CursorHome);
+    CHECK(f.head() == 6);
+    CHECK_FALSE(f.doc->is_modified());
+    CHECK_FALSE(f.doc->can_undo());
+}
+
+TEST_CASE("controller: wrapped row ends preserve graphemes and hanging spaces") {
+    const std::string cluster = "👩🏽‍💻";
+    std::string text;
+    for (int i = 0; i < 12; ++i) text += cluster;
+    Fixture f(text, {.word_wrap = true});
+    f.ed->set_viewport(90, 200);
+    f.caret(cluster.size() * 3);
+    f.ed->execute(C::SelectEnd);
+    CHECK(f.head() == cluster.size() * 8);
+    CHECK(grapheme::is_boundary(f.doc->text(), f.head()));
+    f.ed->execute(C::Copy);
+    CHECK(f.clipboard.text() == text.substr(0, cluster.size() * 5));
+    f.ed->execute(C::CursorHome);
+    CHECK(f.head() == 0);
+
+    Fixture spaces("abcdefg   next", {.word_wrap = true});
+    spaces.ed->set_viewport(90, 200);
+    spaces.caret(2);
+    spaces.ed->execute(C::CursorEnd);
+    CHECK(spaces.head() == 10);  // Висящие пробелы тоже входят в ряд.
+    CHECK(spaces.ed->primary_caret_rect().y == doctest::Approx(0));
+    spaces.ed->execute(C::CursorHome);
+    CHECK(spaces.head() == 0);
+}

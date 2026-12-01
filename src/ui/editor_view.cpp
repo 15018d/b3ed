@@ -324,7 +324,8 @@ void EditorView::paint(render::Renderer& r, bool caret_visible) {
             // 5) Каретки этого ряда.
             if (caret_visible) {
                 on_line([&](const Selection& s) {
-                    if (s.head < ls || s.head > le || wrap.row_of(s.head - ls) != row) return;
+                    if (s.head < ls || s.head > le || wrap.row_of(s.head - ls, s.row_end) != row)
+                        return;
                     r.fill_rect({std::round(shift + layout.x_of(s.head - ls)), top, caret_w, lh}, theme_.caret);
                 });
             }

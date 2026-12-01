@@ -38,12 +38,13 @@ struct LineWrap {
     float indent = 0;
 
     std::size_t rows() const noexcept { return starts.size(); }
-    // Ряд, в котором стоит каретка на байте byte (граница рядов относится к следующему ряду).
-    std::size_t row_of(std::size_t byte) const noexcept;
+    // На границе рядов row_end выбирает предыдущий ряд; иначе — следующий.
+    std::size_t row_of(std::size_t byte, bool row_end = false) const noexcept;
     // x каретки внутри её ряда (с учётом отступа продолжения).
-    float x_in_row(const LineLayout& layout, std::size_t byte) const noexcept;
-    // Байт под x в ряду row.
-    std::size_t hit(const LineLayout& layout, std::size_t row, float x) const noexcept;
+    float x_in_row(const LineLayout& layout, std::size_t byte, bool row_end = false) const noexcept;
+    // Байт под x в ряду row; include_end разрешает правую границу непоследнего ряда.
+    std::size_t hit(const LineLayout& layout, std::size_t row, float x,
+                    bool include_end = false) const noexcept;
 };
 
 // Разбить раскладку строки на ряды ширины width (жадно, разрывы — после пробелов).

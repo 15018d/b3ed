@@ -226,9 +226,10 @@ private:
 
     std::string line_text(std::size_t line) const;
     float line_x(std::size_t offset);              // x в строке (без учёта переноса)
-    float visual_x(std::size_t offset);            // x внутри визуального ряда
-    std::size_t visual_row(std::size_t offset);    // номер визуального ряда (глобальный)
-    std::size_t offset_at_row(std::size_t row, float x);
+    float visual_x(const Selection& selection);    // x внутри визуального ряда
+    std::size_t visual_row(const Selection& selection);  // номер визуального ряда (глобальный)
+    Selection caret_at_row(std::size_t row, float x, bool include_end = false);
+    Selection row_boundary(const Selection& selection, bool end, bool extend);
     void update_wrap_width();
 
     void touch() noexcept;

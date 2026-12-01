@@ -31,27 +31,30 @@ std::size_t sequence_length(unsigned char lead) noexcept {
 
 // ------------------------------------------------------------------ LineWrap
 
-std::size_t LineWrap::row_of(std::size_t byte) const noexcept {
+std::size_t LineWrap::row_of(std::size_t byte, bool row_end) const noexcept {
     const auto it = std::ranges::upper_bound(starts, byte, std::less<>{}, [](std::uint32_t s) { return std::size_t{s}; });
-    return static_cast<std::size_t>(it - starts.begin()) - 1;
+    const auto row = static_cast<std::size_t>(it - starts.begin()) - 1;
+    return row_end && row > 0 && starts[row] == byte ? row - 1 : row;
 }
 
-float LineWrap::x_in_row(const LineLayout& layout, std::size_t byte) const noexcept {
-    const std::size_t r = row_of(byte);
+float LineWrap::x_in_row(const LineLayout& layout, std::size_t byte, bool row_end) const noexcept {
+    const std::size_t r = row_of(byte, row_end);
     return layout.x_of(byte) - start_x[r] + (r > 0 ? indent : 0);
 }
 
-std::size_t LineWrap::hit(const LineLayout& layout, std::size_t row, float x) const noexcept {
+std::size_t LineWrap::hit(const LineLayout& layout, std::size_t row, float x,
+                          bool include_end) const noexcept {
     row = std::min(row, rows() - 1);
     const float lx = x - (row > 0 ? indent : 0) + start_x[row];
     const std::size_t begin = starts[row];
     const bool last = row + 1 == rows();
-    // Конец ряда-продолжения принадлежит следующему ряду: в ряду он недостижим.
+    // Мышь сохраняет привязку к началу следующего ряда; клавиатура может выбрать
+    // ту же позицию в конце текущего ряда (Selection::row_end).
     const std::size_t end = last ? layout.carets.back().byte : starts[row + 1];
     std::size_t best = begin;
     float best_d = std::abs(layout.x_of(begin) - lx);
     for (const auto& c : layout.carets) {
-        if (c.byte < begin || (last ? c.byte > end : c.byte >= end)) continue;
+        if (c.byte < begin || c.byte > end || (!last && !include_end && c.byte == end)) continue;
         const float d = std::abs(c.x - lx);
         if (d < best_d) {
             best_d = d;

@@ -170,3 +170,18 @@ TEST_CASE("wrap_line graphemes: one wide cluster stays whole without an empty fi
     CHECK(rows.starts == std::vector<std::uint32_t>{0, 1, 16});
     for (const auto start : rows.starts) CHECK(grapheme::is_boundary(text, start));
 }
+
+TEST_CASE("wrap_line: boundary side distinguishes the end from the next row start") {
+    CellMeasurer m(10, 20);
+    const auto& layout = m.layout("  abc defghijkl");
+    const auto wrap = wrap_line("  abc defghijkl", layout, 80);
+    REQUIRE(wrap.starts == std::vector<std::uint32_t>{0, 6, 12});
+    CHECK(wrap.row_of(6) == 1);
+    CHECK(wrap.row_of(6, true) == 0);
+    CHECK(wrap.row_of(0, true) == 0);
+    CHECK(wrap.row_of(7, true) == 1);
+    CHECK(wrap.x_in_row(layout, 6) == doctest::Approx(20));
+    CHECK(wrap.x_in_row(layout, 6, true) == doctest::Approx(60));
+    CHECK(wrap.hit(layout, 0, 1000) == 5);
+    CHECK(wrap.hit(layout, 0, 1000, true) == 6);
+}

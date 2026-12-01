@@ -168,29 +168,35 @@ float EditorController::line_x(std::size_t offset) {
     return measurer_->layout(text).x_of(offset - t.line_start(line));
 }
 
-float EditorController::visual_x(std::size_t offset) {
+float EditorController::visual_x(const Selection& selection) {
+    const auto offset = selection.head;
     const TextSnapshot& t = doc_->text();
     const std::size_t line = t.line_of_offset(offset);
     const LineWrap& w = line_wrap(line);  // до layout(): wrap() тоже раскладывает строку
     const std::string text = line_text(line);
-    return w.x_in_row(measurer_->layout(text), offset - t.line_start(line));
+    return w.x_in_row(measurer_->layout(text), offset - t.line_start(line), selection.row_end);
 }
 
-std::size_t EditorController::visual_row(std::size_t offset) {
+std::size_t EditorController::visual_row(const Selection& selection) {
+    const auto offset = selection.head;
     const TextSnapshot& t = doc_->text();
     const std::size_t line = t.line_of_offset(offset);
-    const std::size_t row_in_line = line_wrap(line).row_of(offset - t.line_start(line));
+    const std::size_t row_in_line =
+        line_wrap(line).row_of(offset - t.line_start(line), selection.row_end);
     return wrap_.first_row(line) + row_in_line;
 }
 
-std::size_t EditorController::offset_at_row(std::size_t row, float x) {
+Selection EditorController::caret_at_row(std::size_t row, float x, bool include_end) {
     const TextSnapshot& t = doc_->text();
     const std::size_t line = wrap_.line_of_row(row);
     const LineWrap& w = line_wrap(line);
     const std::size_t r = std::min(row - std::min(row, wrap_.first_row(line)), w.rows() - 1);
     const std::string text = line_text(line);
-    const std::size_t byte = w.hit(measurer_->layout(text), r, x);
-    return grapheme::floor(t, t.line_start(line) + std::min(byte, t.line_end(line) - t.line_start(line)));
+    const std::size_t byte = w.hit(measurer_->layout(text), r, x, include_end);
+    auto selection = Selection::caret(grapheme::floor(
+        t, t.line_start(line) + std::min(byte, t.line_end(line) - t.line_start(line))));
+    selection.row_end = r + 1 < w.rows() && selection.head - t.line_start(line) == w.starts[r + 1];
+    return selection;
 }
 
 float EditorController::line_top(std::size_t line) const {
@@ -212,11 +218,11 @@ std::pair<std::size_t, std::size_t> EditorController::visible_lines() const {
 std::size_t EditorController::offset_at(float x, float y) {
     const float doc_y = std::max(0.0F, y + scroll_y_);
     const auto row = std::min(static_cast<std::size_t>(doc_y / measurer_->line_height()), wrap_.total_rows() - 1);
-    return offset_at_row(row, x + scroll_x_);
+    return caret_at_row(row, x + scroll_x_).head;
 }
 
 EditorController::CaretRect EditorController::primary_caret_rect() {
-    const std::size_t head = sels_.primary().head;
+    const Selection& head = sels_.primary();
     const float lh = measurer_->line_height();
     return {visual_x(head) - scroll_x_, (static_cast<float>(visual_row(head)) * lh) - scroll_y_, 2, lh};
 }
@@ -247,7 +253,7 @@ void EditorController::scroll_by(float dx, float dy) { scroll_to(scroll_x_ + dx,
 
 void EditorController::reveal_primary(std::optional<float> margin_lines) {
     if (view_h_ <= 0 || view_w_ <= 0) return;
-    const std::size_t head = sels_.primary().head;
+    const Selection& head = sels_.primary();
     const float lh = measurer_->line_height();
     const float top = static_cast<float>(visual_row(head)) * lh;
     const float margin =
@@ -441,10 +447,44 @@ void EditorController::apply_motion(EditorCommand cmd, bool extend) {
         case EditorCommand::CursorDocumentEnd: case EditorCommand::SelectDocumentEnd: m = Motion::DocumentEnd; break;
         default: return;
     }
-    sels_ = editing::move(doc_->text(), sels_, m, extend);
+    if (wrap_.enabled() && (m == Motion::SmartHome || m == Motion::LineEnd)) {
+        std::vector<Selection> out;
+        out.reserve(sels_.size());
+        for (const Selection& s : sels_)
+            out.push_back(row_boundary(s, m == Motion::LineEnd, extend));
+        sels_ = SelectionSet(std::move(out), sels_.primary_index());
+    } else {
+        sels_ = editing::move(doc_->text(), sels_, m, extend);
+    }
     occurrence_whole_word_ = false;
     reveal_primary();
     touch();
+}
+
+Selection EditorController::row_boundary(const Selection& selection, bool end, bool extend) {
+    const auto& text = doc_->text();
+    const auto line = text.line_of_offset(selection.head);
+    const auto start = text.line_start(line);
+    const auto& wrap = line_wrap(line);
+    const auto row = wrap.row_of(selection.head - start, selection.row_end);
+    const bool last = row + 1 == wrap.rows();
+    const auto begin = start + wrap.starts[row];
+    const auto finish = last ? text.line_end(line) : start + wrap.starts[row + 1];
+    auto target = end ? finish : begin;
+    // Умный Home сохраняется в первом ряду, если отступ помещается в нём.
+    if (!end && row == 0) {
+        const auto smart = smart_home(text, selection.head);
+        if (smart < finish || (last && smart == finish)) target = smart;
+    }
+    target = grapheme::floor(text, target);
+    auto anchor = target;
+    if (extend) {
+        anchor = target >= selection.anchor ? grapheme::floor(text, selection.anchor)
+                                            : grapheme::ceil(text, selection.anchor);
+    }
+    auto result = Selection::range(anchor, target);
+    result.row_end = end && !last;
+    return result;
 }
 
 void EditorController::move_vertical(int rows, bool extend, std::optional<float> reveal_margin) {
@@ -454,18 +494,20 @@ void EditorController::move_vertical(int rows, bool extend, std::optional<float>
     std::vector<Selection> out;
     out.reserve(sels_.size());
     for (const Selection& s : sels_) {
-        const float x = s.goal != Selection::kNoGoal ? x_from_goal(s.goal) : visual_x(s.head);
-        const auto row = static_cast<long long>(visual_row(s.head));
+        const float x = s.goal != Selection::kNoGoal ? x_from_goal(s.goal) : visual_x(s);
+        const auto row = static_cast<long long>(visual_row(s));
         const long long target = row + rows;
-        std::size_t head = 0;
+        Selection next;
         if (target < 0) {
-            head = 0;  // выше первого ряда — в начало документа
+            next = Selection::caret(0);  // выше первого ряда — в начало документа
         } else if (std::cmp_greater_equal(target, total)) {
-            head = doc_->text().size();  // ниже последнего — в конец
+            next = Selection::caret(doc_->text().size());  // ниже последнего — в конец
         } else {
-            head = offset_at_row(static_cast<std::size_t>(target), x);
+            next = caret_at_row(static_cast<std::size_t>(target), x, true);
         }
-        out.push_back({extend ? s.anchor : head, head, goal_from_x(x)});
+        next.anchor = extend ? s.anchor : next.head;
+        next.goal = goal_from_x(x);
+        out.push_back(next);
     }
     sels_ = SelectionSet(std::move(out), sels_.primary_index());
     occurrence_whole_word_ = false;
@@ -475,11 +517,12 @@ void EditorController::move_vertical(int rows, bool extend, std::optional<float>
 
 void EditorController::add_cursor_vertical(int dir) {
     const Selection& base = dir < 0 ? sels_[0] : sels_[sels_.size() - 1];
-    const float x = base.goal != Selection::kNoGoal ? x_from_goal(base.goal) : visual_x(base.head);
-    const auto row = static_cast<long long>(visual_row(base.head)) + dir;
+    const float x = base.goal != Selection::kNoGoal ? x_from_goal(base.goal) : visual_x(base);
+    const auto row = static_cast<long long>(visual_row(base)) + dir;
     if (row < 0 || std::cmp_greater_equal(row, wrap_.total_rows())) return;
-    const std::size_t head = offset_at_row(static_cast<std::size_t>(row), x);
-    sels_.add({head, head, goal_from_x(x)});
+    auto next = caret_at_row(static_cast<std::size_t>(row), x, true);
+    next.goal = goal_from_x(x);
+    sels_.add(next);
     reveal_primary();
     touch();
 }
@@ -828,7 +871,10 @@ bool EditorController::execute(EditorCommand cmd) {
             if (sels_.size() > 1) {
                 sels_.collapse_to_primary();
             } else if (!sels_.primary().empty()) {
-                sels_ = SelectionSet(Selection::caret(sels_.primary().head));
+                auto caret = sels_.primary();
+                caret.anchor = caret.head;
+                caret.goal = Selection::kNoGoal;
+                sels_ = SelectionSet(caret);
             } else {
                 return false;  // нечего сворачивать — Esc может обработать кто-то ещё
             }
@@ -888,8 +934,8 @@ SelectionSet EditorController::column_selection(std::size_t row_a, float x_a, st
     for (std::size_t row = lo; row <= hi; ++row) {
         // Ряд короче левого края прямоугольника даёт пустую каретку в своём конце
         // (как в VS Code): набор текста в колонку получает курсор в каждом ряду.
-        const std::size_t anchor = offset_at_row(row, x_a);
-        const std::size_t head = offset_at_row(row, x_b);
+        const std::size_t anchor = caret_at_row(row, x_a).head;
+        const std::size_t head = caret_at_row(row, x_b).head;
         if (row == row_b) primary = v.size();
         v.push_back({anchor, head, goal_from_x(x_b)});
     }
