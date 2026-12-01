@@ -34,6 +34,7 @@ public:
     bool on_mouse_down(const platform::MouseButtonEvent& event) override;
     void on_mouse_drag(const platform::MouseMoveEvent& event) override;
     void on_mouse_up(const platform::MouseButtonEvent& event) override;
+    void on_mouse_cancel() override { dragging_ = false; }
     bool on_wheel(const platform::WheelEvent& event) override;
     void on_focus_changed(bool focused) override;
     void on_activity() override;

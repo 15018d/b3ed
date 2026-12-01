@@ -35,6 +35,7 @@ public:
         log_->push_back(name_ + ":drag@" + std::to_string(static_cast<int>(e.x)));
     }
     void on_mouse_up(const platform::MouseButtonEvent& /*e*/) override { log_->push_back(name_ + ":up"); }
+    void on_mouse_cancel() override { log_->push_back(name_ + ":cancel"); }
     bool on_text(std::string_view text) override {
         log_->push_back(name_ + ":text:" + std::string(text));
         return true;
@@ -235,4 +236,88 @@ TEST_CASE("widgets: popups get the mouse where they are, keep focus, can be remo
     CHECK(f.host->mouse_button(press(25, 25)));  // окна нет — щелчок в поле
     CHECK(f.log == std::vector<std::string>{"field:down"});
     CHECK(f.host->mouse_button(press(25, 25, false)));
+}
+
+TEST_CASE("widgets: releasing another button cannot finish the captured gesture") {
+    Fixture f;
+    REQUIRE(f.host->mouse_button(press(30, 50)));
+    f.log.clear();
+    for (const auto other : {platform::MouseButton::Middle, platform::MouseButton::Right,
+                             platform::MouseButton::X1, platform::MouseButton::X2}) {
+        auto release = press(90, 50, false);
+        release.button = other;
+        CHECK(f.host->mouse_button(release));
+        CHECK(f.log.empty());
+    }
+    CHECK(f.host->mouse_move({.x = 90, .y = 50, .mods = 0, .left_down = true}));
+    CHECK(f.log == std::vector<std::string>{"field:drag@90"});
+    CHECK(f.host->mouse_button(press(90, 50, false)));
+    CHECK(f.log == std::vector<std::string>{"field:drag@90", "field:up"});
+}
+
+TEST_CASE("widgets: secondary clicks cannot change focus or open an overlay during capture") {
+    Fixture f;
+    Probe overlay("overlay", f.log, true, true);
+    overlay.set_bounds({20, 20, 20, 20});
+    int outside = 0;
+    f.host->show_overlay(overlay, [&](const platform::MouseButtonEvent&) {
+        ++outside;
+        f.host->hide_overlay();
+        return true;
+    });
+    REQUIRE(f.host->mouse_button(press(25, 25)));
+    f.log.clear();
+    for (const auto button : {platform::MouseButton::Middle, platform::MouseButton::Right}) {
+        auto other = press(70, 50);
+        other.button = button;
+        CHECK(f.host->mouse_button(other));
+        other.down = false;
+        CHECK(f.host->mouse_button(other));
+    }
+    CHECK(outside == 0);
+    CHECK(f.host->overlay() == &overlay);
+    CHECK(f.host->focus() == &overlay);
+    CHECK(f.log.empty());
+    CHECK(f.host->mouse_button(press(70, 50, false)));
+    CHECK(f.log == std::vector<std::string>{"overlay:up"});
+    f.host->hide_overlay();
+    f.log.clear();
+    CHECK_FALSE(f.host->mouse_button(press(70, 50)));
+    CHECK(f.log == std::vector<std::string>{"panel:down", "root:down"});
+}
+
+TEST_CASE("widgets: a non-left capture is released only by its own button and does not drag") {
+    Fixture f;
+    auto event = press(30, 50);
+    event.button = platform::MouseButton::Right;
+    REQUIRE(f.host->mouse_button(event));
+    f.log.clear();
+    CHECK(f.host->mouse_move({.x = 90, .y = 50, .mods = 0, .left_down = true}));
+    CHECK(f.log.empty());
+    auto other = press(90, 50, false);
+    CHECK(f.host->mouse_button(other));
+    CHECK(f.log.empty());
+    event.down = false;
+    CHECK(f.host->mouse_button(event));
+    CHECK(f.log == std::vector<std::string>{"field:up"});
+}
+
+TEST_CASE("widgets: cancelling capture stops the gesture without releasing or activating it") {
+    Fixture f;
+    REQUIRE(f.host->mouse_button(press(30, 50)));
+    f.log.clear();
+    f.host->cancel_mouse();
+    CHECK(f.log == std::vector<std::string>{"field:cancel"});
+    f.host->cancel_mouse();
+    CHECK(f.log == std::vector<std::string>{"field:cancel"});
+    CHECK_FALSE(f.host->mouse_button(press(90, 50, false)));
+    CHECK(f.host->mouse_move({.x = 90, .y = 50, .mods = 0, .left_down = true}));
+    CHECK(f.log == std::vector<std::string>{"field:cancel"});
+    f.log.clear();
+    auto right = press(30, 50);
+    right.button = platform::MouseButton::Right;
+    CHECK(f.host->mouse_button(right));
+    right.down = false;
+    CHECK(f.host->mouse_button(right));
+    CHECK(f.log == std::vector<std::string>{"field:down", "field:up"});
 }

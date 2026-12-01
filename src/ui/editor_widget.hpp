@@ -51,6 +51,7 @@ public:
     bool on_mouse_down(const platform::MouseButtonEvent& e) override;
     void on_mouse_drag(const platform::MouseMoveEvent& e) override;
     void on_mouse_up(const platform::MouseButtonEvent& e) override;
+    void on_mouse_cancel() override;
     bool on_wheel(const platform::WheelEvent& e) override;
     bool on_text(std::string_view text) override;
     bool on_text_editing(const platform::TextEditingEvent& e) override;

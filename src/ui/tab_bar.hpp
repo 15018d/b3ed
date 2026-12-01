@@ -60,6 +60,7 @@ public:
     bool on_mouse_down(const platform::MouseButtonEvent& e) override;
     void on_mouse_drag(const platform::MouseMoveEvent& e) override;
     void on_mouse_up(const platform::MouseButtonEvent& e) override;
+    void on_mouse_cancel() override { cancel_drag(); }
     bool on_wheel(const platform::WheelEvent& e) override;
     void on_hover(const platform::MouseMoveEvent& e) override;
     void on_hover_leave() override;

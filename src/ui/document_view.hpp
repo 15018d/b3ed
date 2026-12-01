@@ -31,6 +31,7 @@ public:
     bool on_mouse_down(const platform::MouseButtonEvent& event) override;
     void on_mouse_drag(const platform::MouseMoveEvent& event) override;
     void on_mouse_up(const platform::MouseButtonEvent& event) override;
+    void on_mouse_cancel() override { pressed_block_.reset(); }
     bool on_wheel(const platform::WheelEvent& event) override;
     std::function<void(plugins::SourceRange)> on_navigate;
     std::uint64_t content_revision() const override { return revision_; }

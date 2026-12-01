@@ -199,7 +199,9 @@ void EditorApp::on_window_focus(bool gained) {
         for (const auto& b : workspace_.buffers()) check_external_change(*b);
         git_refresh();  // коммит, checkout, git add в терминале
     } else {
+        host_->cancel_mouse();
         cancel_tab_drag();
+        pending_tree_drop_.reset();
         close_popups();
         // Без фокуса окна каретка не мигает (процессор спит) и не рисуется.
         // Поле настроек может смениться, пока окно неактивно; сам диалог живёт до выхода.

@@ -70,8 +70,8 @@ def move(x, y):
     sync()
 
 
-def button(down):
-    xtst.XTestFakeButtonEvent(display, 1, int(down), 0)
+def button(down, number=1):
+    xtst.XTestFakeButtonEvent(display, number, int(down), 0)
     sync()
 
 
@@ -153,6 +153,58 @@ try:
                 until(lambda: b.read_text() == "bbRFP")
                 assert a.read_text() == "aaLO", a.read_text()
                 print("ok   tab_drag_window_blur_cancels_pending_press", flush=True)
+                expected_b = "bbRFP"
+                for number, marker in ((2, "M"), (3, "T")):
+                    begin_drag()
+                    button(True, number)
+                    button(False, number)
+                    move(1100, 410)
+                    keys("Escape")
+                    button(False)
+                    keys("ctrl+1", "alt+2", "ctrl+End", f"text:{marker}", "ctrl+s")
+                    expected_b += marker
+                    until(lambda: b.read_text() == expected_b)
+                    assert a.read_text() == "aaLO", a.read_text()
+                    print(f"ok   tab_drag_secondary_button_{number}_cannot_drop_or_steal_capture", flush=True)
+                # Сравниваем одинаковое выделение с дополнительной кнопкой и без неё.
+                original = "abcdefghijklmnopqrstuvwxyz" * 3
+                keys("alt+1", "ctrl+a", f"text:{original}", "ctrl+s")
+                until(lambda: a.read_text() == original)
+                begin_drag(x=75, y=86, target=(180, 86))
+                move(300, 86)
+                button(False)
+                keys("text:Z", "ctrl+s")
+                until(lambda: "Z" in a.read_text())
+                selected_long = a.read_text()
+                assert len(selected_long) < len(original), selected_long
+                keys("ctrl+z", "ctrl+s")
+                until(lambda: a.read_text() == original)
+                begin_drag(x=75, y=86, target=(180, 86))
+                button(True, 2)
+                button(False, 2)
+                move(300, 86)
+                button(False)
+                keys("text:Z", "ctrl+s")
+                until(lambda: a.read_text() == selected_long)
+                print("ok   text_drag_secondary_button_preserves_selection_until_left_release", flush=True)
+
+                keys("ctrl+z", "ctrl+s")
+                until(lambda: a.read_text() == original)
+                begin_drag(x=75, y=86, target=(180, 86))
+                button(False)
+                keys("text:Q", "ctrl+s")
+                until(lambda: "Q" in a.read_text())
+                selected_short = a.read_text()
+                assert len(selected_short) < len(original), selected_short
+                keys("ctrl+z", "ctrl+s")
+                until(lambda: a.read_text() == original)
+                begin_drag(x=75, y=86, target=(180, 86))
+                cycle_focus()
+                move(300, 86)
+                button(False)
+                keys("text:Q", "ctrl+s")
+                until(lambda: a.read_text() == selected_short)
+                print("ok   text_drag_window_blur_freezes_selection_without_late_drag", flush=True)
                 keys("ctrl+q")
                 assert editor.wait(timeout=10) == 0, log_path.read_text()
                 output = log_path.read_text()

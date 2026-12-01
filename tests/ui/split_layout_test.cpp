@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The b3ed Authors
 
+#include "ui/split_layout.hpp"
+
 #include <doctest/doctest.h>
 
 #include <memory>
@@ -9,8 +11,8 @@
 #include <vector>
 
 #include "render/text/font_set.hpp"
-#include "ui/split_layout.hpp"
 #include "ui/tab_bar.hpp"
+#include "ui/tree_view.hpp"
 
 using namespace b3ed;
 using namespace b3ed::ui;
@@ -266,4 +268,69 @@ TEST_CASE("tab bar: cancellation stops the gesture until a new press") {
     CHECK(drags == 1);
     CHECK(drops == 1);
     CHECK_FALSE(bar.dragging());
+}
+
+TEST_CASE("tab bar: cancelling the host clears the gesture without a drop") {
+    auto fonts = system_fonts();
+    REQUIRE(fonts);
+    FontMeasurer measurer(*fonts);
+    auto owner = std::make_unique<TabBar>(measurer);
+    TabBar& bar = *owner;
+    WidgetHost host(std::move(owner));
+    host.set_bounds({0, 0, 800, 30});
+    bar.set_tabs({{.title = "a.txt"}, {.title = "b.txt"}}, 0);
+    int drops = 0;
+    bar.on_drop = [&](std::size_t, float, float) { ++drops; };
+    host.mouse_button({.x = 10,
+                       .y = 15,
+                       .button = platform::MouseButton::Left,
+                       .clicks = 1,
+                       .mods = 0,
+                       .down = true});
+    host.mouse_move({.x = 400, .y = 300, .mods = 0, .left_down = true});
+    REQUIRE(bar.dragging());
+    host.cancel_mouse();
+    CHECK_FALSE(bar.dragging());
+    host.mouse_move({.x = 600, .y = 300, .mods = 0, .left_down = true});
+    CHECK_FALSE(host.mouse_button({.x = 600,
+                                   .y = 300,
+                                   .button = platform::MouseButton::Left,
+                                   .clicks = 1,
+                                   .mods = 0,
+                                   .down = false}));
+    CHECK(drops == 0);
+}
+
+TEST_CASE("tree view: cancelling a press or drag never activates or moves a file") {
+    auto fonts = system_fonts();
+    REQUIRE(fonts);
+    FontMeasurer measurer(*fonts);
+    auto owner = std::make_unique<TreeView>(measurer);
+    TreeView& tree = *owner;
+    WidgetHost host(std::move(owner));
+    host.set_bounds({0, 0, 300, 200});
+    tree.set_rows({{.label = "file.txt"}});
+    int actions = 0;
+    tree.on_activate = [&](std::size_t) { ++actions; };
+    tree.on_drop = [&](std::size_t, float, float) { ++actions; };
+    host.mouse_button({.x = 10,
+                       .y = 10,
+                       .button = platform::MouseButton::Left,
+                       .clicks = 1,
+                       .mods = 0,
+                       .down = true});
+    SUBCASE("pressed file") {}
+    SUBCASE("dragged file") {
+        host.mouse_move({.x = 100, .y = 100, .mods = 0, .left_down = true});
+        tree.set_drop_target(0);
+    }
+    host.cancel_mouse();
+    host.mouse_move({.x = 100, .y = 100, .mods = 0, .left_down = true});
+    CHECK_FALSE(host.mouse_button({.x = 100,
+                                   .y = 100,
+                                   .button = platform::MouseButton::Left,
+                                   .clicks = 1,
+                                   .mods = 0,
+                                   .down = false}));
+    CHECK(actions == 0);
 }

@@ -96,6 +96,10 @@ void EditorWidget::on_mouse_drag(const platform::MouseMoveEvent& e) {
 }
 
 void EditorWidget::on_mouse_up(const platform::MouseButtonEvent& /*e*/) {
+    on_mouse_cancel();
+}
+
+void EditorWidget::on_mouse_cancel() {
     controller_.mouse_up();
     autoscrolling_ = false;
 }

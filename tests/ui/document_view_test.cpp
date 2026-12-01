@@ -91,3 +91,24 @@ TEST_CASE(
     REQUIRE(target);
     CHECK(target->start == before + 1000);
 }
+
+TEST_CASE("document view: cancelling a mouse press does not navigate on a later release") {
+    auto fonts = render::FontSet::load("monospace", 16);
+    REQUIRE(fonts);
+    FontMeasurer measurer(*fonts);
+    auto data = spec(
+        R"({"blocks":[{"kind":"paragraph","spans":[{"text":"Go to source"}],"source":{"start":0,"finish":10}}]})");
+    DocumentView view(data, measurer);
+    view.set_bounds({0, 0, 300, 100});
+    int navigations = 0;
+    view.on_navigate = [&](auto) { ++navigations; };
+    const platform::MouseButtonEvent click{
+        .x = 50, .y = measurer.line_height(), .button = platform::MouseButton::Left};
+    REQUIRE(view.on_mouse_down(click));
+    view.on_mouse_cancel();
+    view.on_mouse_up(click);
+    CHECK(navigations == 0);
+    REQUIRE(view.on_mouse_down(click));
+    view.on_mouse_up(click);
+    CHECK(navigations == 1);
+}

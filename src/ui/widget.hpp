@@ -88,6 +88,8 @@ public:
     virtual bool on_mouse_down(const platform::MouseButtonEvent& /*e*/) { return false; }
     virtual void on_mouse_drag(const platform::MouseMoveEvent& /*e*/) {}
     virtual void on_mouse_up(const platform::MouseButtonEvent& /*e*/) {}
+    // Прервать захват без отпускания: остановить жест, не выполнять drop/активацию.
+    virtual void on_mouse_cancel() {}
     // Наведение (кнопки не нажаты): движение над виджетом и уход с него.
     virtual void on_hover(const platform::MouseMoveEvent& /*e*/) {}
     virtual void on_hover_leave() {}
@@ -147,6 +149,8 @@ public:
 
     // ---- события (true — обработано)
     bool mouse_button(const platform::MouseButtonEvent& e);
+    // Например, при потере фокуса окна. Получатель извещается после снятия захвата.
+    void cancel_mouse();
     bool mouse_move(const platform::MouseMoveEvent& e);
     void mouse_leave();  // мышь ушла из окна
     bool wheel(const platform::WheelEvent& e);
@@ -172,7 +176,8 @@ private:
     Widget* hit(float x, float y) const;
     OutsideClick on_outside_click_;
     Widget* focus_ = nullptr;
-    Widget* captured_ = nullptr;  // получает протягивание до отпускания кнопки
+    Widget* captured_ = nullptr;  // получает протягивание до отпускания своей кнопки
+    platform::MouseButton captured_button_ = platform::MouseButton::Left;
     Widget* hovered_ = nullptr;   // под мышью (для on_hover_leave)
     std::uint64_t revision_ = 1;
 };

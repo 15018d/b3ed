@@ -164,6 +164,8 @@ void WidgetHost::set_focus(Widget* w) {
 }
 
 bool WidgetHost::mouse_button(const platform::MouseButtonEvent& e) {
+    // Дополнительная кнопка не завершает жест и не запускает действие под курсором.
+    if (captured_ && e.button != captured_button_) return true;
     if (!e.down) {
         if (Widget* c = std::exchange(captured_, nullptr)) {
             c->on_mouse_up(e);
@@ -183,10 +185,15 @@ bool WidgetHost::mouse_button(const platform::MouseButtonEvent& e) {
     for (Widget* w = hit; w; w = w->parent()) {
         if (w->on_mouse_down(e)) {
             captured_ = w;
+            captured_button_ = e.button;
             return true;
         }
     }
     return false;
+}
+
+void WidgetHost::cancel_mouse() {
+    if (Widget* captured = std::exchange(captured_, nullptr)) captured->on_mouse_cancel();
 }
 
 void WidgetHost::forget(const Widget& subtree) {
@@ -202,7 +209,7 @@ void WidgetHost::forget(const Widget& subtree) {
 }
 
 bool WidgetHost::mouse_move(const platform::MouseMoveEvent& e) {
-    if (captured_ && e.left_down) {
+    if (captured_ && captured_button_ == platform::MouseButton::Left && e.left_down) {
         captured_->on_mouse_drag(e);
         return true;
     }
