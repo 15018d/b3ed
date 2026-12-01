@@ -80,6 +80,10 @@ void EditorApp::configure_group(ui::EditorGroup& g) {
     g.on_tab_drag = [this](ui::EditorWidget&, float x, float y) {
         split_->set_drop_highlight(split_->drop_target(x, y));
     };
+    g.tab_bar().on_drag_cancel = [this] {
+        split_->set_drop_highlight(std::nullopt);
+        pending_tab_drop_.reset();
+    };
     g.on_tab_drop = [this](ui::EditorWidget& view, float x, float y) {
         split_->set_drop_highlight(std::nullopt);
         // Перенос удаляет вид (а может, и группу) под мышью — после обработки события.

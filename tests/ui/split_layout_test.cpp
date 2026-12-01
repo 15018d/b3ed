@@ -361,3 +361,33 @@ TEST_CASE("splitters: cursor matches the resize direction in nested groups") {
         {.x = right_x, .y = 550, .button = platform::MouseButton::Left, .down = false});
     CHECK(host.mouse_cursor() == platform::MouseCursor::Arrow);
 }
+
+TEST_CASE("tab bar: changing the tab count cancels the gesture and its drop highlight") {
+    auto fonts = system_fonts();
+    REQUIRE(fonts);
+    FontMeasurer measurer(*fonts);
+    auto owner = std::make_unique<TabBar>(measurer);
+    TabBar& bar = *owner;
+    WidgetHost host(std::move(owner));
+    host.set_bounds({0, 0, 800, 30});
+    bar.set_tabs({{.title = "a.txt"}, {.title = "b.txt"}, {.title = "c.txt"}}, 0);
+    int cancellations = 0;
+    int drops = 0;
+    bar.on_drag_cancel = [&] { ++cancellations; };
+    bar.on_drop = [&](std::size_t, float, float) { ++drops; };
+    host.mouse_button({.x = 10, .y = 15, .button = platform::MouseButton::Left});
+    host.mouse_move({.x = 400, .y = 300, .left_down = true});
+    REQUIRE(bar.dragging());
+    SUBCASE("close the dragged tab") {
+        bar.set_tabs({{.title = "b.txt"}, {.title = "c.txt"}}, 0);
+    }
+    SUBCASE("hide the tab bar") {
+        bar.set_visible(false);
+    }
+    CHECK_FALSE(bar.dragging());
+    CHECK(cancellations == 1);
+    host.mouse_move({.x = 500, .y = 300, .left_down = true});
+    host.mouse_button({.x = 500, .y = 300, .button = platform::MouseButton::Left, .down = false});
+    CHECK(drops == 0);
+    CHECK(cancellations == 1);
+}

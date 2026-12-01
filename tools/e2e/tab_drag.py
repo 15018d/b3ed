@@ -96,7 +96,7 @@ try:
         config = work / "config/b3ed"
         config.mkdir(parents=True)
         (config / "settings.json").write_text(json.dumps({"hot_exit": False, "plugins": False,
-            "git": False, "lsp": False, "auto_complete": False, "caret_blink": False}))
+            "git": False, "lsp": False, "auto_complete": False, "caret_blink": False, "file_dialogs": "builtin"}))
         (config / "keybindings.json").write_text(json.dumps([
             {"keys": ["f8"], "command": "app.join_groups"}]))
         a, b = work / "a.txt", work / "b.txt"
@@ -110,6 +110,16 @@ try:
                                       stdout=log, stderr=subprocess.STDOUT)
             try:
                 time.sleep(float(os.environ.get("B3ED_E2E_STARTUP", "3")))
+                begin_drag()
+                keys("ctrl+shift+p")
+                move(1100, 410)
+                button(False)
+                keys("Escape", "ctrl+1", "alt+2", "ctrl+End", "text:C", "ctrl+s")
+                until(lambda: b.read_text() == "bbC")
+                assert a.read_text() == "aa", a.read_text()
+                keys("ctrl+a", "text:bb", "ctrl+s")
+                until(lambda: b.read_text() == "bb")
+                print("ok   tab_drag_opening_palette_cancels_background_drop", flush=True)
                 keys("alt+2", "ctrl+a")
                 begin_drag()
                 keys("Escape")
@@ -205,6 +215,30 @@ try:
                 keys("text:Q", "ctrl+s")
                 until(lambda: a.read_text() == selected_short)
                 print("ok   text_drag_window_blur_freezes_selection_without_late_drag", flush=True)
+                for interrupt in (("ctrl+shift+p", "Escape"), ("alt+2",)):
+                    keys("ctrl+a", f"text:{original}", "ctrl+s")
+                    until(lambda: a.read_text() == original)
+                    begin_drag(x=75, y=86, target=(180, 86))
+                    keys(*interrupt)
+                    move(300, 86)
+                    button(False)
+                    keys("alt+1", "text:Q", "ctrl+s")
+                    until(lambda: a.read_text() == selected_short)
+                    reason = "overlay" if len(interrupt) == 2 else "hidden_view"
+                    print(f"ok   text_drag_{reason}_cancels_late_selection_changes", flush=True)
+
+                third = work / "c.txt"
+                third.write_text("cc")
+                keys("alt+2", "ctrl+o", "ctrl+a", f"text:{third}", "Return", "sleep:0.4")
+                keys("alt+1")
+                begin_drag(x=30)
+                keys("ctrl+w")
+                move(1100, 410)
+                button(False)
+                keys("ctrl+1", "alt+1", "ctrl+End", "text:N", "ctrl+s")
+                until(lambda: b.read_text() == expected_b + "N")
+                assert third.read_text() == "cc", third.read_text()
+                print("ok   tab_drag_closing_source_cannot_move_another_tab", flush=True)
                 keys("ctrl+q")
                 assert editor.wait(timeout=10) == 0, log_path.read_text()
                 output = log_path.read_text()

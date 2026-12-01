@@ -42,6 +42,7 @@ public:
     // порога), on_drop — при отпускании после перетаскивания.
     std::function<void(std::size_t tab, float x, float y)> on_drag;
     std::function<void(std::size_t tab, float x, float y)> on_drop;
+    std::function<void()> on_drag_cancel;  // снять внешнюю подсветку цели, без drop
     bool dragging() const noexcept { return drag_ && drag_->active; }
     // Отменить жест, включая нажатие до порога. Отпускание после отмены не вызывает drop.
     bool cancel_drag();

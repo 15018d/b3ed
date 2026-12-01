@@ -30,6 +30,8 @@ float TabBar::close_size() const { return std::round(measurer_->line_height() * 
 
 void TabBar::set_tabs(std::vector<TabInfo> tabs, std::size_t active) {
     if (tabs == tabs_ && active == active_) return;
+    // Состав списка изменился: сохранённый индекс больше не определяет ту же вкладку.
+    if (tabs.size() != tabs_.size()) cancel_drag();
     const bool active_changed = active != active_ || tabs.size() != tabs_.size();
     tabs_ = std::move(tabs);
     active_ = tabs_.empty() ? 0 : std::min(active, tabs_.size() - 1);
@@ -130,8 +132,10 @@ void TabBar::on_mouse_drag(const platform::MouseMoveEvent& e) {
 
 bool TabBar::cancel_drag() {
     if (!drag_) return false;
+    const bool active = drag_->active;
     drag_.reset();
     request_redraw();
+    if (active && on_drag_cancel) on_drag_cancel();
     return true;
 }
 

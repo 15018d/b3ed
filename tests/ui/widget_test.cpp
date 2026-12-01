@@ -30,6 +30,7 @@ public:
     }
     bool on_mouse_down(const platform::MouseButtonEvent& /*e*/) override {
         log_->push_back(name_ + ":down");
+        if (on_down) on_down();
         return captures_;
     }
     void on_mouse_drag(const platform::MouseMoveEvent& e) override {
@@ -45,6 +46,7 @@ public:
     void on_hover(const platform::MouseMoveEvent& /*e*/) override { ++hovers; }
     void on_hover_leave() override { log_->push_back(name_ + ":leave"); }
 
+    std::function<void()> on_down;
     platform::MouseCursor cursor = platform::MouseCursor::Arrow;
     int hovers = 0;
 
@@ -212,7 +214,7 @@ TEST_CASE("widgets: hover enter/leave and removing a child forgets focus and cap
     CHECK(f.host->focus() == nullptr);
     CHECK_FALSE(f.host->mouse_button(press(30, 50, false)));  // захват забыт: отпускание никому
     CHECK(f.host->root().hit_test(15, 15) == &f.host->root());
-    CHECK(f.log.empty());
+    CHECK(f.log == std::vector<std::string>{"field:cancel"});
     Probe stranger("stranger", f.log);
     CHECK_FALSE(f.host->root().remove_child(stranger));
 }
@@ -386,4 +388,100 @@ TEST_CASE("widgets: cursor is recomputed after layout, visibility and widget rem
     auto removed = f.host->root().remove_child(*f.field);
     REQUIRE(removed);
     CHECK(f.host->mouse_cursor() == Cursor::Arrow);
+}
+
+TEST_CASE("widgets: opening an overlay cancels a background gesture before taking input") {
+    Fixture f;
+    REQUIRE(f.host->mouse_button(press(30, 50)));
+    f.log.clear();
+    Probe overlay("overlay", f.log, false, true);
+    overlay.set_bounds({20, 20, 20, 20});
+    f.host->show_overlay(overlay, {});
+    CHECK(f.log == std::vector<std::string>{"field:cancel"});
+    f.host->mouse_move({.x = 90, .y = 50, .left_down = true});
+    CHECK_FALSE(f.host->mouse_button(press(90, 50, false)));
+    CHECK(f.log == std::vector<std::string>{"field:cancel"});
+    CHECK(f.host->mouse_button(press(25, 25)));
+    CHECK(f.host->mouse_button(press(25, 25, false)));
+    CHECK(f.log == std::vector<std::string>{"field:cancel", "overlay:down", "overlay:up"});
+    f.host->hide_overlay();
+}
+
+TEST_CASE("widgets: hiding an ancestor cancels capture but hiding another subtree does not") {
+    Fixture f;
+    REQUIRE(f.host->mouse_button(press(30, 50)));
+    f.log.clear();
+    SUBCASE("hide the captured widget's ancestor") {
+        f.host->root().set_visible(false);
+        CHECK(f.log == std::vector<std::string>{"field:cancel"});
+        CHECK_FALSE(f.host->mouse_button(press(90, 50, false)));
+        f.host->root().set_visible(true);
+        f.log.clear();
+        CHECK(f.host->mouse_button(press(30, 50)));
+        CHECK(f.host->mouse_button(press(30, 50, false)));
+        CHECK(f.log == std::vector<std::string>{"field:down", "field:up"});
+    }
+    SUBCASE("hide a different subtree") {
+        f.panel->set_visible(false);
+        CHECK(f.log.empty());
+        CHECK(f.host->mouse_button(press(90, 50, false)));
+        CHECK(f.log == std::vector<std::string>{"field:up"});
+    }
+}
+
+TEST_CASE("widgets: detaching a captured subtree cancels its pending action") {
+    Fixture f;
+    REQUIRE(f.host->mouse_button(press(30, 50)));
+    f.log.clear();
+    auto removed = f.host->root().remove_child(*f.field);
+    REQUIRE(removed);
+    CHECK(f.log == std::vector<std::string>{"field:cancel"});
+    CHECK_FALSE(f.host->mouse_button(press(90, 50, false)));
+    CHECK(f.log == std::vector<std::string>{"field:cancel"});
+}
+
+TEST_CASE("widgets: dismissing a captured overlay or popup sends cancel without mouse up") {
+    Fixture f;
+    Probe floating("floating", f.log, false, true);
+    floating.set_bounds({20, 20, 20, 20});
+    bool overlay = false;
+    SUBCASE("overlay") {
+        overlay = true;
+    }
+    SUBCASE("popup") {}
+    if (overlay)
+        f.host->show_overlay(floating, {});
+    else
+        f.host->add_popup(floating);
+    REQUIRE(f.host->mouse_button(press(25, 25)));
+    f.log.clear();
+    if (overlay)
+        f.host->hide_overlay();
+    else
+        f.host->remove_popup(floating);
+    CHECK(f.log == std::vector<std::string>{"floating:cancel"});
+    CHECK_FALSE(f.host->mouse_button(press(25, 25, false)));
+    CHECK(f.log == std::vector<std::string>{"floating:cancel"});
+    CHECK_FALSE(floating.visible());
+}
+
+TEST_CASE("widgets: a mouse down handler cannot capture a widget it made unavailable") {
+    Fixture f;
+    Probe overlay("overlay", f.log, false, true);
+    overlay.set_bounds({20, 20, 20, 20});
+    std::unique_ptr<Widget> detached;
+    SUBCASE("opens an overlay") {
+        f.field->on_down = [&] { f.host->show_overlay(overlay, {}); };
+    }
+    SUBCASE("hides its ancestor") {
+        f.field->on_down = [&] { f.host->root().set_visible(false); };
+    }
+    SUBCASE("detaches itself but remains alive through the callback") {
+        f.field->on_down = [&] { detached = f.host->root().remove_child(*f.field); };
+    }
+    CHECK(f.host->mouse_button(press(30, 50)));
+    CHECK(f.log == std::vector<std::string>{"field:focus", "field:down", "field:cancel"});
+    CHECK_FALSE(f.host->mouse_button(press(90, 50, false)));
+    CHECK(f.log == std::vector<std::string>{"field:focus", "field:down", "field:cancel"});
+    if (f.host->overlay()) f.host->hide_overlay();
 }

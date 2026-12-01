@@ -152,6 +152,8 @@ public:
     bool mouse_button(const platform::MouseButtonEvent& e);
     // Например, при потере фокуса окна. Получатель извещается после снятия захвата.
     void cancel_mouse();
+    // Отменить только захват внутри указанного поддерева (перед скрытием/отсоединением).
+    void cancel_mouse(const Widget& subtree);
     // Захват имеет приоритет; без него заново проверяем точку после смены раскладки/оверлея.
     platform::MouseCursor mouse_cursor() const;
     bool mouse_move(const platform::MouseMoveEvent& e);
@@ -177,6 +179,7 @@ private:
     std::vector<Widget*> popups_;  // последний — верхний
     // Виджет под точкой: оверлей, затем всплывающие окна (сверху вниз), затем дерево.
     Widget* hit(float x, float y) const;
+    bool can_capture(const Widget& widget) const;
     OutsideClick on_outside_click_;
     Widget* focus_ = nullptr;
     Widget* captured_ = nullptr;  // получает протягивание до отпускания своей кнопки

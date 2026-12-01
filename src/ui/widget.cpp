@@ -20,6 +20,7 @@ void Widget::set_bounds(const render::Rect& r) {
 void Widget::set_visible(bool v) {
     if (v == visible_) return;
     visible_ = v;
+    if (!v && host_) host_->cancel_mouse(*this);
     request_redraw();
 }
 
@@ -106,6 +107,7 @@ Widget* focus_target(Widget* w) {
 WidgetHost::WidgetHost(std::unique_ptr<Widget> root) : root_(std::move(root)) { root_->set_host(this); }
 
 void WidgetHost::show_overlay(Widget& overlay, OutsideClick on_outside_click) {
+    cancel_mouse();
     overlay_ = &overlay;
     on_outside_click_ = std::move(on_outside_click);
     overlay.set_host(this);
@@ -115,7 +117,7 @@ void WidgetHost::show_overlay(Widget& overlay, OutsideClick on_outside_click) {
 
 void WidgetHost::hide_overlay() {
     if (!overlay_) return;
-    if (captured_ && captured_->is_within(*overlay_)) captured_ = nullptr;
+    cancel_mouse(*overlay_);
     if (hovered_ && hovered_->is_within(*overlay_)) {
         hovered_->on_hover_leave();
         hovered_ = nullptr;
@@ -138,7 +140,7 @@ void WidgetHost::add_popup(Widget& popup) {
 void WidgetHost::remove_popup(Widget& popup) {
     if (!has_popup(popup)) return;
     std::erase(popups_, &popup);
-    if (captured_ && captured_->is_within(popup)) captured_ = nullptr;
+    cancel_mouse(popup);
     if (hovered_ && hovered_->is_within(popup)) {
         hovered_->on_hover_leave();
         hovered_ = nullptr;
@@ -153,6 +155,13 @@ Widget* WidgetHost::hit(float x, float y) const {
     for (Widget* p : std::views::reverse(popups_))
         if (Widget* h = p->hit_test(x, y)) return h;
     return root_->hit_test(x, y);
+}
+
+bool WidgetHost::can_capture(const Widget& widget) const {
+    if (widget.host() != this || (overlay_ && !widget.is_within(*overlay_))) return false;
+    for (const Widget* at = &widget; at; at = at->parent())
+        if (!at->visible()) return false;
+    return true;
 }
 
 void WidgetHost::set_focus(Widget* w) {
@@ -174,6 +183,8 @@ bool WidgetHost::mouse_button(const platform::MouseButtonEvent& e) {
         }
         return false;
     }
+    // Новое нажатие своей кнопки заменяет незавершённый прежний жест.
+    cancel_mouse();
     Widget* hit = overlay_ ? overlay_->hit_test(e.x, e.y) : nullptr;
     if (overlay_ && !hit) {
         // Клик мимо оверлея — закрыть его; поглощён или достаётся тому, что под мышью.
@@ -185,8 +196,13 @@ bool WidgetHost::mouse_button(const platform::MouseButtonEvent& e) {
     if (Widget* target = focus_target(hit)) set_focus(target);
     for (Widget* w = hit; w; w = w->parent()) {
         if (w->on_mouse_down(e)) {
-            captured_ = w;
-            captured_button_ = e.button;
+            // Сам обработчик мог показать оверлей, скрыть или отсоединить виджет.
+            if (can_capture(*w)) {
+                captured_ = w;
+                captured_button_ = e.button;
+            } else {
+                w->on_mouse_cancel();
+            }
             return true;
         }
     }
@@ -195,6 +211,10 @@ bool WidgetHost::mouse_button(const platform::MouseButtonEvent& e) {
 
 void WidgetHost::cancel_mouse() {
     if (Widget* captured = std::exchange(captured_, nullptr)) captured->on_mouse_cancel();
+}
+
+void WidgetHost::cancel_mouse(const Widget& subtree) {
+    if (captured_ && captured_->is_within(subtree)) cancel_mouse();
 }
 
 platform::MouseCursor WidgetHost::mouse_cursor() const {
@@ -208,8 +228,8 @@ platform::MouseCursor WidgetHost::mouse_cursor() const {
 }
 
 void WidgetHost::forget(const Widget& subtree) {
+    cancel_mouse(subtree);
     if (focus_ && focus_->is_within(subtree)) focus_ = nullptr;  // без on_focus_changed: виджет уходит
-    if (captured_ && captured_->is_within(subtree)) captured_ = nullptr;
     if (hovered_ && hovered_->is_within(subtree)) hovered_ = nullptr;
     std::erase_if(popups_, [&](const Widget* p) { return p->is_within(subtree); });
     if (overlay_ && overlay_->is_within(subtree)) {
