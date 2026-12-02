@@ -41,7 +41,8 @@ void FindPanel::changed() {
 
 float FindPanel::row_height() const { return std::round(measurer_->line_height() * 1.6F); }
 
-std::size_t FindPanel::rows() const { return mode_ == FindMode::kFind ? 1 : 2; }
+std::size_t FindPanel::rows() const { if (mode_ == FindMode::kReplaceInFiles) return 3;
+    return mode_ == FindMode::kFind ? 1 : 2; }
 
 float FindPanel::preferred_height() const {
     return (static_cast<float>(rows()) * row_height()) + std::round(measurer_->cell_width() * 1.5F);
@@ -50,8 +51,8 @@ float FindPanel::preferred_height() const {
 bool FindPanel::field_visible(Field f) const noexcept {
     switch (f) {
         case Field::kFind: return true;
-        case Field::kReplace: return mode_ == FindMode::kReplace;
-        case Field::kWhere: return mode_ == FindMode::kFindInFiles;
+        case Field::kReplace: return mode_ == FindMode::kReplace || mode_ == FindMode::kReplaceInFiles;
+        case Field::kWhere: return project_find(mode_);
     }
     return false;
 }
@@ -63,7 +64,6 @@ std::optional<FindPanel::Field> FindPanel::field_of(const Widget* w) const noexc
 }
 
 FindPanel::Field FindPanel::neighbour_field(Field from, int direction) const noexcept {
-    // Видимых полей не больше двух: «соседнее» — другое видимое (или то же).
     for (std::size_t k = 1; k <= 3; ++k) {
         const auto i = static_cast<std::size_t>((static_cast<int>(from) + (direction * static_cast<int>(k)) + 6) % 3);
         if (field_visible(static_cast<Field>(i))) return static_cast<Field>(i);
@@ -73,6 +73,7 @@ FindPanel::Field FindPanel::neighbour_field(Field from, int direction) const noe
 
 void FindPanel::show(FindMode mode) {
     mode_ = mode;
+    if (mode == FindMode::kReplaceInFiles) regex_ = false;
     for (std::size_t i = 0; i < 3; ++i) fields_[i]->set_visible(field_visible(static_cast<Field>(i)));
     set_visible(true);
     ++revision_;
@@ -80,8 +81,7 @@ void FindPanel::show(FindMode mode) {
 }
 
 std::string FindPanel::text(Field f) const {
-    std::string s = docs_[static_cast<std::size_t>(f)]->text().text();
-    return s;
+    return docs_[static_cast<std::size_t>(f)]->text().text();
 }
 
 void FindPanel::set_text(Field f, std::string_view text) {
@@ -98,7 +98,7 @@ FindQuery FindPanel::query() const {
     return FindQuery{.pattern = text(Field::kFind), .regex = regex_, .case_sensitive = case_sensitive_, .whole_word = whole_word_};
 }
 void FindPanel::set_query(const FindQuery& query) {
-    regex_ = query.regex; case_sensitive_ = query.case_sensitive; whole_word_ = query.whole_word;
+    regex_ = query.regex && mode_ != FindMode::kReplaceInFiles; case_sensitive_ = query.case_sensitive; whole_word_ = query.whole_word;
     set_text(Field::kFind, query.pattern);
 }
 void FindPanel::set_in_selection(bool enabled) {
@@ -107,6 +107,7 @@ void FindPanel::set_in_selection(bool enabled) {
 }
 
 void FindPanel::toggle_regex() {
+    if (mode_ == FindMode::kReplaceInFiles) return;
     regex_ = !regex_;
     changed();
 }
@@ -160,7 +161,7 @@ bool FindPanel::on_mouse_down(const platform::MouseButtonEvent& e) {
             if (i == 0) toggle_regex();
             if (i == 1) toggle_case();
             if (i == 2) toggle_whole_word();
-            if (i == 3 && mode_ != FindMode::kFindInFiles && on_toggle_selection) on_toggle_selection();
+            if (i == 3 && !project_find(mode_) && on_toggle_selection) on_toggle_selection();
             return true;
         }
     }
@@ -181,7 +182,7 @@ void FindPanel::paint(PaintContext& ctx) {
     // Переключатели: включённый — подсвечен.
     const std::array<bool, 4> on{regex_, case_sensitive_, whole_word_, in_selection_};
     for (std::size_t i = 0; i < 4; ++i) {
-        if (i == 3 && mode_ == FindMode::kFindInFiles) continue;
+        if ((i == 0 && mode_ == FindMode::kReplaceInFiles) || (i == 3 && project_find(mode_))) continue;
         const render::Rect r = toggle_rect(i);
         ctx.renderer.fill_rect(r, on[i] ? th.list_selected : th.panel_input_background);
         const std::string label(kToggleLabels[i]);

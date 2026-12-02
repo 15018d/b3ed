@@ -169,8 +169,6 @@ public:
 
     // ---- геометрия и прокрутка
     void set_viewport(float width, float height);
-    float viewport_width() const noexcept { return view_w_; }
-    float viewport_height() const noexcept { return view_h_; }
     float scroll_x() const noexcept { return scroll_x_; }
     float scroll_y() const noexcept { return scroll_y_; }
     void scroll_by(float dx, float dy);

@@ -142,9 +142,9 @@ Session EditorApp::capture_session() const {
         // Последний ввод сохраняется одним снимком, без накопления промежуточных префиксов.
         if (!query.pattern.empty() && find_.cleared_history != draft) {
             s.search_history.queries.remember(query);
-            if (panel.mode() == ui::FindMode::kReplace)
+            if (panel.field_visible(ui::FindPanel::Field::kReplace))
                 s.search_history.replacements.remember(draft.replacement);
-            if (panel.mode() == ui::FindMode::kFindInFiles)
+            if (ui::project_find(panel.mode()))
                 s.search_history.locations.remember(draft.where);
         }
     }

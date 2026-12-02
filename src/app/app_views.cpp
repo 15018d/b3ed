@@ -268,6 +268,7 @@ void EditorApp::register_contexts() {
                 return json::Value("find");
             case ui::FindMode::kReplace:
                 return json::Value("replace");
+            case ui::FindMode::kReplaceInFiles:
             case ui::FindMode::kFindInFiles:
                 break;
         }
@@ -281,6 +282,10 @@ void EditorApp::register_contexts() {
     });
     state_context_.add("find_whole_word",
                        [this] { return json::Value(layout_->find_panel().query().whole_word); });
+    state_context_.add("replace_preview_active", [this] {
+        return json::Value(replace_preview_.has_value() && !replace_preview_->applying &&
+                           search_done_reported_ && !replace_preview_->finished);
+    });
     state_context_.add("view_is_find_results", [this] {
         const auto* w = dynamic_cast<const ui::EditorWidget*>(host_->focus());
         const Buffer* b = buffer_of(w);

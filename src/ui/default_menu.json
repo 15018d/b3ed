@@ -67,6 +67,7 @@
         { "command": "find.replace_all" },
         { "caption": "-" },
         { "command": "find.show_in_files" },
+        { "command": "find.show_replace_in_files" },
         { "command": "find.next_result" },
         { "command": "find.previous_result" },
         { "caption": "-" },

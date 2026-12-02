@@ -23,7 +23,11 @@
 
 namespace b3ed::ui {
 
-enum class FindMode : std::uint8_t { kFind, kReplace, kFindInFiles };
+enum class FindMode : std::uint8_t { kFind, kReplace, kFindInFiles, kReplaceInFiles };
+
+constexpr bool project_find(FindMode mode) noexcept {
+    return mode == FindMode::kFindInFiles || mode == FindMode::kReplaceInFiles;
+}
 
 class FindPanel final : public Widget {
 public:

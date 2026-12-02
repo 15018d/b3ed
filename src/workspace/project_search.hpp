@@ -40,6 +40,7 @@ SearchScope parse_where(std::string_view where, const std::filesystem::path& pro
 struct FileHits {
     std::filesystem::path path;
     std::vector<LineHit> hits;
+    std::string disk_digest = {};  // SHA-256 исходных байтов для предпросмотра замены
 };
 
 class ProjectSearch {
@@ -75,7 +76,8 @@ public:
     };
 
     // open — тексты открытых файлов (путь → снапшот): ищем в них, а не на диске.
-    void start(Finder finder, SearchScope scope, std::map<std::filesystem::path, TextSnapshot> open);
+    void start(Finder finder, SearchScope scope, std::map<std::filesystem::path, TextSnapshot> open,
+               bool replacement_preview = false);
     void cancel();
     bool running() const noexcept { return running_; }
     // Новые результаты с прошлого вызова (UI-поток) и текущая статистика.
@@ -89,7 +91,7 @@ public:
 private:
     void run(const Finder& finder, const SearchScope& scope,
              const std::map<std::filesystem::path, TextSnapshot>& open, const std::stop_token& stop,
-             std::uint64_t generation);
+             std::uint64_t generation, bool replacement_preview);
     void publish(std::uint64_t generation, FileHits hits, const Stats& stats, bool flush);
 
     struct Job {
@@ -98,6 +100,7 @@ private:
         std::map<std::filesystem::path, TextSnapshot> open;
         std::stop_token stop;
         std::uint64_t generation;
+        bool replacement_preview;
     };
     void work(const std::stop_token& stop);
 

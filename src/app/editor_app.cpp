@@ -306,6 +306,7 @@ void EditorApp::after_events() {
     poll_language_catalog();
     terminal_poll();
     drain_project_search();
+    poll_preview();
     git_poll();
     git_update(Clock::now());
     formatting_poll();

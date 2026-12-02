@@ -404,6 +404,9 @@ private:
                               std::string_view text);
     void set_results_highlights();
     void run_find_in_files();
+    void toggle_preview_item();
+    void apply_preview();
+    void poll_preview();
     std::string display_path(const std::filesystem::path& p) const;
     void drain_project_search();
     void goto_result();
@@ -826,6 +829,25 @@ private:
     std::unordered_map<std::uint64_t, std::string>
         languages_;  // id буфера → язык при последнем attach_syntax
     // ---- результаты Find in Files
+    struct PreviewFile {
+        std::filesystem::path path;
+        std::string digest;
+        bool included = true;
+        std::map<std::size_t, bool> matches;  // номера строк «до» и выбор пользователя
+    };
+    struct ReplacePreview {
+        std::string replacement;
+        std::map<std::filesystem::path, std::pair<std::uint64_t, std::uint64_t>> open_versions;
+        std::map<std::size_t, PreviewFile> files;  // ключ — строка заголовка файла
+        bool applying = false;
+        bool finished = false;
+        std::size_t next_line = 0;
+        std::size_t changed = 0;
+        std::size_t skipped = 0;
+        std::shared_ptr<FileReader::Ticket> read;
+        std::shared_ptr<FileSaver::Ticket> write;
+    };
+    std::optional<ReplacePreview> replace_preview_;
     std::uint64_t results_buffer_id_ = 0;
     std::map<std::size_t, ResultTarget> result_lines_;  // строка вкладки результатов → куда вести
     std::vector<TextRange> results_highlights_;

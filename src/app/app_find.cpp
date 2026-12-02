@@ -6,9 +6,7 @@
 namespace b3ed::app {
 
 std::optional<ui::FindPanel::Field> EditorApp::find_field() const {
-    const ui::FindPanel& p =
-        const_cast<MainLayout*>(layout_)
-            ->find_panel();  // NOLINT(cppcoreguidelines-pro-type-const-cast): только чтение
+    const auto& p = layout_->find_panel();
     return p.visible() ? p.field_of(host_->focus()) : std::nullopt;
 }
 
@@ -23,7 +21,7 @@ void EditorApp::show_find(ui::FindMode mode) {
     find_.error.reset();
     ui::FindPanel& panel = layout_->find_panel();
     sync_find_scope(true);
-    if (mode == ui::FindMode::kFindInFiles) panel.set_in_selection(false);
+    if (ui::project_find(mode)) panel.set_in_selection(false);
     if (const ui::EditorController* c = find_target()) {
         // Выделение (одна строка) — в поле поиска, как в Sublime/VS Code.
         const Selection& s = c->selections().primary();
@@ -34,7 +32,7 @@ void EditorApp::show_find(ui::FindMode mode) {
         }
         find_.anchor = s.start();
     }
-    if (mode == ui::FindMode::kFindInFiles && panel.text(ui::FindPanel::Field::kWhere).empty() &&
+    if (ui::project_find(mode) && panel.text(ui::FindPanel::Field::kWhere).empty() &&
         !project_)
         panel.set_status("No folder open: searching open files", false);
     panel.show(mode);
@@ -67,10 +65,10 @@ void EditorApp::update_find(bool move_selection) {
     if (find_.highlighted && find_.highlighted != target)
         find_.highlighted->set_highlights({});
     find_.highlighted = target;
-    if (!panel.visible() || panel.mode() == ui::FindMode::kFindInFiles || !target) {
+    if (!panel.visible() || ui::project_find(panel.mode()) || !target) {
         find_.cancel();
         if (target) target->set_highlights({});
-        if (panel.mode() == ui::FindMode::kFindInFiles) {
+        if (ui::project_find(panel.mode())) {
             panel.set_status(
                 project_ ? std::format("in {}", project_->root().name) : "in open files", false);
         }
@@ -271,6 +269,10 @@ void EditorApp::request_find_action(DocumentSearch::Mode mode) {
     }
     const bool replace =
         mode == DocumentSearch::Mode::kReplaceNext || mode == DocumentSearch::Mode::kReplaceAll;
+    if (replace && layout_->find_panel().visible() && ui::project_find(layout_->find_panel().mode())) {
+        set_status("Use Enter to preview project replacements", false);
+        return;
+    }
     if (replace && target->document().read_only()) {
         set_status("The document is read-only", true);
         return;
@@ -350,6 +352,9 @@ void EditorApp::register_find_commands() {
     add_command("find.clear_history", [this] { clear_find_history(); });
     add_command("find.show", [this] { show_find(ui::FindMode::kFind); });
     add_command("find.show_replace", [this] { show_find(ui::FindMode::kReplace); });
+    add_command("find.show_replace_in_files", [this] { show_find(ui::FindMode::kReplaceInFiles); });
+    add_command("find.toggle_replacement", [this] { toggle_preview_item(); });
+    add_command("find.apply_replacements", [this] { apply_preview(); });
     add_command("find.show_in_files", [this] { show_find(ui::FindMode::kFindInFiles); });
     add_command("find.next", [this] { request_find_action(DocumentSearch::Mode::kNext); });
     add_command("find.previous", [this] { request_find_action(DocumentSearch::Mode::kPrevious); });
@@ -407,6 +412,17 @@ void EditorApp::run_find_in_files() {
     ui::FindPanel& panel = layout_->find_panel();
     const FindQuery query = panel.query();
     if (query.pattern.empty()) return;
+    if (replace_preview_ && replace_preview_->applying) {
+        panel.set_status("Wait for the current replacements to finish", true);
+        return;
+    }
+    const bool preview = panel.mode() == ui::FindMode::kReplaceInFiles;
+    const auto replacement = panel.text(ui::FindPanel::Field::kReplace);
+    if (preview && (query.regex || query.pattern.find_first_of("\r\n") != std::string::npos ||
+                    replacement.find_first_of("\r\n") != std::string::npos || replacement.size() > 512)) {
+        panel.set_status("Use single-line literals and a replacement of at most 512 bytes", true);
+        return;
+    }
     auto finder = Finder::create(query);
     if (!finder) {
         panel.set_status(finder.error().message, true);
@@ -415,10 +431,16 @@ void EditorApp::run_find_in_files() {
     const std::string where = panel.text(ui::FindPanel::Field::kWhere);
     const std::filesystem::path root = project_ ? project_->root_path() : std::filesystem::path();
     std::map<std::filesystem::path, TextSnapshot> open;
-    for (const auto& b : workspace_.buffers())
-        if (b->path()) open.emplace(*b->path(), b->document().snapshot());
+    replace_preview_.reset();
+    if (preview) replace_preview_.emplace().replacement = replacement;
+    for (const auto& b : workspace_.buffers()) {
+        if (!b->path()) continue;
+        open.emplace(*b->path(), b->document().snapshot());
+        if (preview) replace_preview_->open_versions.emplace(*b->path(), std::pair{b->id(), b->document().version()});
+    }
 
     Buffer& rb = results_buffer();
+    rb.set_display_name(preview ? "Replace Preview" : "Find Results");
     if (!activate_existing_view(rb)) open_view(rb);
     std::string flags;
     if (query.regex) flags += ", regex";
@@ -428,6 +450,8 @@ void EditorApp::run_find_in_files() {
     if (scope.empty()) scope = project_ ? project_->root().name : std::string("open files");
     write_results(rb.document(), 0, rb.document().text().size(),
                   std::format("Searching for \"{}\" in {}{}\n", query.pattern, scope, flags));
+    if (preview) write_results(rb.document(), rb.document().text().size(), 0,
+        "Space: include/exclude file or match. Ctrl+Enter: apply selected replacements.\n");
     result_lines_.clear();
     results_highlights_.clear();
     result_cursor_.reset();
@@ -435,7 +459,7 @@ void EditorApp::run_find_in_files() {
     search_done_reported_ = false;
     search_->start(std::move(*finder),
                    parse_where(where, root, file_filter_from_settings(*settings_)),
-                   std::move(open));
+                   std::move(open), preview);
     close_find();
     if (const auto views = views_of(rb); !views.empty()) host_->set_focus(views.front());
     set_status("Searching...", false);
@@ -471,8 +495,19 @@ void EditorApp::drain_project_search() {
     };
     for (const FileHits& fh : batch) {
         add("\n");
+        PreviewFile* file = nullptr;
+        if (replace_preview_) {
+            file = &replace_preview_->files[line];
+            file->path = fh.path;
+            file->digest = fh.disk_digest;
+            add("[x] ");
+        }
         add(display_path(fh.path) + ":\n");
         for (const LineHit& h : fh.hits) {
+            if (file) {
+                file->matches.emplace(line, true);
+                add("[x] ");
+            }
             const std::string prefix = std::format("{:>7}:  ", h.line + 1);
             result_lines_[line] = ResultTarget{fh.path, {h.line, h.column}, h.match_end};
             results_highlights_.push_back({offset + prefix.size() + h.text_offset,
@@ -480,6 +515,13 @@ void EditorApp::drain_project_search() {
             add(prefix);
             add(h.line_text);
             add("\n");
+            if (file) {
+                auto after = h.line_text;
+                after.replace(h.text_offset, h.length, replace_preview_->replacement);
+                add("       ->  ");
+                add(after);
+                add("\n");
+            }
         }
     }
     if (stats.done) {

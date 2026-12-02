@@ -460,6 +460,7 @@ python3 "$HERE/replace_async.py" "$B3ED" || failed=1
 bash "$HERE/find_scope_history.sh" "$B3ED" || failed=1
 bash "$HERE/search_results.sh" "$B3ED" || failed=1
 python3 "$HERE/search_diagnostics.py" "$B3ED" || failed=1
+python3 "$HERE/project_replace.py" "$B3ED" || failed=1
 python3 "$HERE/gitignore.py" "$B3ED" || failed=1
 python3 "$HERE/file_index_refresh.py" "$B3ED" || failed=1
 python3 "$HERE/quick_selection.py" "$B3ED" || failed=1

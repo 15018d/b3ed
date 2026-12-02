@@ -75,6 +75,9 @@
     X(FindAll, "find.all", "Find All (Select All Matches)")                                        \
     X(FindReplaceNext, "find.replace_next", "Replace Next")                                        \
     X(FindReplaceAll, "find.replace_all", "Replace All")                                           \
+    X(FindReplaceFiles, "find.show_replace_in_files", "Replace in Files...") \
+    X(FindToggleReplacement, "find.toggle_replacement", "Toggle File or Match in Preview") \
+    X(FindApplyReplacements, "find.apply_replacements", "Apply Selected Project Replacements") \
     X(FindRunInFiles, "find.run_in_files", "Find in Files: Search")                                \
     X(FindToggleRegex, "find.toggle_regex", "Find: Toggle Regular Expression")                     \
     X(FindToggleCase, "find.toggle_case", "Find: Toggle Case Sensitive")                           \
@@ -198,12 +201,12 @@ namespace b3ed::ui {
 // Ключи состояния окна для "context" в кеймапе и "checkbox" в меню (StateContext
 // приложения). Единый список: приложение при старте проверяет, что все заданы, а тесты
 // проверяют встроенные кеймап и меню против него.
-inline constexpr std::array<std::string_view, 27> kAppStateKeys{
+inline constexpr std::array<std::string_view, 28> kAppStateKeys{
     "tab_dragging",
     "overlay_visible",      "overlay_name",       "sidebar_visible",      "sidebar_has_focus", "editor_has_focus",
     "folder_open",          "find_panel_visible", "find_panel_has_focus", "find_panel_field",
     "find_panel_mode",      "find_in_selection", "find_regex",         "find_case_sensitive",  "find_whole_word",
-    "view_is_find_results", "completion_visible", "completion_active",    "signature_help_visible",
+    "view_is_find_results", "replace_preview_active", "completion_visible", "completion_active",    "signature_help_visible",
     "terminal_has_focus",   "terminal_visible",   "navigation_pending",   "formatting_pending",
     "plugin_panel_visible", "plugin_panel_has_focus", "plugin_form_has_focus", "plugin_document_view_has_focus",
 };

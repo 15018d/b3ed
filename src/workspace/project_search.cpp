@@ -10,6 +10,7 @@
 
 #include "core/document.hpp"
 #include "core/utf8.hpp"
+#include "platform/content_digest.hpp"
 #include "platform/fs.hpp"
 #include "workspace/ignore_files.hpp"
 
@@ -102,7 +103,7 @@ void report_issue(ProjectSearch::Stats& stats, std::vector<ProjectSearch::Issue>
 std::optional<FileHits> search_file(const Finder& finder, const std::filesystem::path& path,
                                     const std::map<std::filesystem::path, TextSnapshot>& open,
                                     const std::stop_token& stop, ProjectSearch::Stats& stats,
-                                    std::vector<ProjectSearch::Issue>& issues) {
+                                    std::vector<ProjectSearch::Issue>& issues, bool preview) {
     if (stop.stop_requested()) return std::nullopt;
     if (stats.hits >= ProjectSearch::kMaxHits) {
         stats.truncated = true;
@@ -128,6 +129,14 @@ std::optional<FileHits> search_file(const Finder& finder, const std::filesystem:
                              "Cannot read file: " + bytes.error().message);
             return std::nullopt;
         }
+        if (preview) {
+            auto digest = fs::content_digest(*bytes);
+            if (!digest) {
+                report_issue(stats, issues, path, IssueReason::kError, digest.error().message);
+                return std::nullopt;
+            }
+            fh.disk_digest = std::move(*digest);
+        }
         LoadInfo info;
         const auto document = Document::from_bytes(std::move(*bytes), &info, native_line_ending(),
                                                    [&] { return stop.stop_requested(); });
@@ -138,6 +147,10 @@ std::optional<FileHits> search_file(const Finder& finder, const std::filesystem:
         }
         if (info.binary) {
             report_issue(stats, issues, path, IssueReason::kBinary, "Binary file skipped");
+            return std::nullopt;
+        }
+        if (preview && info.lossy) {
+            report_issue(stats, issues, path, IssueReason::kOther, "Cannot decode without loss");
             return std::nullopt;
         }
         text = document->snapshot();
@@ -305,7 +318,7 @@ void ProjectSearch::work(const std::stop_token& stop) {
             job = std::exchange(pending_, std::nullopt);
         }
         if (!job) continue;
-        run(job->finder, job->scope, job->open, job->stop, job->generation);
+        run(job->finder, job->scope, job->open, job->stop, job->generation, job->replacement_preview);
     }
 }
 
@@ -320,13 +333,13 @@ void ProjectSearch::cancel() {
 }
 
 void ProjectSearch::start(Finder finder, SearchScope scope,
-                          std::map<std::filesystem::path, TextSnapshot> open) {
+                          std::map<std::filesystem::path, TextSnapshot> open, bool replacement_preview) {
     cancel();
     cancellation_ = std::stop_source{};
     {
         const std::scoped_lock lock(mutex_);
         pending_.emplace(std::move(finder), std::move(scope), std::move(open),
-                         cancellation_.get_token(), generation_);
+                         cancellation_.get_token(), generation_, replacement_preview);
     }
     running_ = true;
     cv_.notify_one();
@@ -354,7 +367,7 @@ void ProjectSearch::publish(std::uint64_t generation, FileHits hits, const Stats
 
 void ProjectSearch::run(const Finder& finder, const SearchScope& scope,
                         const std::map<std::filesystem::path, TextSnapshot>& open,
-                        const std::stop_token& stop, std::uint64_t generation) {
+                        const std::stop_token& stop, std::uint64_t generation, bool replacement_preview) {
     using Clock = std::chrono::steady_clock;
     Stats stats;
     std::vector<Issue> issues;
@@ -369,7 +382,7 @@ void ProjectSearch::run(const Finder& finder, const SearchScope& scope,
     auto last_flush = Clock::now();
     const auto visit_file = [&](const std::filesystem::path& path) {
         if (!visited_files.insert(path.lexically_normal()).second) return;
-        if (auto hits = search_file(finder, path, open, stop, stats, issues)) {
+        if (auto hits = search_file(finder, path, open, stop, stats, issues, replacement_preview)) {
             // Порции — не чаще ~20 раз в секунду: UI не тонет в мелких обновлениях.
             const bool flush = Clock::now() - last_flush > std::chrono::milliseconds(50);
             if (flush) last_flush = Clock::now();

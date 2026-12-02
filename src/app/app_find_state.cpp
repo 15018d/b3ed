@@ -34,7 +34,7 @@ void EditorApp::toggle_find_selection() {
         panel.set_in_selection(false);
         return;
     }
-    if (!panel.visible() || panel.mode() == ui::FindMode::kFindInFiles) {
+    if (!panel.visible() || ui::project_find(panel.mode())) {
         show_find_selection();
         return;
     }
@@ -76,10 +76,10 @@ void EditorApp::remember_find(bool explicit_action) {
     if (!explicit_action && find_.cleared_history == draft) return;
     find_.cleared_history.reset();
     bool changed = find_.history.queries.remember(query);
-    if (panel.mode() == ui::FindMode::kReplace)
+    if (panel.field_visible(ui::FindPanel::Field::kReplace))
         changed = find_.history.replacements.remember(panel.text(ui::FindPanel::Field::kReplace)) ||
                   changed;
-    if (panel.mode() == ui::FindMode::kFindInFiles)
+    if (ui::project_find(panel.mode()))
         changed =
             find_.history.locations.remember(panel.text(ui::FindPanel::Field::kWhere)) || changed;
     if (changed) touch_session();
