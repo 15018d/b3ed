@@ -112,6 +112,7 @@ void EditorApp::git_poll() {
             const bool dir = p.ends_with('/');
             if (dir) p.remove_suffix(1);
             const std::filesystem::path abs = (status.root / fs::from_utf8(p)).lexically_normal();
+            if (fs::AtomicFile::is_temporary_name(fs::to_utf8(abs.filename()))) continue;
             if (dir) {
                 git_subtrees_.emplace_back(abs, d);
             } else {

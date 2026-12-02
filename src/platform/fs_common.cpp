@@ -37,6 +37,26 @@ std::filesystem::path from_utf8(std::string_view utf8) {
     return {std::u8string(utf8.begin(), utf8.end())};
 }
 
+bool AtomicFile::is_temporary_name(std::string_view name) noexcept {
+    if (!name.starts_with('.')) return false;
+    constexpr std::string_view marker = ".b3ed-";
+    const auto at = name.rfind(marker);
+    if (at == std::string_view::npos) return false;
+    const auto suffix = name.substr(at + marker.size());
+    const auto digit = [](char ch) { return ch >= '0' && ch <= '9'; };
+    if (at == 0) {
+        // Windows — .b3ed-<pid>-<counter>.
+        const auto separator = suffix.find('-');
+        return separator != std::string_view::npos && separator > 0 &&
+               separator + 1 < suffix.size() && std::ranges::all_of(suffix.substr(0, separator), digit) &&
+               std::ranges::all_of(suffix.substr(separator + 1), digit);
+    }
+    // POSIX — .<имя>.b3ed-<суффикс mkostemp>.
+    return at > 1 && suffix.size() == 6 && std::ranges::all_of(suffix, [&](char ch) {
+        return digit(ch) || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
+    });
+}
+
 Status check_path_support(const std::filesystem::path& path) {
 #ifdef _WIN32
     const auto text = to_generic_utf8(path);

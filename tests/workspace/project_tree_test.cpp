@@ -6,6 +6,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <fstream>
+#include <iterator>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -77,6 +78,32 @@ TEST_CASE("files: directory listing sorts folders first and applies exclusions")
     REQUIRE(list);
     CHECK(names(*list) == std::vector<std::string>{"src/", "Alpha.txt", "b2.txt", "b10.txt"});
     CHECK_FALSE(list_directory(dir.path() / "missing"));
+}
+
+TEST_CASE("project tree: atomic saves keep the same visible rows before publication") {
+    test::TempDir dir;
+    const auto source = dir.path() / "source.txt";
+    touch(source);
+    touch(dir.path() / ".b3ed-local");
+    ProjectTree tree(dir.path());
+    const auto before = rows(tree);
+    REQUIRE(before.size() == 3);
+    auto writing = fs::AtomicFile::create(source);
+    REQUIRE(writing);
+    REQUIRE(writing->write("new text"));
+    CHECK(std::ranges::distance(std::filesystem::directory_iterator(dir.path()),
+                                std::filesystem::directory_iterator{}) == 3);
+    REQUIRE(tree.refresh_directory(tree.root_path()));
+    CHECK(rows(tree) == before);
+    REQUIRE(writing->commit());
+    CHECK(fs::read_file(source).value_or("") == "new text");
+
+    const FileFilter filter;
+    CHECK(filter.excluded(".file.b3ed-aB123x", false));
+    CHECK(filter.excluded(".b3ed-1234-56", false));
+    CHECK_FALSE(filter.excluded(".file.b3ed-ab-123", false));
+    CHECK_FALSE(filter.excluded(".b3ed-1234-56-notes", false));
+    CHECK_FALSE(filter.excluded("file.b3ed-aB123x", false));
 }
 
 TEST_CASE("files: typed path → directory and name prefix") {

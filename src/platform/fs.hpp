@@ -69,6 +69,8 @@ Result<FileSnapshot> read_file_snapshot(const std::filesystem::path& path,
 class AtomicFile {
 public:
     static Result<AtomicFile> create(const std::filesystem::path& target);
+    // Служебное имя, которое может появиться в каталоге во время записи.
+    static bool is_temporary_name(std::string_view name) noexcept;
 
     AtomicFile(AtomicFile&& other) noexcept;
     AtomicFile& operator=(AtomicFile&& other) noexcept;

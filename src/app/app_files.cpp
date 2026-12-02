@@ -20,11 +20,13 @@ void EditorApp::process_file_changes() {
             git_refresh();
             continue;
         }
-        dirs.insert(c.dir);
-        if (const auto file = project_settings_file(); file && c.dir == file->parent_path())
-            reload_config(false);
-        if (c.kind != platform::FileChange::Kind::kModified || c.name == ".gitignore")
-            index_dirty_ = true;
+        if (!fs::AtomicFile::is_temporary_name(c.name)) {
+            dirs.insert(c.dir);
+            if (const auto file = project_settings_file(); file && c.dir == file->parent_path())
+                reload_config(false);
+            if (c.kind != platform::FileChange::Kind::kModified || c.name == ".gitignore")
+                index_dirty_ = true;
+        }
         if (Buffer* b = workspace_.find(c.dir / fs::from_utf8(c.name))) check_external_change(*b);
     }
     if (overflow) {  // событий было слишком много — перечитать всё

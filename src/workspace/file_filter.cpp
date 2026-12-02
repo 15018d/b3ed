@@ -81,6 +81,7 @@ int natural_compare(std::string_view a, std::string_view b) noexcept {
 }
 
 bool FileFilter::excluded(std::string_view name, bool is_dir) const noexcept {
+    if (fs::AtomicFile::is_temporary_name(name)) return true;
     const auto& patterns = is_dir ? folder_exclude : file_exclude;
     return std::ranges::any_of(patterns, [&](const std::string& p) { return glob_match(p, name); });
 }

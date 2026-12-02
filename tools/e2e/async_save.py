@@ -29,10 +29,10 @@ def keys(*steps):
     subprocess.run([sys.executable, str(here / "xkeys.py"), *steps], check=True)
 
 
-def until(predicate):
+def until(predicate, message="Async save did not reach the expected state"):
     deadline = time.monotonic() + 5
     while not predicate():
-        assert time.monotonic() < deadline, "Async save did not reach the expected state"
+        assert time.monotonic() < deadline, message
         time.sleep(.01)
 
 
@@ -121,7 +121,7 @@ with tempfile.TemporaryDirectory(prefix="b3ed-async-save-") as temporary:
         until(lambda: target.name in title())
 
     with (root / "editor.log").open("w") as log:
-        editor = subprocess.Popen([str(binary), "--no-session", str(source)], env=environment,
+        editor = subprocess.Popen([str(binary), "--no-session", str(project), str(source)], env=environment,
                                   stdout=log, stderr=subprocess.STDOUT)
         try:
             time.sleep(float(os.environ.get("B3ED_E2E_STARTUP", "3")))
@@ -160,10 +160,23 @@ with tempfile.TemporaryDirectory(prefix="b3ed-async-save-") as temporary:
             until(lambda: source.read_text() == expected and "●" not in title())
             print("ok   async_save_new_edits_stay_modified", flush=True)
 
+            def tree_image():
+                return subprocess.check_output([sys.executable, str(here / "xpixels.py"),
+                                                "hash", "0", "44", "240", "160"], text=True).strip()
+
             mode("after_delay")
+            expected_tree = tree_image()
             arm()
             keys("text:E")
             until(entered.exists)
+            assert list(project.glob(".source.txt.b3ed-*")), "The temporary file must exist during this check"
+            # Настоящий файл заставляет дерево обновиться, пока автосохранение удерживает временный.
+            neighbor = project / "neighbor.txt"
+            neighbor.touch()
+            until(lambda: tree_image() != expected_tree, "A new file did not appear in the project tree")
+            neighbor.unlink()
+            until(lambda: tree_image() == expected_tree, "Auto Save moved the project tree rows")
+            print("ok   async_save_temp_file_keeps_tree_stable", flush=True)
             source.write_text("foreign")
             release()
             time.sleep(.3)

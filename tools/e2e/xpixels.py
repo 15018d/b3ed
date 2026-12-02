@@ -4,10 +4,12 @@
 """Проверка настоящих пикселей окна с фокусом через X11, без Pillow/ImageMagick.
 
 pixel x y RRGGBB — точный цвет; count x y w h RRGGBB минимум — число пикселей.
-absent x y w h RRGGBB — цвет отсутствует.
+absent x y w h RRGGBB — цвет отсутствует. hash x y w h — отпечаток области.
 Координаты относительно клиентской области окна, как в xkeys.py.
 """
 import ctypes as c
+from array import array
+import hashlib
 import sys
 
 x = c.CDLL("libX11.so.6")
@@ -29,15 +31,20 @@ if window.value <= 1:
 mode = sys.argv[1]
 left, top = map(int, sys.argv[2:4])
 width, height = (1, 1) if mode == "pixel" else map(int, sys.argv[4:6])
-expected = int(sys.argv[4 if mode == "pixel" else 6], 16)
 image = x.XGetImage(display, window.value, left, top, width, height, 0xFFFFFFFF, 2)
 if not image:
     sys.exit("xpixels: cannot read window image")
 try:
-    if mode == "pixel":
+    if mode == "hash":
+        pixels = array("I", (x.XGetPixel(image, col, row) & 0xFFFFFF
+                             for row in range(height) for col in range(width)))
+        print(hashlib.sha256(pixels.tobytes()).hexdigest())
+    elif mode == "pixel":
+        expected = int(sys.argv[4], 16)
         actual = x.XGetPixel(image, 0, 0) & 0xFFFFFF
         assert actual == expected, f"Pixel ({left},{top}): #{actual:06X}, expected #{expected:06X}"
     else:
+        expected = int(sys.argv[6], 16)
         count = sum((x.XGetPixel(image, col, row) & 0xFFFFFF) == expected
                     for row in range(height) for col in range(width))
         if mode == "absent":
