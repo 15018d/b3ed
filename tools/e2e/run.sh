@@ -437,6 +437,7 @@ bash "$HERE/graphemes.sh" "$B3ED" || failed=1
 bash "$HERE/indentation.sh" "$B3ED" || failed=1
 bash "$HERE/brackets.sh" "$B3ED" || failed=1
 bash "$HERE/smart_indent.sh" "$B3ED" || failed=1
+python3 "$HERE/c_editing.py" "$B3ED" || failed=1
 bash "$HERE/symbols.sh" "$B3ED" || failed=1
 bash "$HERE/snippets.sh" "$B3ED" || failed=1
 bash "$HERE/recovery.sh" "$B3ED" || failed=1
@@ -451,6 +452,7 @@ python3 "$HERE/file_index_refresh.py" "$B3ED" || failed=1
 python3 "$HERE/quick_selection.py" "$B3ED" || failed=1
 
 # Управляемый LSP-сервер: дополнение, сниппеты, диапазоны, отмена, подсказки параметров.
+python3 "$HERE/lsp_feedback.py" "$B3ED" || failed=1
 bash "$HERE/completion.sh" "$B3ED" || failed=1
 python3 "$HERE/completion_colors.py" "$B3ED" || failed=1
 bash "$HERE/navigation.sh" "$B3ED" || failed=1

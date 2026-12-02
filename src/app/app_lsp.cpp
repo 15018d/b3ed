@@ -330,11 +330,27 @@ std::optional<EditorApp::LspTarget> EditorApp::lsp_target() {
     Buffer* b = buffer_of(view);
     const auto it = b ? lsp_docs_.find(b->id()) : lsp_docs_.end();
     if (it == lsp_docs_.end()) {
-        set_status(b ? std::format("No language server for {}", b->name()) : "No file", false);
+        if (!b) {
+            set_status("No file", false);
+        } else if (b->scratch()) {
+            set_status("Language servers are unavailable in this view", false);
+        } else if (!settings_->get_bool("lsp")) {
+            set_status("Language servers are Off. Enable in Settings > Languages", false);
+        } else if (!b->path()) {
+            set_status("Save this file before using language servers", false);
+        } else if (const auto* spec = lsp::server_for(lsp_specs_, language_id(*b))) {
+            if (lsp_missing_.contains(spec->name) && !platform::find_executable(spec->command.front()))
+                set_status(std::format("{} is missing. Install it or check PATH, then restart language servers",
+                                       spec->command.front()), false);
+            else
+                set_status(std::format("{} is unavailable. Restart language servers or check its command", spec->name), false);
+        } else {
+            set_status(std::format("No language server configured for {}. Check user settings", language_id(*b)), false);
+        }
         return std::nullopt;
     }
     if (it->second.server->client->state() == lsp::Client::State::kStopped) {
-        set_status(std::format("{} is not running", it->second.server->name), true);
+        set_status(std::format("{} stopped. Open Language Server Log for details", it->second.server->name), true);
         return std::nullopt;
     }
     lsp_flush_buffer(b->id());  // сервер должен видеть текущий текст
