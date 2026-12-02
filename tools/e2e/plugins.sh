@@ -28,7 +28,8 @@ cat > "$CFG/settings.json" <<'JSON'
 {"hot_exit":false,"caret_blink":false,"git":false,"lsp":false,"auto_complete":false,"file_dialogs":"builtin"}
 JSON
 cat > "$CFG/keybindings.json" <<'JSON'
-[{"keys":["f4"],"command":"plugins.reload"},
+[{"keys":["f3"],"command":"plugin.demo.selections"},
+ {"keys":["f4"],"command":"plugins.reload"},
  {"keys":["f5"],"command":"app.reload_config"},
  {"keys":["f6"],"command":"plugin.demo.upper"},
  {"keys":["f7"],"command":"plugin.demo.insert","args":{"text":"!"}},
@@ -44,14 +45,24 @@ cat > "$CFG/menu.json" <<'JSON'
 JSON
 cat > "$CFG/plugins/demo/plugin.json" <<'JSON'
 {"api_version":1,"id":"demo","name":"Lua Demo","entry":"main.lua",
- "requires_features":["editor.commands","editor.edits","events.documents","json"],
- "commands":[{"name":"upper","title":"Uppercase"},{"name":"insert","title":"Insert"},{"name":"fail","title":"Fail"},{"name":"chain","title":"Chain"},{"name":"probe","title":"Probe"}],
+ "requires_features":["editor.commands","editor.edits","editor.selections","events.documents","json"],
+ "commands":[{"name":"upper","title":"Uppercase"},{"name":"insert","title":"Insert"},{"name":"fail","title":"Fail"},{"name":"chain","title":"Chain"},{"name":"probe","title":"Probe"},{"name":"selections","title":"Probe Selections"}],
  "events":["startup","document_opened","document_saved"]}
 JSON
 cat > "$CFG/plugins/demo/main.lua" <<'LUA'
 local api = require('b3ed')
 local transform = require('lib.transform')
 assert(api.has_feature('editor.edits'))
+api.register_command('selections', function(ctx)
+    local primary
+    for i, s in ipairs(ctx.selections) do
+        assert(s.start == math.min(s.anchor, s.head) and s.finish == math.max(s.anchor, s.head))
+        assert(type(s.primary) == 'boolean')
+        if s.primary then assert(not primary); primary = i end
+    end
+    local s = ctx.selections[primary]
+    api.log(('ranges|%d|%s|%d|%d|%d'):format(#ctx.selections, tostring(ctx.selections_truncated), primary, s.anchor, s.head))
+end)
 api.register_command('probe', function()
     local features=api.features();assert(api.json.type(features)=='array')
     for i,id in ipairs(features) do assert(api.has_feature(id));if i>1 then assert(features[i-1]<id) end end
@@ -97,6 +108,10 @@ cat > "$CFG/plugins/dependent/plugin.json" <<'JSON'
 JSON
 printf 'hello\nworld\n' > "$WORK/project/a.txt"
 printf 'second\n' > "$WORK/project/b.txt"
+python3 - "$WORK/project/utf8.fixture" <<'PY'
+import pathlib, sys
+pathlib.Path(sys.argv[1]).write_text('\n'.join(['é'] * 1026), encoding='utf-8')
+PY
 "$B3ED" --no-session "$WORK/project" "$WORK/project/a.txt" > "$WORK/editor.log" 2>&1 &
 LIVE_PID=$!
 sleep "${B3ED_E2E_STARTUP:-3}"
@@ -122,6 +137,16 @@ echo 'ok   plugins_feature_queries'
 log_has 'future: Required API features unavailable: future.api'
 log_has 'dependent: missing, disabled or cyclic dependency future'
 echo 'ok   plugins_feature_requirements_isolate_dependents'
+
+open_file utf8.fixture
+keys ctrl+Home shift+Right F3 sleep:0.3
+log_has 'ranges|1|false|1|0|2'
+keys ctrl+Home Right shift+Left F3 sleep:0.3
+log_has 'ranges|1|false|1|2|0'
+keys ctrl+End Home ctrl+shift+Home ctrl+shift+l ctrl+d F3 sleep:0.5
+log_has 'ranges|1024|true|1024|3075|3077'
+echo 'ok   plugins_directed_utf8_selections_and_truncated_primary'
+keys ctrl+w
 
 keys ctrl+a F6 sleep:0.5 ctrl+s sleep:0.3
 check_file a.txt $'HELLO\nWORLD\n'
@@ -252,8 +277,8 @@ check_file b.txt $'second\n'
 check_file a.txt BEFORE-TYPED:reload:reload
 echo 'ok   plugins_closed_target'
 
-# Команда редактора не должна применяться к новой позиции каретки.
-keys F4 sleep:0.7 ctrl+Home F10 sleep:0.1 F7 ctrl+End sleep:2 ctrl+s sleep:0.3
+# За время запроса поменялось только направление диапазона [0, 1).
+keys F4 sleep:0.7 ctrl+Home shift+Right F10 sleep:0.1 F7 ctrl+Home Right shift+Left sleep:2 ctrl+s sleep:0.3
 check_file b.txt $'second\n'
 log_has 'active view changed; commands discarded'
 echo 'ok   plugins_changed_selection_command'

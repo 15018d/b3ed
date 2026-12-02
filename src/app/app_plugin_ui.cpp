@@ -3,6 +3,7 @@
 
 // UI владеет панелью и исходным снимком; Lua-функция живёт только в своём процессе.
 #include "app/editor_app.hpp"
+#include "plugins/selections.hpp"
 
 namespace b3ed::app {
 struct EditorApp::PluginPick {
@@ -62,15 +63,7 @@ std::string_view EditorApp::plugin_ui_context_error(const plugins::Update& sourc
         host_->focus() && host_->focus()->is_within(*quick_);
     if (own_picker && source.focus != plugin_widget_focus_context(focus_after_quick_)) return "focus changed";
     if (!own_picker && source.focus != plugin_focus_context()) return "focus changed";
-    if (view) {
-        const auto* original = context.find("selections");
-        if (!original || !original->as_array() || view->controller().selections().size() != original->as_array()->size()) return "selection changed";
-        std::size_t index = 0;
-        for (const auto& selection : view->controller().selections().all()) {
-            const auto& saved = (*original->as_array())[index++];
-            if (!std::cmp_equal(selection.start(), integer(saved, "start")) || !std::cmp_equal(selection.end(), integer(saved, "finish"))) return "selection changed";
-        }
-    }
+    if (view && !plugins::selections_match(context, view->controller().selections())) return "selection changed";
     return {};
 }
 void EditorApp::reply_plugin_pick(const plugins::Update& source, std::int64_t token, json::Value answer, bool user, bool invoke) {

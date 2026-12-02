@@ -4,25 +4,13 @@
 // Снимки → очередь плагинов → проверка поколения/версии → одна пакетная правка.
 #include "app/editor_app.hpp"
 #include "plugins/effects.hpp"
+#include "plugins/selections.hpp"
 #include "workspace/edit_batch.hpp"
 #include "core/utf8.hpp"
 #include <utility>
 
 namespace b3ed::app {
 namespace {
-json::Value selections(const ui::EditorWidget* view) {
-    json::Array array;
-    if (view) {
-        for (const auto& selection : view->controller().selections().all()) {
-            if (array.size() >= 1024) break;
-            json::Object item;
-            item.set("start", static_cast<std::int64_t>(selection.start()));
-            item.set("finish", static_cast<std::int64_t>(selection.end()));
-            array.emplace_back(std::move(item));
-        }
-    }
-    return array;
-}
 std::int64_t integer(const json::Value& context, std::string_view key) {
     const auto* value = context.find(key);
     return value ? value->as_integer().value_or(0) : 0;
@@ -50,8 +38,7 @@ plugins::Context EditorApp::plugin_context(Buffer* buffer) {
     result.set("view", view ? static_cast<std::int64_t>(navigation_views_[view]) : 0);
     result.set("path", buffer->path() ? fs::to_utf8(*buffer->path()) : "");
     result.set("language", language_id(*buffer));
-    result.set("selections", selections(view));
-    result.set("selections_truncated", view && view->controller().selections().size() > 1024);
+    plugins::set_selection_context(result, view ? &view->controller().selections() : nullptr);
     const bool readable = document.text().size() <= (std::size_t{1} << 20U);
     result.set("read_only", document.read_only() || !readable);
     result.set("closed", false);
@@ -249,10 +236,9 @@ void EditorApp::apply_plugin_edit_commands(const plugins::Update& update, plugin
                 plugin_log(update.plugin + ": editor commands cannot target a UI input field", true); return;
             }
             auto* view = group_->active();
-            const auto* original = update.context.find("selections");
             const std::uint64_t current_view = view ? navigation_views_[view] : 0;
             if (!std::cmp_equal(current_view, integer(update.context, "view")) ||
-                (view && (!original || selections(view) != *original || view->controller().selections().size() > 1024))) {
+                (view && !plugins::selections_match(update.context, view->controller().selections()))) {
                 finish_plugin_form(update, {}, 0, "Active view changed; commands discarded", true);
                 plugin_log(update.plugin + ": active view changed; commands discarded", true); return;
             }
