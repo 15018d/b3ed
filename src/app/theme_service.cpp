@@ -156,7 +156,7 @@ std::uint64_t ThemeService::submit(std::string id, std::filesystem::path config_
                                    std::string icons_id, float icon_size,
                                    json::Value icon_overrides,
                                    std::shared_ptr<const plugins::Catalog> plugins,
-                                   bool list_fonts) {
+                                   bool list_fonts, std::string preview_id) {
     const std::scoped_lock lock(mutex_);
     const auto sequence = ++sequence_;
     pending_ = Job{sequence,
@@ -166,7 +166,8 @@ std::uint64_t ThemeService::submit(std::string id, std::filesystem::path config_
                    icon_size,
                    std::move(icon_overrides),
                    std::move(plugins),
-                   list_fonts,};
+                   list_fonts,
+                   std::move(preview_id),};
     ready_.reset();
     condition_.notify_all();
     return sequence;
@@ -186,6 +187,14 @@ void ThemeService::run(const std::stop_token& stop) {
         if (!job) continue;
         std::vector<std::string> warnings;
         auto result = load_theme(job->id, job->config_dir, job->plugins.get(), warnings);
+        std::optional<Preview> preview;
+        if (!job->preview_id.empty() && !stop.stop_requested() && sequence_ == job->sequence) {
+            std::vector<std::string> preview_warnings;
+            auto candidate = load_theme(job->preview_id, job->config_dir, job->plugins.get(), preview_warnings);
+            if (!preview_warnings.empty() && candidate)
+                candidate = Error{0, std::move(preview_warnings.front())};
+            preview = Preview{std::move(job->preview_id), std::move(candidate)};
+        }
         if (stop.stop_requested() || sequence_ != job->sequence) continue;
         auto icons = load_icons(job->icons_id, job->config_dir, job->icon_size, job->icon_overrides,
             [&] { return stop.stop_requested() || sequence_ != job->sequence; }, job->plugins.get());
@@ -198,11 +207,12 @@ void ThemeService::run(const std::stop_token& stop) {
             const std::scoped_lock lock(mutex_);
             if (stop.stop_requested() || sequence_ != job->sequence) continue;
             const bool uses_plugins = job->id.starts_with("plugin:") || job->icons_id.starts_with("plugin:") ||
+                (preview && preview->id.starts_with("plugin:")) ||
                 (job->plugins && !job->plugins->resources.empty());
             ready_ = Ready{
                 job->sequence,           std::move(result),   std::move(catalog), std::move(icons),
                 std::move(icon_catalog), std::move(warnings), job->plugins,       uses_plugins,
-                std::move(fonts),
+                std::move(fonts), std::move(preview),
             };
         }
         if (wake_) wake_();

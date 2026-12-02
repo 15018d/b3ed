@@ -231,6 +231,14 @@ with tempfile.TemporaryDirectory(prefix="b3ed-settings-dialog-") as temporary:
             assert project_settings.read_text() == '{"tab_size":8,"[cpp]":{"tab_size":6}}'
             print("ok   settings_dialog_project_language_override_is_preserved", flush=True)
 
+            # Источник рядом с полем ведёт в настройки текущего проекта.
+            keys("ctrl+comma", "ctrl+f", "text:tab width", "Return", "drag:437,170,437,170",
+                 "sleep:0.4", "ctrl+End", "Return", "ctrl+s")
+            until(lambda: project_settings.read_text().endswith("\n"))
+            assert json.loads(project_settings.read_text())["[cpp]"]["tab_size"] == 6
+            keys("ctrl+w")
+            print("ok   settings_dialog_open_project_source", flush=True)
+
             resize(640, 400)
             keys("F6", "Return")
             until(lambda: values().get("menu_bar") is False)
@@ -242,6 +250,24 @@ with tempfile.TemporaryDirectory(prefix="b3ed-settings-dialog-") as temporary:
             until(lambda: values().get("tab_size", 4) != 4)
             keys("F9", "Escape")
             print("ok   settings_dialog_small_window_dropdown", flush=True)
+
+            keys("ctrl+comma", "ctrl+f", "text:autosave", "Return", "Return", "text:after delay", "Return")
+            until(lambda: values().get("auto_save") == "after_delay")
+            details_region = [sys.executable, str(here / "xpixels.py"), "hash", "185", "180", "415", "140"]
+
+            def details_hash():
+                return subprocess.check_output(details_region, text=True)
+
+            collapsed = details_hash()
+            keys("alt+d")
+            until(lambda: details_hash() != collapsed)
+            keys("Escape")
+            until(lambda: details_hash() == collapsed)
+            keys("alt+d")
+            resize(1200, 800)
+            keys("Escape", "ctrl+End", "text:!", "ctrl+s")
+            until(lambda: document.read_text().endswith("proof!"))
+            print("ok   settings_dialog_compact_details_expand_and_resize", flush=True)
 
             keys("ctrl+q")
             editor.wait(timeout=8)

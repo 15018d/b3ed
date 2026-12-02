@@ -98,6 +98,12 @@ TEST_CASE("settings search: words match titles, keys and descriptions across cat
     };
     CHECK(has(filter_settings(settings, "all", "TAB WIDTH", false), "tab_size"));
     CHECK(has(filter_settings(settings, "all", "tab_size", false), "tab_size"));
+    const auto autosave = filter_settings(settings, "all", "autosave", false);
+    REQUIRE(autosave.size() >= 2);
+    CHECK(autosave.front()->key == "auto_save");
+    CHECK(has(autosave, "auto_save_delay"));
+    for (const std::string_view variant : {"auto save", "auto_save", "auto-save"})
+        CHECK(filter_settings(settings, "all", variant, false) == autosave);
     CHECK(has(filter_settings(settings, "all", "automatically delay", false), "auto_save"));
     CHECK_FALSE(has(filter_settings(settings, "editing", "font", false), "font_face"));
     CHECK(filter_settings(settings, "all", "no-such-setting", false).empty());
@@ -111,6 +117,31 @@ TEST_CASE("settings search: words match titles, keys and descriptions across cat
                 .default_value = 15});
     const config::Settings localized(schema);
     CHECK(filter_settings(localized, "all", "РАЗМЕР ШРИФТА", false).size() == 1);
+}
+
+TEST_CASE("settings search: exact names outrank prefixes, other name matches and descriptions") {
+    config::SettingsSchema schema;
+    schema.add({.key = "description_hit", .title = "Backup", .category = "appearance",
+                .default_value = false, .description = "Auto save files"});
+    schema.add({.key = "name_hit", .title = "Configure auto save", .category = "editing",
+                .default_value = false});
+    schema.add({.key = "auto_save_delay", .title = "Auto save delay", .category = "files",
+                .default_value = false});
+    schema.add({.key = "auto_save", .title = "Persistence", .category = "terminal",
+                .default_value = false});
+    const config::Settings settings(schema);
+    for (const auto* query : {"autosave", "AUTO SAVE", "auto_save", "auto-save"}) {
+        CAPTURE(query);
+        const auto matches = filter_settings(settings, "all", query, false);
+        REQUIRE(matches.size() == 4);
+        CHECK(matches[0]->key == "auto_save");
+        CHECK(matches[1]->key == "auto_save_delay");
+        CHECK(matches[2]->key == "name_hit");
+        CHECK(matches[3]->key == "description_hit");
+    }
+    const auto title = filter_settings(settings, "all", "Persistence", false);
+    REQUIRE(title.size() == 1);
+    CHECK(title.front()->key == "auto_save");
 }
 
 TEST_CASE(
@@ -152,6 +183,7 @@ TEST_CASE("settings layout: search, categories, list and details fit resized and
                 CHECK(g.search.right() < g.modified.x);
                 CHECK(g.heading.bottom() <= g.list.y + 0.01F);
                 CHECK(g.list.bottom() <= g.details.y + 0.01F);
+                if (g.compact) CHECK(g.details.h == 0);
                 CHECK(g.details.bottom() <= g.footer.y + 0.01F);
             }
 }

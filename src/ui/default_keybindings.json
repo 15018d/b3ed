@@ -231,6 +231,8 @@
     // ---- categorized settings: keep input and navigation inside the dialog
     { "keys": ["ctrl+f"], "command": "settings.search", "context": [{ "key": "overlay_name", "operand": "settings" }] },
     { "keys": ["alt+down"], "command": "settings.open_choices", "context": [{ "key": "overlay_name", "operand": "settings" }] },
+    { "keys": ["alt+d"], "command": "settings.toggle_details", "context": [{ "key": "overlay_name", "operand": "settings" }] },
+    { "keys": ["alt+o"], "command": "settings.open_project_source", "context": [{ "key": "overlay_name", "operand": "settings" }] },
     { "keys": ["tab"], "command": "settings.next", "context": [{ "key": "overlay_name", "operand": "settings" }] },
     { "keys": ["shift+tab"], "command": "settings.previous", "context": [{ "key": "overlay_name", "operand": "settings" }] },
     { "keys": ["ctrl+tab"], "command": "settings.next_category", "context": [{ "key": "overlay_name", "operand": "settings" }] },

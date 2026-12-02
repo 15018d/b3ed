@@ -129,6 +129,8 @@
     X(SettingsPrevious, "settings.previous", "Previous Setting")                                   \
     X(SettingsNextCategory, "settings.next_category", "Next Settings Category")                    \
     X(SettingsPreviousCategory, "settings.previous_category", "Previous Settings Category")        \
+    X(SettingsToggleDetails, "settings.toggle_details", "Toggle Setting Details")                 \
+    X(SettingsOpenProjectSource, "settings.open_project_source", "Open Setting Source")           \
     X(SettingsReset, "settings.reset", "Use Default Setting")                                      \
     X(OpenDefaultSettings, "app.open_default_settings", "Preferences: Default Settings")           \
     X(OpenProjectSettings, "app.open_project_settings", "Preferences: Project Settings")           \

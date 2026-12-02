@@ -22,6 +22,7 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
       find_([p = &platform] { p->wake(); }),
       trace_(trace) {
     theme_ = ui::builtin_color_theme(settings_->get_string("color_theme")).colors;
+    configured_theme_ = theme_;
     icon_theme_ = ui::builtin_icon_theme();
     icon_theme_.enabled = settings_->get_string("icon_theme") != "none";
     reload_interface_font();
@@ -308,6 +309,7 @@ void EditorApp::after_events() {
         if (auto error = session_->take_error()) set_status("Session not saved: " + *error, true);
     }
     poll_themes();
+    update_color_theme_preview();
     poll_plugins();
     poll_language_catalog();
     terminal_poll();

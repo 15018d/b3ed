@@ -135,6 +135,49 @@ TEST_CASE("theme loader: font catalog is requested on demand and follows the cur
     REQUIRE(ready->theme);
     CHECK(ready->theme->colors.background.r == 1);
 }
+TEST_CASE("theme loader: preview success and failure preserve the configured color result") {
+    const test::TempDir dir;
+    std::ofstream(dir.path() / "preview.json") << R"({"base":"light"})";
+    std::ofstream(dir.path() / "broken.json") << "{";
+    Loader loader;
+    for (const auto* id : {"preview.json", "broken.json", "missing.json"}) {
+        CAPTURE(id);
+        loader.service.submit("dark", dir.path(), "builtin", 15, json::Object{}, {}, false, id);
+        const auto ready = loader.wait();
+        REQUIRE(ready);
+        REQUIRE(ready->theme);
+        CHECK(ready->theme->colors.terminal.background == 0x1E1F22);
+        REQUIRE(ready->preview);
+        CHECK(ready->preview->id == id);
+        if (std::string_view(id) == "preview.json") {
+            REQUIRE(ready->preview->theme);
+            CHECK(ready->preview->theme->colors.terminal.background == 0xFFFFFF);
+        } else {
+            CHECK_FALSE(ready->preview->theme);
+        }
+    }
+}
+TEST_CASE("theme loader: a newer request can replace or cancel a pending preview") {
+    Loader loader;
+    for (int i = 0; i < 20; ++i)
+        loader.service.submit("dark", {}, "builtin", 15, json::Object{}, {}, false, "light");
+    const auto cancelled = loader.service.submit("dark", {});
+    auto ready = loader.wait();
+    REQUIRE(ready);
+    CHECK(ready->sequence == cancelled);
+    CHECK_FALSE(ready->preview);
+
+    loader.service.submit("dark", {}, "builtin", 15, json::Object{}, {}, false, "light");
+    const auto replaced = loader.service.submit("dark", {}, "builtin", 15, json::Object{}, {}, false, "nord");
+    ready = loader.wait();
+    REQUIRE(ready);
+    CHECK(ready->sequence == replaced);
+    REQUIRE(ready->preview);
+    CHECK(ready->preview->id == "nord");
+    REQUIRE(ready->preview->theme);
+    CHECK(ready->preview->theme->colors.terminal.background ==
+          builtin_color_theme("nord").colors.terminal.background);
+}
 TEST_CASE("theme loader: reload failure is reported and a subsequent valid edit recovers") {
     const test::TempDir dir;
     Loader loader;

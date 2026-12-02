@@ -36,6 +36,12 @@ cat > "$CFG/keybindings.json" <<'JSON'
  {"keys":["f6"],"command":"terminal.toggle"},
  {"keys":["f9"],"command":"terminal.focus_editor"}]
 JSON
+cat > "$CFG/themes/custom.json" <<'JSON'
+{"name":"Custom","base":"light","colors":{"background":"#F9F2E6","sidebar_background":"#EDE4D6"},
+ "syntax":{"keyword":"#CC1255"},"terminal":{"background":"#101A20","foreground":"#ECDDBB",
+ "palette":["#000000","#55AACC","#00CD00","#CDCD00","#0000EE","#CD00CD","#00CDCD","#E5E5E5",
+            "#7F7F7F","#FF0000","#00FF00","#FFFF00","#5C5CFF","#FF00FF","#00FFFF","#FFFFFF"]}}
+JSON
 "$B3ED" --no-session "$WORK/project" "$WORK/project/a.py" > "$WORK/editor.log" 2>&1 &
 LIVE_PID=$!
 sleep "${B3ED_E2E_STARTUP:-3}"
@@ -55,6 +61,15 @@ pixel 1000 300 1E1F22
 pixel 20 400 2B2D30
 echo 'ok   theme_dark'
 
+cp "$CFG/settings.json" "$WORK/settings.before"
+keys ctrl+k ctrl+t Down sleep:0.3
+pixel 1000 300 FFFFFF
+cmp "$WORK/settings.before" "$CFG/settings.json"
+keys Escape sleep:0.2
+pixel 1000 300 1E1F22
+cmp "$WORK/settings.before" "$CFG/settings.json"
+echo 'ok   theme_palette_preview_cancels_without_writing'
+
 keys ctrl+k ctrl+t text:light sleep:0.3 Return sleep:0.8
 pixel 1000 300 FFFFFF
 pixel 20 400 F6F7F9
@@ -63,6 +78,35 @@ import json, sys
 with open(sys.argv[1]) as f: assert json.load(f)['color_theme'] == 'light'
 PY
 echo 'ok   theme_select_light'
+
+cp "$CFG/settings.json" "$WORK/settings.before"
+keys ctrl+comma Return Down sleep:0.3
+pixel 1170 300 282A36
+cmp "$WORK/settings.before" "$CFG/settings.json"
+keys Escape sleep:0.2
+pixel 1170 300 FFFFFF
+cmp "$WORK/settings.before" "$CFG/settings.json"
+keys Return Down Return sleep:0.8
+pixel 1170 300 282A36
+python3 - "$CFG/settings.json" <<'PY_CHECK'
+import json, sys
+with open(sys.argv[1]) as f: assert json.load(f)['color_theme'] == 'dracula'
+PY_CHECK
+keys Escape
+set_theme light
+echo 'ok   theme_settings_preview_cancels_and_accepts'
+
+cp "$CFG/settings.json" "$WORK/settings.before"
+keys ctrl+k ctrl+t text:custom sleep:0.8
+pixel 1000 300 F9F2E6
+cmp "$WORK/settings.before" "$CFG/settings.json"
+keys Escape sleep:0.5
+pixel 1000 300 FFFFFF
+cmp "$WORK/settings.before" "$CFG/settings.json"
+keys ctrl+k ctrl+t text:custom Escape sleep:0.8
+pixel 1000 300 FFFFFF
+cmp "$WORK/settings.before" "$CFG/settings.json"
+echo 'ok   theme_local_preview_cancels_without_writing'
 
 keys ctrl+k ctrl+t text:dracula sleep:0.3 Return sleep:0.8
 pixel 1000 300 282A36
@@ -82,12 +126,6 @@ keys F6 'text:printf "%s" $$ > shell.before; printf "\033[41m             \033[4
 pixel 1000 740 FFFFFF
 echo 'ok   theme_terminal_light'
 
-cat > "$CFG/themes/custom.json" <<'JSON'
-{"name":"Custom","base":"light","colors":{"background":"#F9F2E6","sidebar_background":"#EDE4D6"},
- "syntax":{"keyword":"#CC1255"},"terminal":{"background":"#101A20","foreground":"#ECDDBB",
- "palette":["#000000","#55AACC","#00CD00","#CDCD00","#0000EE","#CD00CD","#00CDCD","#E5E5E5",
-            "#7F7F7F","#FF0000","#00FF00","#FFFF00","#5C5CFF","#FF00FF","#00FFFF","#FFFFFF"]}}
-JSON
 set_theme themes/custom.json
 pixel 1000 300 F9F2E6
 pixel 20 400 EDE4D6

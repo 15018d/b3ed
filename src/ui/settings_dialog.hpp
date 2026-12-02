@@ -33,6 +33,7 @@ struct SettingsDialogLayout {
     render::Rect details;
     render::Rect footer;
     bool stacked = false;
+    bool compact = false;
 };
 SettingsDialogLayout settings_dialog_layout(const render::Rect& bounds, float cell, float line);
 Result<json::Value> parse_setting_input(const config::SettingSpec& spec, std::string_view text);
@@ -58,11 +59,15 @@ public:
     void refresh_choices();
     void accept();
     void use_default();
+    void toggle_details();
+    void open_project_source();
+    std::string color_theme_preview() const;
     void refresh();
     void dispatch_pending();  // мышь откладывает замену редактора поля до after_events
     bool has_draft() const;
     std::function<Status(std::string_view, const json::Value&)> on_save;
     std::function<void()> on_close;
+    std::function<void()> on_open_project_source;
     std::function<std::vector<QuickItem>(std::string_view)> on_choices;
 
     void layout() override;
@@ -90,6 +95,12 @@ private:
     void place_choices();
     void ensure_visible();
     float row_height() const;
+    float inline_details_height() const;
+    render::Rect details_toggle_rect() const;
+    render::Rect inline_details_rect() const;
+    std::string inline_details_text() const;
+    void scroll_details(int amount);
+    render::Rect effective_rect(std::size_t index) const;
     SettingsDialogLayout geometry() const;
     render::Rect list_rect() const;
     render::Rect row_rect(std::size_t index) const;
@@ -101,7 +112,7 @@ private:
     void paint_rows(PaintContext& context);
     void paint_details(PaintContext& context);
     void draw_wrapped(PaintContext& context, std::string_view text, const render::Rect& rect,
-                      render::Color color) const;
+                      render::Color color, std::size_t first_row = 0) const;
     void paint_checkbox(PaintContext& context, const render::Rect& rect, bool checked,
                         std::string_view label) const;
 
@@ -125,6 +136,9 @@ private:
     QuickPanel* choices_popup_ = nullptr;
     std::map<std::string, std::vector<QuickItem>, std::less<>> choice_cache_;
     bool custom_input_ = false;
+    bool has_overrides_ = false;
+    bool details_expanded_ = false;
+    std::size_t details_scroll_ = 0;
     std::vector<const config::SettingSpec*> items_;
     std::size_t category_ = 1;
     std::size_t browsing_category_ = 1;

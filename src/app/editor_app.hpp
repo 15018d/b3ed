@@ -299,6 +299,8 @@ private:
     void register_preference_commands();
     void reload_themes();
     void poll_themes();
+    void update_color_theme_preview();
+    void apply_color_theme(const ui::EditorTheme& colors);
     void select_color_theme();
     void open_color_theme();
     void select_icon_theme();
@@ -684,6 +686,9 @@ private:
     PlatformClipboard clipboard_;
     GuiOptions options_;
     ui::EditorTheme theme_;
+    ui::EditorTheme configured_theme_;
+    std::string color_preview_id_;
+    bool color_preview_applied_ = false;
     ui::IconTheme icon_theme_;
     ThemeService* themes_;
     std::vector<ThemeChoice> icon_theme_choices_{{"builtin", "b3ed File Icons"}, {"none", "None"}};

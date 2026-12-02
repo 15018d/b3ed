@@ -31,6 +31,10 @@ std::optional<std::filesystem::path> icon_theme_path(std::string_view id,
                                                    const plugins::Catalog* plugins = nullptr);
 class ThemeService {
 public:
+    struct Preview {
+        std::string id;
+        Result<ui::ColorTheme> theme;
+    };
     struct Ready {
         std::uint64_t sequence;
         Result<ui::ColorTheme> theme;
@@ -41,6 +45,7 @@ public:
         std::shared_ptr<const plugins::Catalog> plugins;
         bool uses_plugins;
         std::optional<Result<std::vector<std::string>>> fonts;
+        std::optional<Preview> preview;
     };
     explicit ThemeService(std::function<void()> wake);
     ~ThemeService();
@@ -52,7 +57,7 @@ public:
                          std::string icons_id = "builtin", float icon_size = 15.0F,
                          json::Value icon_overrides = json::Object{},
                          std::shared_ptr<const plugins::Catalog> plugins = {},
-                         bool list_fonts = false);
+                         bool list_fonts = false, std::string preview_id = {});
     std::optional<Ready> take();
 private:
     struct Job {
@@ -64,6 +69,7 @@ private:
         json::Value icon_overrides;
         std::shared_ptr<const plugins::Catalog> plugins;
         bool list_fonts;
+        std::string preview_id;
     };
     void run(const std::stop_token& stop);
     std::function<void()> wake_;

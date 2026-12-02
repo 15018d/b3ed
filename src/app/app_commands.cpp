@@ -215,6 +215,12 @@ void EditorApp::register_preference_commands() {
     });
     add_command("settings.next_category", [this] { if (settings_dialog_->visible()) settings_dialog_->move_category(1); });
     add_command("settings.previous_category", [this] { if (settings_dialog_->visible()) settings_dialog_->move_category(-1); });
+    add_command("settings.toggle_details", [this] {
+        if (settings_dialog_->visible()) settings_dialog_->toggle_details();
+    });
+    add_command("settings.open_project_source", [this] {
+        if (settings_dialog_->visible()) settings_dialog_->open_project_source();
+    });
     add_command("settings.reset", [this] { if (settings_dialog_->visible()) settings_dialog_->use_default(); });
     add_command("app.open_settings_file", [this] {
         open_config_file(options_.settings_file,

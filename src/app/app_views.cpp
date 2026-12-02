@@ -34,6 +34,10 @@ void EditorApp::build_widgets() {
         return {};
     };
     settings_dialog_->on_close = [this] { close_overlay(); };
+    settings_dialog_->on_open_project_source = [this] {
+        close_overlay();
+        execute("app.open_project_settings");
+    };
     settings_dialog_->on_choices = [this](std::string_view key) {
         std::vector<ui::QuickItem> values;
         if (key == "font_face" || key == "ui_font_face") {

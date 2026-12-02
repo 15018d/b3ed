@@ -54,20 +54,51 @@ std::string search_text(std::string text) {
     return text;
 }
 
-bool matches_setting(const config::SettingSpec& spec, std::string_view query) {
-    std::string text =
-        folded(spec.title + " " + spec.key + " " + spec.description + " " + spec.category);
-    std::ranges::replace(text, '_', ' ');
-    while (!query.empty()) {
-        const auto begin = query.find_first_not_of(" \t\r\n");
-        if (begin == std::string_view::npos) return true;
-        query.remove_prefix(begin);
-        const auto end = query.find_first_of(" \t\r\n");
-        if (text.find(query.substr(0, end)) == std::string::npos) return false;
-        if (end == std::string_view::npos) return true;
-        query.remove_prefix(end);
+bool search_separator(char c) {
+    return c == '_' || c == '-' || c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+std::string search_words(std::string_view text) {
+    std::string result = folded(text);
+    std::ranges::replace_if(result, search_separator, ' ');
+    return result;
+}
+
+std::string search_joined(std::string text) {
+    std::erase(text, ' ');
+    return text;
+}
+
+bool matches_setting_words(std::string_view words, std::string_view text, std::string_view joined) {
+    for (auto begin = words.find_first_not_of(' '); begin != std::string_view::npos;
+         begin = words.find_first_not_of(' ')) {
+        const auto end = words.find(' ', begin);
+        const auto term = words.substr(begin, end - begin);
+        if (text.find(term) == std::string_view::npos && joined.find(term) == std::string_view::npos) return false;
+        if (end == std::string_view::npos) break;
+        words.remove_prefix(end);
     }
     return true;
+}
+
+std::optional<int> setting_match_rank(const config::SettingSpec& spec, std::string_view words,
+                                      std::string_view joined) {
+    if (joined.empty()) return 0;
+    const auto title = search_joined(search_words(spec.title));
+    const auto key = search_joined(search_words(spec.key));
+    if (title == joined || key == joined) return 0;
+    if (title.starts_with(joined) || key.starts_with(joined)) return 1;
+
+    const auto names = search_words(spec.title + " " + spec.key);
+    if (matches_setting_words(words, names, search_joined(names))) return 2;
+
+    const auto text = names + " " + search_words(spec.description + " " + spec.category);
+    if (matches_setting_words(words, text, search_joined(text))) return 3;
+    return std::nullopt;
+}
+
+bool uses_override(const config::SettingOrigin& origin) {
+    return origin.language || (origin.layer && *origin.layer != config::Layer::kUser);
 }
 
 std::string origin_label(const config::SettingOrigin& origin, std::string_view language) {
@@ -98,19 +129,24 @@ std::vector<const config::SettingSpec*> filter_settings(const config::Settings& 
                                                         std::string_view category,
                                                         std::string_view query,
                                                         bool modified_only) {
-    std::vector<const config::SettingSpec*> result;
-    if (query.size() > 512) return result;
-    auto terms = folded(query);
-    std::ranges::replace(terms, '_', ' ');
+    if (query.size() > 512) return {};
+    const auto words = search_words(query);
+    const auto joined = search_joined(words);
+    std::vector<std::pair<int, const config::SettingSpec*>> matches;
     for (const auto& group : kCategories) {
         if (group.id == "all" || (!category.empty() && category != "all" && group.id != category))
             continue;
         for (const auto& spec : settings.schema().all()) {
             if (spec.title.empty() || spec.category != group.id) continue;
             if (modified_only && !modified_setting(settings, spec)) continue;
-            if (matches_setting(spec, terms)) result.push_back(&spec);
+            if (const auto rank = setting_match_rank(spec, words, joined))
+                matches.emplace_back(*rank, &spec);
         }
     }
+    std::ranges::stable_sort(matches, {}, [](const auto& match) { return match.first; });
+    std::vector<const config::SettingSpec*> result;
+    result.reserve(matches.size());
+    for (const auto& match : matches) result.push_back(match.second);
     return result;
 }
 
@@ -121,7 +157,7 @@ SettingsDialogLayout settings_dialog_layout(const render::Rect& bounds, float ce
     const float header = std::min(line * (compact ? 2.8F : 3.4F), bounds.h * 0.25F);
     const float footer = std::min(line * 2.6F, bounds.h * 0.18F);
     const float heading = std::min(line * (compact ? 1.5F : 2.5F), bounds.h * 0.15F);
-    const float details = std::min(bounds.h * 0.25F, line * (compact ? 2.6F : 7.2F));
+    const float details = std::min(bounds.h * 0.25F, line * (compact ? 0.0F : 7.2F));
     const float main_x = bounds.x + side + pad;
     const float width = std::max(0.0F, bounds.right() - pad - main_x);
     const float filter = std::min(cell * 16, width * 0.36F);
@@ -144,6 +180,7 @@ SettingsDialogLayout settings_dialog_layout(const render::Rect& bounds, float ce
         .details = {main_x, detail_y, width, std::max(0.0F, bounds.bottom() - footer - detail_y)},
         .footer = {bounds.x, bounds.bottom() - footer, bounds.w, footer},
         .stacked = width < cell * 58,
+        .compact = compact,
     };
 }
 
@@ -283,12 +320,20 @@ void SettingsDialog::select_category(std::size_t index) {
 void SettingsDialog::rebuild_items(std::string_view preserve_key) {
     const std::string key(preserve_key);
     const bool search_focus = search_focused();
-    items_ = filter_settings(*settings_, kCategories[category_].id, query_, modified_only_);
-    category_counts_.clear();
-    category_counts_.reserve(kCategories.size());
-    for (const auto& group : kCategories)
-        category_counts_.push_back(
-            filter_settings(*settings_, group.id, query_, modified_only_).size());
+    const auto matching = filter_settings(*settings_, "all", query_, modified_only_);
+    items_.clear();
+    category_counts_.assign(kCategories.size(), 0);
+    category_counts_[0] = matching.size();
+    const auto group = kCategories[category_].id;
+    for (const auto* spec : matching) {
+        const auto* category = std::ranges::find(kCategories, spec->category, &SettingsCategory::id);
+        if (category != kCategories.end())
+            ++category_counts_[static_cast<std::size_t>(category - kCategories.begin())];
+        if (group == "all" || spec->category == group) items_.push_back(spec);
+    }
+    has_overrides_ = std::ranges::any_of(items_, [&](const auto* spec) {
+        return uses_override(settings_->origin(spec->key, language_));
+    });
     const auto found =
         std::ranges::find_if(items_, [&](const auto* spec) { return spec->key == key; });
     const auto index = found == items_.end()
@@ -352,8 +397,10 @@ void SettingsDialog::apply_filter() {
     auto query = search_text(snapshot.substr(0, std::min<std::size_t>(snapshot.size(), 513)));
     if (query_.empty() && !query.empty()) category_ = 0;
     if (query.empty() && category_ == 0 && !modified_only_) category_ = browsing_category_;
+    const bool changed_query = query != query_;
+    const std::string key = selected() && !changed_query ? selected()->key : std::string{};
     query_ = std::move(query);
-    const std::string key = selected() ? selected()->key : std::string{};
+    if (changed_query) selected_ = 0;
     scroll_ = 0;
     rebuild_items(key);
     if (search_focus && host()) {
@@ -364,6 +411,10 @@ void SettingsDialog::apply_filter() {
 
 bool SettingsDialog::cancel() {
     if (cancel_choices()) return true;
+    if (details_expanded_) {
+        toggle_details();
+        return true;
+    }
     if (!search_focused()) return false;
     if (search_doc_->text().empty()) {
         focus_value();
@@ -375,6 +426,8 @@ bool SettingsDialog::cancel() {
 
 void SettingsDialog::select(std::size_t index) {
     custom_input_ = false;
+    details_expanded_ = false;
+    details_scroll_ = 0;
     selected_ = index;
     message_.clear();
     error_ = false;
@@ -479,6 +532,8 @@ void SettingsDialog::move_setting(int direction) {
 void SettingsDialog::move_page(int direction) {
     if (choices_popup_->is_open()) {
         choices_popup_->move_page(direction);
+    } else if (details_expanded_ && geometry().compact && !search_focused()) {
+        scroll_details(direction * 3);
     } else if (!items_.empty() && apply_draft() && !items_.empty()) {
         const auto count = std::max(1, static_cast<int>(list_rect().h / row_height()) - 1);
         const auto next =
@@ -520,6 +575,32 @@ void SettingsDialog::use_default() {
     if (const auto* spec = selected()) (void)save(spec->default_value);
 }
 
+void SettingsDialog::open_project_source() {
+    const auto* spec = selected();
+    if (spec && !choices_popup_->is_open() && on_open_project_source &&
+        settings_->origin(spec->key, language_).layer == config::Layer::kProject && apply_draft())
+        on_open_project_source();
+}
+
+std::string SettingsDialog::color_theme_preview() const {
+    const auto* spec = selected();
+    if (!visible() || !spec || spec->key != "color_theme" || !choices_popup_->is_open() ||
+        choices_popup_->item_count() == 0)
+        return {};
+    const auto& id = choices_popup_->item(choices_popup_->selected()).id;
+    const auto value = json::parse(id);
+    return value && value->as_string() ? *value->as_string() : std::string{};
+}
+
+void SettingsDialog::toggle_details() {
+    if (!selected() || !geometry().compact || choices_popup_->is_open()) return;
+    details_expanded_ = !details_expanded_;
+    details_scroll_ = 0;
+    ensure_visible();
+    layout();
+    ++revision_;
+}
+
 void SettingsDialog::refresh() {
     if (!visible()) return;
     if (choices_popup_->is_open() && search_focused()) {
@@ -542,6 +623,15 @@ void SettingsDialog::refresh() {
             host()->set_focus(search_);
         else
             focus_value();
+    }
+    const bool has_overrides = std::ranges::any_of(items_, [&](const auto* spec) {
+        return uses_override(settings_->origin(spec->key, language_));
+    });
+    if (has_overrides_ != has_overrides) {
+        has_overrides_ = has_overrides;
+        ensure_visible();
+        layout();
+        ++revision_;
     }
     std::size_t index = 0;
     bool changed = false;
@@ -610,7 +700,7 @@ void SettingsDialog::open_choices() {
     const auto current = json::write(settings_->user_value(key), {.indent = 0});
     QuickPanelSpec popup;
     popup.name = "setting_choices";
-    popup.placeholder = "Filter values...";
+    popup.placeholder = key == "color_theme" ? "Filter themes (↑/↓ preview)" : "Filter values...";
     popup.items = [this, key](std::string_view query) {
         const auto found = choice_cache_.find(key);
         if (found == choice_cache_.end()) return std::vector<QuickItem>{};
@@ -686,18 +776,79 @@ SettingsDialogLayout SettingsDialog::geometry() const {
 }
 
 float SettingsDialog::row_height() const {
-    return std::round(measurer_->line_height() * (geometry().stacked ? 3.8F : 2.5F));
+    const auto g = geometry();
+    const float line = measurer_->line_height();
+    if (!g.stacked) return std::round(line * 2.5F);
+    return std::round(line * (has_overrides_ ? 4.65F : 3.8F));
 }
 
 render::Rect SettingsDialog::list_rect() const {
     return geometry().list;
 }
 
+float SettingsDialog::inline_details_height() const {
+    if (!geometry().compact || !selected()) return 0;
+    const auto line = measurer_->line_height();
+    const float label = line * 1.35F;
+    const float available = std::max(0.0F, list_rect().h - row_height() - label);
+    return label + (details_expanded_ ? std::min(line * 5, available) : 0);
+}
+
+render::Rect SettingsDialog::details_toggle_rect() const {
+    if (!geometry().compact || !selected()) return {};
+    const auto row = row_rect(selected_);
+    return {row.x + measurer_->cell_width(), row.bottom(),
+            std::max(0.0F, std::min(row.w - measurer_->cell_width() * 2,
+                                   measurer_->cell_width() * 15)),
+            measurer_->line_height() * 1.35F};
+}
+
+render::Rect SettingsDialog::inline_details_rect() const {
+    if (!details_expanded_ || !geometry().compact || !selected()) return {};
+    const auto row = row_rect(selected_);
+    const auto pad = measurer_->cell_width();
+    const auto label = details_toggle_rect();
+    return {row.x + pad, label.bottom(), std::max(0.0F, row.w - pad * 2),
+            std::max(0.0F, inline_details_height() - label.h)};
+}
+
+std::string SettingsDialog::inline_details_text() const {
+    const auto* spec = selected();
+    if (!spec) return {};
+    auto text = spec->description + "  Default: " + input_text(spec->default_value);
+    const auto origin = settings_->origin(spec->key, language_);
+    if (!uses_override(origin)) text += "  Source: " + origin_label(origin, language_);
+    return text;
+}
+
+void SettingsDialog::scroll_details(int amount) {
+    const auto rect = inline_details_rect();
+    if (rect.empty()) return;
+    const auto value = search_text(inline_details_text());
+    const auto wrapped = wrap_line(value, measurer_->layout(value), rect.w);
+    const auto visible = std::max<std::size_t>(1, static_cast<std::size_t>(rect.h / measurer_->line_height()));
+    const auto maximum = wrapped.rows() > visible ? wrapped.rows() - visible : 0;
+    details_scroll_ = static_cast<std::size_t>(
+        std::clamp(static_cast<long long>(details_scroll_) + amount, 0LL, static_cast<long long>(maximum)));
+    ++revision_;
+}
+
+render::Rect SettingsDialog::effective_rect(std::size_t index) const {
+    const auto row = row_rect(index);
+    const auto pad = measurer_->cell_width();
+    const auto line = measurer_->line_height();
+    const auto value = value_rect(index);
+    if (geometry().stacked)
+        return {row.x + pad, value.bottom(), std::max(0.0F, row.w - pad * 2), line};
+    return {row.x + pad, row.y + line * 1.28F, std::max(0.0F, value.x - row.x - pad * 2), line};
+}
+
 render::Rect SettingsDialog::row_rect(std::size_t index) const {
     const auto list = list_rect();
     return {
         list.x,
-        list.y + (row_height() * (static_cast<float>(index) - static_cast<float>(scroll_))),
+        list.y + (row_height() * (static_cast<float>(index) - static_cast<float>(scroll_))) +
+            (selected_ >= scroll_ && index > selected_ ? inline_details_height() : 0),
         list.w,
         row_height(),
     };
@@ -739,7 +890,8 @@ render::Rect SettingsDialog::button_rect(int index) const {
 
 void SettingsDialog::ensure_visible() {
     const auto count =
-        std::max<std::size_t>(1, static_cast<std::size_t>(list_rect().h / row_height()));
+        std::max<std::size_t>(1, static_cast<std::size_t>(
+            std::max(0.0F, list_rect().h - inline_details_height()) / row_height()));
     scroll_ = std::min(selected_, scroll_);
     if (selected_ >= scroll_ + count) scroll_ = selected_ - count + 1;
 }
@@ -751,7 +903,12 @@ void SettingsDialog::place(const render::Rect& window) {
         std::min(std::max(0.0F, window.h - (pad * 2)), measurer_->line_height() * 38);
     set_bounds(
         {window.x + ((window.w - width) / 2), window.y + ((window.h - height) / 2), width, height});
+    if (!geometry().compact) {
+        details_expanded_ = false;
+        details_scroll_ = 0;
+    }
     ensure_visible();
+    if (details_expanded_) scroll_details(0);
     layout();
 }
 
@@ -786,13 +943,13 @@ void SettingsDialog::draw_text(PaintContext& context, std::string_view text,
 }
 
 void SettingsDialog::draw_wrapped(PaintContext& context, std::string_view text,
-                                  const render::Rect& rect, render::Color color) const {
+                                  const render::Rect& rect, render::Color color, std::size_t first_row) const {
     if (rect.empty()) return;
     const auto value = search_text(std::string(text));
     const auto wrapped = wrap_line(value, measurer_->layout(value), rect.w);
     const auto line = measurer_->line_height();
-    for (std::size_t i = 0; i < wrapped.rows(); ++i) {
-        const auto y = rect.y + (line * static_cast<float>(i));
+    for (std::size_t i = first_row; i < wrapped.rows(); ++i) {
+        const auto y = rect.y + (line * static_cast<float>(i - first_row));
         if (y + line > rect.bottom()) break;
         const auto begin = wrapped.starts[i];
         const auto end = i + 1 < wrapped.rows() ? wrapped.starts[i + 1] : value.size();
@@ -849,6 +1006,23 @@ void SettingsDialog::paint_rows(PaintContext& context) {
             title.w = row.w - (pad * 2);
             title.h = measurer_->line_height() * 1.65F;
         }
+        const auto origin = settings_->origin(items_[i]->key, language_);
+        if (uses_override(origin)) {
+            if (!geometry().stacked) title.h = measurer_->line_height() * 1.35F;
+            const auto summary = effective_rect(i);
+            const auto& effective = settings_->get(items_[i]->key, language_);
+            const auto source = origin_label(origin, language_);
+            const bool project_link = origin.layer == config::Layer::kProject;
+            const std::string label = project_link ? source + " ↗" : source;
+            const float source_width = std::min(summary.w * 0.6F, measurer_->layout(label).width + pad);
+            const auto value_label = "Effective: " + input_text(effective) + "  ·";
+            auto text = summary;
+            text.w = std::clamp(measurer_->layout(value_label).width + pad * 0.6F,
+                                0.0F, summary.w - source_width);
+            draw_text(context, value_label, text, context.theme.status_text);
+            draw_text(context, label, {text.right(), summary.y, source_width, summary.h},
+                      project_link ? context.theme.list_match : context.theme.status_text);
+        }
         draw_text(context, items_[i]->title, title,
                   i == selected_ ? context.theme.tab_active_text : context.theme.text);
         const auto& value = settings_->user_value(items_[i]->key);
@@ -880,6 +1054,18 @@ void SettingsDialog::paint_rows(PaintContext& context) {
                   {field.x + pad, field.y, std::max(0.0F, field.w - pad * 4), field.h},
                   context.theme.text);
     }
+    if (geometry().compact && selected()) {
+        auto toggle = details_toggle_rect();
+        context.renderer.fill_rect(toggle, context.theme.panel_input_background);
+        toggle.x += pad * 0.5F;
+        toggle.w = std::max(0.0F, toggle.w - pad);
+        draw_text(context, details_expanded_ ? "Details ▴" : "Details ▾", toggle,
+                  context.theme.status_text);
+        const auto description = inline_details_rect();
+        if (!description.empty())
+            draw_wrapped(context, inline_details_text(), description, context.theme.status_text,
+                         details_scroll_);
+    }
     if (input_->visible()) {
         auto theme = context.theme;
         theme.background = theme.panel_input_background;
@@ -901,7 +1087,7 @@ void SettingsDialog::paint_details(PaintContext& context) {
     const auto g = geometry();
     const auto pad = measurer_->cell_width();
     const auto line = measurer_->line_height();
-    if (const auto* spec = selected()) {
+    if (const auto* spec = selected(); spec && !g.compact) {
         context.renderer.fill_rect({g.details.x, g.details.y, g.details.w, 1},
                                    context.theme.panel_border);
         const auto origin = settings_->origin(spec->key, language_);
@@ -913,12 +1099,11 @@ void SettingsDialog::paint_details(PaintContext& context) {
             context, "Default: " + input_text(spec->default_value),
             {g.details.x + pad, g.details.bottom() - (line * 2.4F), g.details.w - (pad * 2), line},
             context.theme.status_text);
-        draw_text(
-            context, prefix + effective + "  ·  " + source,
-            {g.details.x + pad, g.details.bottom() - (line * 1.2F), g.details.w - (pad * 2), line},
-            origin.language || (origin.layer && *origin.layer != config::Layer::kUser)
-                ? context.theme.list_match
-                : context.theme.status_text);
+        if (!uses_override(origin))
+            draw_text(
+                context, prefix + effective + "  ·  " + source,
+                {g.details.x + pad, g.details.bottom() - (line * 1.2F), g.details.w - (pad * 2), line},
+                context.theme.status_text);
         const render::Rect description{
             g.details.x + pad,
             g.details.y + (line * 0.6F),
@@ -1045,26 +1230,44 @@ bool SettingsDialog::on_mouse_down(const platform::MouseButtonEvent& event) {
             return true;
         }
     if (inside(list_rect())) {
-        const auto index =
-            scroll_ + static_cast<std::size_t>((event.y - list_rect().y) / row_height());
-        if (index < items_.size()) {
-            const auto key = items_[index]->key;
-            pending_ = [this, key] {
+        if (inside(details_toggle_rect())) {
+            pending_ = [this] { toggle_details(); };
+            return true;
+        }
+        if (inside(inline_details_rect())) return true;
+        for (std::size_t index = scroll_; index < items_.size(); ++index) {
+            const auto row = row_rect(index);
+            if (row.y >= list_rect().bottom()) break;
+            if (!inside(row)) continue;
+            const auto* spec = items_[index];
+            const bool project_link = inside(effective_rect(index)) &&
+                                      settings_->origin(spec->key, language_).layer == config::Layer::kProject;
+            pending_ = [this, key = spec->key, project_link] {
                 if (!apply_draft()) return;
                 const auto found = std::ranges::find_if(
-                    items_, [&](const auto* spec) { return spec->key == key; });
+                    items_, [&](const auto* item) { return item->key == key; });
                 if (found == items_.end()) return;
                 select(static_cast<std::size_t>(found - items_.begin()));
-                if (!input_->visible()) accept();
+                if (project_link) open_project_source();
+                else if (!input_->visible()) accept();
             };
+            break;
         }
     }
     return true;
 }
 
 bool SettingsDialog::on_wheel(const platform::WheelEvent& event) {
-    if (event.dy != 0)
-        pending_ = [this, direction = event.dy > 0 ? -1 : 1] { move_selection(direction); };
+    if (event.dy != 0) {
+        const auto details = inline_details_rect();
+        const int direction = event.dy > 0 ? -1 : 1;
+        const bool inside_details = event.x >= details.x && event.x < details.right() &&
+                                    event.y >= details.y && event.y < details.bottom();
+        pending_ = [this, direction, inside_details] {
+            if (inside_details) scroll_details(direction);
+            else move_selection(direction);
+        };
+    }
     return true;
 }
 

@@ -6,13 +6,45 @@
 
 namespace b3ed::app {
 void EditorApp::reload_themes() {
+    auto configured = settings_->get_string("color_theme");
+    auto preview = color_preview_id_ == configured || ui::is_builtin_color_theme(color_preview_id_)
+                       ? std::string{} : color_preview_id_;
     themes_->submit(
-        settings_->get_string("color_theme"),
+        std::move(configured),
         options_.settings_file ? options_.settings_file->parent_path() : std::filesystem::path{},
         settings_->get_string("icon_theme"), std::round(fonts_.size_px()),
         settings_->get("icon_theme_overrides"), plugin_catalog_,
-        font_catalog_requested_ && !font_families_);
+        font_catalog_requested_ && !font_families_, std::move(preview));
 }
+void EditorApp::apply_color_theme(const ui::EditorTheme& colors) {
+    theme_ = colors;
+    for (auto* view : all_views()) view->view().set_theme(theme_);
+    if (terminal_session_) terminal_session_->set_palette(theme_.terminal);
+    force_redraw_ = true;
+}
+
+void EditorApp::update_color_theme_preview() {
+    auto id = settings_dialog_->color_theme_preview();
+    if (quick_->is_open() && quick_->name() == "color_theme" && quick_->item_count() > 0)
+        id = quick_->item(quick_->selected()).id;
+
+    const auto configured = settings_->get_string("color_theme");
+    if (id == configured) id.clear();
+    if (id == color_preview_id_) return;
+
+    // Enter уже записал настройку, поэтому принятую тему показываем без промежуточного кадра.
+    if (color_preview_applied_ && color_preview_id_ == configured) configured_theme_ = theme_;
+    color_preview_id_ = std::move(id);
+    color_preview_applied_ = ui::is_builtin_color_theme(color_preview_id_);
+    if (color_preview_id_.empty()) {
+        apply_color_theme(configured_theme_);
+    } else if (color_preview_applied_) {
+        apply_color_theme(ui::builtin_color_theme(color_preview_id_).colors);
+    } else {
+        reload_themes();
+    }
+}
+
 void EditorApp::poll_themes() {
     auto ready = themes_->take();
     if (!ready) return;
@@ -29,13 +61,26 @@ void EditorApp::poll_themes() {
     }
     if (settings_dialog_->visible()) settings_dialog_->refresh_choices();
     for (const auto& warning : ready->warnings) report_problem(warning);
-    if (overlay_name() == "color_theme" || overlay_name() == "icon_theme") quick_->refresh();
-    if (!ready->theme) {
+    if (overlay_name() == "color_theme" || overlay_name() == "icon_theme") {
+        const auto selected = quick_->item_count() ? quick_->item(quick_->selected()).id : std::string{};
+        quick_->refresh();
+        quick_->select_item(selected);
+    }
+    if (ready->theme)
+        configured_theme_ = ready->theme->colors;
+    else
         report_problem(ready->theme.error().message);
-    } else {
-        theme_ = ready->theme->colors;
-        for (auto* view : all_views()) view->view().set_theme(theme_);
-        if (terminal_session_) terminal_session_->set_palette(theme_.terminal);
+
+    if (color_preview_id_.empty()) {
+        if (ready->theme) apply_color_theme(configured_theme_);
+    } else if (ready->preview && ready->preview->id == color_preview_id_) {
+        color_preview_applied_ = ready->preview->theme.has_value();
+        if (color_preview_applied_)
+            apply_color_theme(ready->preview->theme->colors);
+        else {
+            apply_color_theme(configured_theme_);
+            report_problem(ready->preview->theme.error().message);
+        }
     }
     if (!ready->icons) {
         report_problem(ready->icons.error().message);
@@ -53,13 +98,16 @@ void EditorApp::select_color_theme() {
     reload_themes();
     ui::QuickPanelSpec spec;
     spec.name = "color_theme";
-    spec.placeholder = "Color theme";
+    spec.placeholder = "Color theme (↑/↓ preview, Enter to save)";
     spec.items = [this](std::string_view query) {
         std::vector<ui::QuickItem> items;
-        items.reserve(theme_choices_.size());
+        const auto current = settings_->get_string("color_theme");
+        items.reserve(theme_choices_.size() + 1);
         for (const auto& choice : theme_choices_)
             items.push_back({.id = choice.id, .label = choice.label,
-                             .hint = settings_->get_string("color_theme") == choice.id ? "current" : "",});
+                             .hint = current == choice.id ? "current" : "",});
+        if (std::ranges::find(items, current, &ui::QuickItem::id) == items.end())
+            items.push_back({.id = current, .label = current, .hint = "current"});
         ui::fuzzy_filter(items, query);
         return items;
     };
@@ -68,6 +116,7 @@ void EditorApp::select_color_theme() {
         return ui::QuickAccept::kClose;
     };
     show_quick_panel(std::move(spec));
+    quick_->select_item(settings_->get_string("color_theme"));
 }
 void EditorApp::open_color_theme() {
     const auto id = settings_->get_string("color_theme");
