@@ -7,6 +7,7 @@
 #include <format>
 
 #include "packages/registry.hpp"
+#include "platform/content_digest.hpp"
 
 namespace b3ed::lsp {
 namespace {
@@ -86,6 +87,34 @@ std::string lsp_language_id(const ServerSpec& spec, std::string_view language) {
     for (const auto& [ours, theirs] : spec.language_ids)
         if (ours == language) return theirs;
     return std::string(language);
+}
+
+Result<ServerLaunch> prepare_command(const ServerSpec& spec, const std::filesystem::path& root,
+                                      const std::optional<std::filesystem::path>& state) {
+    ServerLaunch result{spec.command, std::nullopt};
+    constexpr std::string_view token = "${workspaceStorage}";
+    if (std::ranges::find(result.argv, token) == result.argv.end()) return result;
+    if (!state) return Error{0, "Cannot locate language server storage"};
+    const auto key = fs::content_digest(spec.name + "\n" + fs::to_generic_utf8(root.lexically_normal()));
+    if (!key) return key.error();
+    for (int slot = 0; slot < 64; ++slot) {
+        const auto directory = *state / "lsp" / *key / std::to_string(slot);
+        std::error_code error;
+        std::filesystem::create_directories(directory, error);
+        if (error) return Error{error.value(), "Cannot create language server storage: " + error.message()};
+        auto lock = fs::FileLock::try_lock(directory / "workspace.lock");
+        if (!lock) {
+            if (lock.error().code == fs::FileLock::kLockBusy) continue;
+            return lock.error();
+        }
+        const auto data = std::filesystem::absolute(directory / "data", error);
+        if (error) return Error{error.value(), "Cannot locate language server storage: " + error.message()};
+        result.storage_lock.emplace(std::move(*lock));
+        for (auto& argument : result.argv)
+            if (argument == token) argument = fs::to_utf8(data);
+        return result;
+    }
+    return Error{0, "All language server storage slots are in use"};
 }
 
 std::filesystem::path find_root(const ServerSpec& spec, const std::filesystem::path& file,

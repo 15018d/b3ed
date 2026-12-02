@@ -949,6 +949,7 @@ private:
     struct LspServer {
         std::string name;
         std::filesystem::path root;
+        std::optional<fs::FileLock> storage_lock;
         std::unique_ptr<lsp::Client> client;
         std::shared_ptr<bool> lifetime = std::make_shared<bool>(true);
     };

@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "packages/manifest.hpp"
+#include "platform/fs.hpp"
 
 namespace b3ed::packages { class Registry; }
 
@@ -40,6 +41,16 @@ const ServerSpec* server_for(const std::vector<ServerSpec>& servers, std::string
 
 // languageId для LSP.
 std::string lsp_language_id(const ServerSpec& spec, std::string_view language);
+
+struct ServerLaunch {
+    std::vector<std::string> argv;
+    // Keep storage exclusive until after the server process has been destroyed.
+    std::optional<fs::FileLock> storage_lock;
+};
+// Expand the standalone ${workspaceStorage} argument into private persistent storage.
+// Concurrent windows use separate locked slots, including for the same project.
+Result<ServerLaunch> prepare_command(const ServerSpec& spec, const std::filesystem::path& root,
+                                      const std::optional<std::filesystem::path>& state);
 
 // Корень проекта для файла: ближайший вверх каталог с одним из маркеров, не выше папки
 // проекта (folder); нет маркеров — папка проекта, без неё — каталог файла.

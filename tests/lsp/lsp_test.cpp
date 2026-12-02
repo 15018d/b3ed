@@ -158,6 +158,59 @@ TEST_CASE("lsp: C and C++ share a server and honor command overrides") {
     CHECK_FALSE(server_for(remaining, "cpp"));
 }
 
+TEST_CASE("lsp: Java has a built-in server, project roots and user overrides") {
+    std::vector<std::string> diagnostics;
+    const auto* java = server_for(builtin_servers(), "java");
+    REQUIRE(java);
+    CHECK(java->name == "jdtls");
+    CHECK(java->command == std::vector<std::string>{"jdtls", "-data", "${workspaceStorage}"});
+    const test::TempDir dir;
+    std::filesystem::create_directories(dir.path() / "src/main/java");
+    for (const auto* marker : {"pom.xml", "settings.gradle.kts", ".project"}) {
+        std::ofstream(dir.path() / marker) << "";
+        CHECK(find_root(*java, dir.path() / "src/main/java/Main.java", std::nullopt) == dir.path());
+        std::filesystem::remove(dir.path() / marker);
+    }
+    const auto custom = json::parse(R"({"jdtls":{"command":["my-jdtls","-data","/custom/workspace"]}})");
+    REQUIRE(custom);
+    const auto servers = configured_servers(*custom, diagnostics);
+    REQUIRE(server_for(servers, "java"));
+    CHECK(server_for(servers, "java")->command.front() == "my-jdtls");
+    const auto disabled = json::parse(R"({"jdtls":false})");
+    REQUIRE(disabled);
+    CHECK_FALSE(server_for(configured_servers(*disabled, diagnostics), "java"));
+    CHECK(diagnostics.empty());
+}
+
+TEST_CASE("lsp: workspace storage isolates roots and concurrent windows and is reused after release") {
+    const test::TempDir dir;
+    const auto* java = server_for(builtin_servers(), "java");
+    REQUIRE(java);
+    const auto root = dir.path() / "a/project with spaces";
+    auto first = prepare_command(*java, root, dir.path() / "state");
+    REQUIRE(first);
+    REQUIRE(first->argv.size() == 3);
+    const auto storage = first->argv[2];
+    CHECK(std::filesystem::path(storage).is_absolute());
+    auto concurrent = prepare_command(*java, root, dir.path() / "state");
+    REQUIRE(concurrent);
+    CHECK(concurrent->argv[2] != storage);
+    auto different = prepare_command(*java, dir.path() / "b/project with spaces", dir.path() / "state");
+    REQUIRE(different);
+    CHECK(different->argv[2] != storage);
+    first->storage_lock.reset();
+    const auto reused = prepare_command(*java, root, dir.path() / "state");
+    REQUIRE(reused);
+    CHECK(reused->argv[2] == storage);
+    CHECK_FALSE(prepare_command(*java, root, std::nullopt));
+    const auto* clangd = server_for(builtin_servers(), "c");
+    REQUIRE(clangd);
+    const auto plain = prepare_command(*clangd, root, std::nullopt);
+    REQUIRE(plain);
+    CHECK(plain->argv == clangd->command);
+    CHECK_FALSE(plain->storage_lock);
+}
+
 namespace {
 
 // Поддельный сервер в памяти: отвечает синхронно, прямо из send().

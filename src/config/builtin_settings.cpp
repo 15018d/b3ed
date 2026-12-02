@@ -169,8 +169,8 @@ const SettingsSchema& builtin_schema() {
                .description = "Show the author, date and commit message of the current line in the status bar."});
         s.add({.key = "lsp", .title = "Language servers", .category = "tools",
                .default_value = false,
-               .description = "Enable automatic language servers for diagnostics, go to definition and hover — built-in ones\n"
-                              "(clangd, pyright, gopls, ...) when they are installed (found in PATH)."});
+               .description = "Language servers for diagnostics, go to definition and hover.\n"
+                              "Requires installed servers in PATH: clangd (C/C++), jdtls (Java), pyright, gopls, ..."});
         s.add({.key = "auto_complete", .title = "Automatic completions", .category = "tools",
                .default_value = true,
                .description = "Show completions from the language server while typing (Ctrl+Space always shows them)."});

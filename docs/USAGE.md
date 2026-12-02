@@ -527,10 +527,34 @@ Revert File отменяет незавершённую запись перед 
 
 ## Языковые серверы (LSP)
 
-Установите нужный сервер в `PATH`: clangd, pyright, gopls, bash-language-server
+Установите нужный сервер в `PATH`: clangd (C/C++), jdtls (Java), pyright, gopls, bash-language-server
 или vscode-json-language-server. В Settings > Settings > Languages выберите
 Language servers → On (`"lsp": true`): по умолчанию LSP выключен.
 После включения редактор запускает установленный сервер с первым файлом языка.
+
+Для Java используется [Eclipse JDT LS](https://github.com/eclipse-jdtls/eclipse.jdt.ls).
+Нужны установленный `jdtls` и совместимый с его версией JDK для запуска сервера
+(для проверенной версии JDT LS 1.64 — JDK 25). Если `java` в `PATH` старее, задайте
+`JAVA_HOME` для редактора либо переопределите команду в пользовательских настройках:
+
+```jsonc
+{
+    "lsp": true,
+    "lsp_servers": {
+        "jdtls": {
+            "command": ["jdtls", "--java-executable", "/path/to/jdk-25/bin/java",
+                        "-data", "${workspaceStorage}"]
+        }
+    }
+}
+```
+
+JDK сервера и версия Java проекта могут различаться. Корень Java-проекта определяется
+по Maven/Gradle, `.project` или `.git`. Служебные данные JDT LS хранятся отдельно
+от исходников, в каталоге состояния b3ed; для разных проектов и одновременно
+открытых окон выделяются отдельные хранилища. Сам сервер редактор не устанавливает.
+Для C/C++ используйте `compile_commands.json` с флагами сборки проекта, чтобы
+clangd правильно разрешал заголовки и зависимости.
 
 | Действие | Клавиши |
 |---|---|

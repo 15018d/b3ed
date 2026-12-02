@@ -22,5 +22,16 @@
                 "queries/symbols.scm"
             ]
         }
+    ],
+    "language_servers": [
+        {
+            "name": "jdtls",
+            "languages": ["java"],
+            "command": ["jdtls", "-data", "${workspaceStorage}"],
+            "root_markers": [
+                "pom.xml", "settings.gradle", "settings.gradle.kts",
+                "build.gradle", "build.gradle.kts", ".project", ".git"
+            ]
+        }
     ]
 }

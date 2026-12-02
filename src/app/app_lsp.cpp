@@ -54,15 +54,21 @@ void EditorApp::lsp_attach(Buffer& b) {
                       spec->command.front());
             return;
         }
+        auto command = lsp::prepare_command(*spec, root, fs::state_dir());
+        if (!command) {
+            report_problem(std::format("{}: {}", spec->name, command.error().message));
+            return;
+        }
         auto s = std::make_unique<LspServer>();
         s->name = spec->name;
         s->root = root;
+        s->storage_lock = std::move(command->storage_lock);
         s->client = std::make_unique<lsp::Client>(
             lsp::Client::Options{.name = spec->name,
                                  .root = root,
                                  .initialization_options = spec->initialization_options,
                                  .wake = [p = platform_] { p->wake(); }},
-            lsp::process_transport({.argv = spec->command, .cwd = root, .env = {}}));
+            lsp::process_transport({.argv = std::move(command->argv), .cwd = root, .env = {}}));
         LspServer* raw = s.get();
         s->client->on_notification = [this, raw](const std::string& method,
                                                  const json::Value& params) {
@@ -414,9 +420,11 @@ void EditorApp::lsp_goto_diagnostic(int direction) {
 void EditorApp::lsp_show_log() {
     std::string text;
     for (const auto& s : lsp_servers_) {
+        const auto state = s->client->state();
+        const auto label = state == lsp::Client::State::kStarting ? "starting"
+                         : state == lsp::Client::State::kRunning ? "running" : "stopped";
         text +=
-            std::format("==== {} ({}) — {}\n", s->name, fs::to_utf8(s->root),
-                        s->client->state() == lsp::Client::State::kRunning ? "running" : "stopped");
+            std::format("==== {} ({}) — {}\n", s->name, fs::to_utf8(s->root), label);
         text += s->client->log_text();
         if (!text.ends_with('\n')) text.push_back('\n');
     }
