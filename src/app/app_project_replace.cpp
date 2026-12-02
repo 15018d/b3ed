@@ -7,13 +7,13 @@
 namespace b3ed::app {
 
 void EditorApp::toggle_preview_item() {
+    auto* view = group_->active();
+    auto* buffer = buffer_of(view);
     if (!replace_preview_ || !search_done_reported_ || replace_preview_->finished ||
-        replace_preview_->applying || !active_buffer() ||
-        active_buffer()->id() != results_buffer_id_)
+        replace_preview_->applying || !view || !buffer || buffer->id() != results_buffer_id_)
         return;
-    auto& doc = active_buffer()->document();
-    const auto row =
-        doc.text().line_of_offset(group_->active()->controller().selections().primary().head);
+    auto& doc = buffer->document();
+    const auto row = doc.text().line_of_offset(view->controller().selections().primary().head);
     auto& files = replace_preview_->files;
     auto it = files.upper_bound(row);
     if (it == files.begin()) return;

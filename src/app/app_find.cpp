@@ -431,8 +431,8 @@ void EditorApp::run_find_in_files() {
     const std::string where = panel.text(ui::FindPanel::Field::kWhere);
     const std::filesystem::path root = project_ ? project_->root_path() : std::filesystem::path();
     std::map<std::filesystem::path, TextSnapshot> open;
-    replace_preview_.reset();
     if (preview) replace_preview_.emplace().replacement = replacement;
+    else replace_preview_.reset();
     for (const auto& b : workspace_.buffers()) {
         if (!b->path()) continue;
         open.emplace(*b->path(), b->document().snapshot());
