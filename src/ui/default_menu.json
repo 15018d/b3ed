@@ -19,6 +19,7 @@
           "checkbox": [{ "key": "setting.auto_save", "operator": "not_equal", "operand": "off" }] },
         { "caption": "-" },
         { "command": "app.revert_file" },
+        { "caption": "Compare with Disk", "command": "app.compare_with_disk" },
         { "caption": "Rename / Move...", "command": "file.rename" },
         { "caption": "Move to Trash...", "command": "file.delete" },
         { "caption": "-" },

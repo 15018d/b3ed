@@ -41,6 +41,15 @@ void EditorApp::register_app_commands() {
 }
 
 void EditorApp::register_file_commands() {
+    add_command("welcome.next", [this] {
+        host_->set_focus(group_);
+        group_->move_start_selection(1);
+    });
+    add_command("welcome.previous", [this] {
+        host_->set_focus(group_);
+        group_->move_start_selection(-1);
+    });
+    add_command("welcome.activate", [this] { group_->accept_start_action(); });
     add_command("app.new_file", [this] { new_file(); });
     add_command("app.open_file", [this] { show_file_dialog(ui::PathPickerMode::kOpenFile); });
     add_command("app.open_folder", [this] { show_file_dialog(ui::PathPickerMode::kOpenFolder); });
@@ -51,8 +60,10 @@ void EditorApp::register_file_commands() {
     add_command("app.navigate_back", [this] { navigate_history(false); });
     add_command("app.navigate_forward", [this] { navigate_history(true); });
     add_command("app.cancel_navigation", [this] { cancel_navigation(); });
+    add_command("app.compare_with_disk", [this] { compare_with_disk(active_buffer()); });
     add_command("app.revert_file", [this] { revert_file(); });
     add_command("app.set_syntax", [this] { open_set_syntax(); });
+    add_command("app.set_line_ending", [this] { open_set_line_ending(); });
     add_command("app.save", [this] { save(); });
     add_command("app.save_as", [this] { save_as(); });
     add_command("app.save_all", [this] { save_all(); });
@@ -369,7 +380,7 @@ void EditorApp::open_command_palette() {
         for (const commands::CommandInfo* info : registry_.all()) {
             const std::string_view n = info->name;
             if (info->requires_args || n.starts_with("overlay.") || n.starts_with("menu.") ||
-                n.starts_with("sidebar.") || n.starts_with("settings.") || n == "app.command_palette" || n == "app.open_menu")
+                n.starts_with("sidebar.") || n.starts_with("welcome.") || n.starts_with("settings.") || n == "app.command_palette" || n == "app.open_menu")
                 continue;
             items.push_back({.id = info->name, .label = info->title.empty() ? info->name : info->title});
         }

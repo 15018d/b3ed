@@ -37,7 +37,7 @@ public:
 
     void show(FindMode mode);
     FindMode mode() const noexcept { return mode_; }
-    float preferred_height() const;
+    float preferred_height(float width) const;
 
     EditorWidget& field(Field f) noexcept { return *fields_[static_cast<std::size_t>(f)]; }
     // Каким полем является виджет (для контекста клавиш); nullopt — не поле панели.
@@ -71,6 +71,9 @@ public:
 private:
     float row_height() const;
     std::size_t rows() const;
+    bool compact(float width) const;
+    float label_x() const;
+    bool toggle_visible(std::size_t index) const;
     render::Rect toggle_rect(std::size_t i) const;
     void changed();
 

@@ -38,6 +38,10 @@ if(WIN32)
 endif()
 
 if(B3ED_BUILD_GUI)
+  foreach(id dracula catppuccin nord one-dark)
+    b3ed_install_notice("${id} palette" "theme-${id}.txt"
+      "${PROJECT_SOURCE_DIR}/src/ui/themes/licenses/${id}.txt")
+  endforeach()
   b3ed_install_notice("SDL3" SDL3.txt "${sdl3_SOURCE_DIR}/LICENSE.txt")
   b3ed_install_notice("SDL3 credits" SDL3-CREDITS.md "${sdl3_SOURCE_DIR}/CREDITS.md")
   b3ed_install_notice("SDL3 yuv2rgb" SDL3-yuv2rgb.txt "${sdl3_SOURCE_DIR}/src/video/yuv2rgb/LICENSE")

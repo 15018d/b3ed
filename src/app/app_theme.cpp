@@ -71,7 +71,7 @@ void EditorApp::select_color_theme() {
 }
 void EditorApp::open_color_theme() {
     const auto id = settings_->get_string("color_theme");
-    if (id == "dark" || id == "light") {
+    if (ui::is_builtin_color_theme(id)) {
         open_text_view("Color Theme — " + id, ui::builtin_color_theme_text(id));
         return;
     }

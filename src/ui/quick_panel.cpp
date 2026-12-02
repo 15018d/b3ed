@@ -107,6 +107,7 @@ void QuickPanel::open(QuickPanelSpec spec) {
     dropdown_.reset();
     row_limit_ = kMaxVisibleRows;
     spec_ = std::move(spec);
+    input_->set_visible(true);
     open_ = true;
     message_.clear();
     set_query(spec_.initial_text);
@@ -310,15 +311,21 @@ void QuickPanel::paint(PaintContext& ctx) {
     ctx.renderer.fill_rect(b, th.panel_border);
     ctx.renderer.fill_rect({b.x + border, b.y + border, b.w - (border * 2), b.h - (border * 2)}, th.panel_background);
     const render::Rect& in = input_->bounds();
-    ctx.renderer.fill_rect({in.x - pad, in.y - pad, in.w + (pad * 2), in.h + (pad * 2)}, th.panel_input_background);
-    EditorTheme input_theme = th;
-    input_theme.background = th.panel_input_background;
-    input_->view().set_theme(input_theme);
-    paint_children(ctx);
-    if (input_doc_->text().empty() && !spec_.placeholder.empty())
-        measurer_->draw_text(ctx.glyphs, spec_.placeholder, in.x + std::round(m.cell_width * 0.5F), in.y + m.ascent, th.dim_text);
-
     const float text_x = b.x + (pad * 2);
+    if (input_->visible()) {
+        ctx.renderer.fill_rect({in.x - pad, in.y - pad, in.w + (pad * 2), in.h + (pad * 2)},
+                               th.panel_input_background);
+        EditorTheme input_theme = th;
+        input_theme.background = th.panel_input_background;
+        input_->view().set_theme(input_theme);
+        paint_children(ctx);
+    }
+    if (input_doc_->text().empty() && !spec_.placeholder.empty()) {
+        const auto title = fit_text(*measurer_, spec_.placeholder, b.w - (pad * 4));
+        measurer_->draw_text(ctx.glyphs, title, text_x, in.y + m.ascent,
+                             input_->visible() ? th.dim_text : th.text);
+    }
+
     if (!message_.empty()) {
         const float top = in.bottom() + pad;
         measurer_->draw_text(ctx.glyphs, fit_text(*measurer_, message_, b.w - (pad * 4)), text_x, top + baseline_in_row,
@@ -334,10 +341,11 @@ void QuickPanel::paint(PaintContext& ctx) {
         const float baseline = top + baseline_in_row;
         if (i == selected_) ctx.renderer.fill_rect({b.x + border, top, b.w - (border * 2), rh}, th.list_selected);
 
+        const auto secondary = i == selected_ ? th.text : th.dim_text;
         const float hint_w = it.hint.empty() ? 0 : measurer_->layout(it.hint).width;
         const float label_avail = b.w - (pad * 6) - hint_w;
         const std::string label = fit_text(*measurer_, it.label, label_avail);
-        measurer_->draw_text(ctx.glyphs, label, text_x, baseline, it.disabled ? th.dim_text : th.text);
+        measurer_->draw_text(ctx.glyphs, label, text_x, baseline, it.disabled ? secondary : th.text);
         // Совпавшие символы — поверх, цветом подсветки (в пределах показанной части).
         if (!it.disabled && !it.match.positions.empty()) {
             const LineLayout& layout = measurer_->layout(it.label);
@@ -352,9 +360,9 @@ void QuickPanel::paint(PaintContext& ctx) {
             const float detail_avail = label_avail - label_w - m.cell_width;
             if (detail_avail > m.cell_width * 3)
                 measurer_->draw_text(ctx.glyphs, fit_text(*measurer_, it.detail, detail_avail), text_x + label_w + m.cell_width,
-                                     baseline, th.dim_text);
+                                     baseline, secondary);
         }
-        if (!it.hint.empty()) measurer_->draw_text(ctx.glyphs, it.hint, b.right() - hint_w - (pad * 2), baseline, th.dim_text);
+        if (!it.hint.empty()) measurer_->draw_text(ctx.glyphs, it.hint, b.right() - hint_w - (pad * 2), baseline, secondary);
     }
     if (dropdown_ && items_.size() > visible_rows()) {
         const float height = static_cast<float>(visible_rows()) * rh;

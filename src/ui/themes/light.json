@@ -6,7 +6,7 @@
     "colors": {
         "background": "#FFFFFF",
         "gutter_background": "#FAFAFA",
-        "line_number": "#8C919A",
+        "line_number": "#6C737D",
         "line_number_current": "#4B5059",
         "text": "#24292F",
         "whitespace": "#8C919A",

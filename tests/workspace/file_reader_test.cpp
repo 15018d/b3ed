@@ -69,6 +69,28 @@ TEST_CASE("file reader: existing and new files transfer ownership once") {
     CHECK_FALSE(std::filesystem::exists(dir.path() / "new.txt"));
 }
 
+TEST_CASE("file reader: disk comparison uses an immutable editor snapshot") {
+    const test::TempDir dir;
+    const auto path = dir.path() / "diff.txt";
+    REQUIRE(fs::write_file_atomic(path, "common\r\ndisk\r\n"));
+    Document editor("common\nlocal\n", LineEnding::LF);
+    Completion completion;
+    FileReader reader([&] { completion.wake(); });
+    const auto ticket = reader.submit(path, std::nullopt, editor.save_snapshot());
+    REQUIRE(ticket);
+    REQUIRE(editor.insert(0, "later"));
+    REQUIRE(completion.wait(ticket));
+    const auto result = ticket->take();
+    REQUIRE(result);
+    REQUIRE(*result);
+    const auto& diff = (**result).comparison;
+    CHECK(diff.find("Format on disk: UTF-8 CRLF") != std::string::npos);
+    CHECK(diff.find("Format in editor: UTF-8 LF") != std::string::npos);
+    CHECK(diff.find("@@ -2,1 +2,1 @@\n-disk\n+local\n") != std::string::npos);
+    CHECK(diff.find("later") == std::string::npos);
+    CHECK((**result).buffer->document().text().text() == "common\ndisk\n");
+}
+
 TEST_CASE("file reader: reload compares UTF-8 boundaries, preserves document identity and undo") {
     const test::TempDir dir;
     const auto path = dir.path() / "source.txt";

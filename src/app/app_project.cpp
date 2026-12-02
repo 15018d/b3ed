@@ -99,6 +99,13 @@ void EditorApp::update_sidebar() {
         tree.set_empty_hint(std::move(hint));
         return;
     }
+    std::set<std::filesystem::path> active_ancestors;
+    for (auto parent = active_path.parent_path(); !parent.empty();) {
+        active_ancestors.insert(parent);
+        auto next = parent.parent_path();
+        if (parent == project_->root_path() || next == parent) break;
+        parent = std::move(next);
+    }
     std::vector<ui::TreeRow> rows;
     for (const ProjectTree::Node* n : project_->rows()) {
         rows.push_back({.depth = n->depth,
@@ -106,6 +113,7 @@ void EditorApp::update_sidebar() {
                         .expandable = n->is_dir,
                         .expanded = n->expanded,
                         .current = !n->is_dir && !active_path.empty() && n->path == active_path,
+                        .contains_current = n->is_dir && !n->expanded && active_ancestors.contains(n->path),
                         .decoration = git_decoration(n->path),
                         .icon = icon_theme_.icon_for(n->name, n->is_dir, n->expanded),});
     }

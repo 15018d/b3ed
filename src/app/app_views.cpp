@@ -6,7 +6,7 @@
 namespace b3ed::app {
 
 void EditorApp::build_widgets() {
-    auto root = std::make_unique<MainLayout>(measurer_, glyphs_, clipboard_);
+    auto root = std::make_unique<MainLayout>(measurer_, interface_measurer_, glyphs_, clipboard_);
     layout_ = root.get();
     split_ = &root->split();
     host_ = std::make_unique<ui::WidgetHost>(std::move(root));
@@ -16,12 +16,19 @@ void EditorApp::build_widgets() {
     layout_->terminal().on_hide = [this] { terminal_hide(); };
     layout_->terminal().on_close = [this] { terminal_close(); };
     layout_->terminal().on_restart = [this] { terminal_close(); terminal_open(); };
+    layout_->status_bar().on_action = [this](ui::StatusBar::Action action) {
+        switch (action) {
+            case ui::StatusBar::Action::kLineEnding: open_set_line_ending(); break;
+            case ui::StatusBar::Action::kSyntax: open_set_syntax(); break;
+            case ui::StatusBar::Action::kNone: break;
+        }
+    };
 
-    quick_ = std::make_unique<ui::QuickPanel>(measurer_, glyphs_, clipboard_);
+    quick_ = std::make_unique<ui::QuickPanel>(interface_measurer_, glyphs_, clipboard_);
     quick_->on_mouse_accept = [this] { pending_overlay_accept_ = true; };
-    popup_ = std::make_unique<ui::MenuPopup>(measurer_);
+    popup_ = std::make_unique<ui::MenuPopup>(interface_measurer_);
     popup_->on_activate = [this](std::size_t) { pending_overlay_accept_ = true; };
-    settings_dialog_ = std::make_unique<ui::SettingsDialog>(*settings_, measurer_, glyphs_, clipboard_);
+    settings_dialog_ = std::make_unique<ui::SettingsDialog>(*settings_, interface_measurer_, glyphs_, clipboard_);
     settings_dialog_->on_save = [this](std::string_view key, const json::Value& value) -> Status {
         if (!write_setting(key, value)) return Error{0, status_};
         return {};
@@ -29,8 +36,13 @@ void EditorApp::build_widgets() {
     settings_dialog_->on_close = [this] { close_overlay(); };
     settings_dialog_->on_choices = [this](std::string_view key) {
         std::vector<ui::QuickItem> values;
-        if (key == "font_face") {
-            values.push_back(ui::setting_choice("monospace", "System monospace"));
+        if (key == "font_face" || key == "ui_font_face") {
+            if (key == "ui_font_face") {
+                values.push_back(ui::setting_choice("sans-serif", "System sans-serif"));
+                values.push_back(ui::setting_choice("editor", "Same as editor"));
+            } else {
+                values.push_back(ui::setting_choice("monospace", "System monospace"));
+            }
             if (font_families_)
                 for (const auto& family : *font_families_)
                     values.push_back(ui::setting_choice(family, family));
@@ -90,7 +102,12 @@ void EditorApp::configure_group(ui::EditorGroup& g) {
         if (auto target = split_->drop_target(x, y))
             pending_tab_drop_ = PendingTabDrop{&view, *target};
     };
-    g.set_empty_hint(empty_hint_);
+    g.set_start_actions(start_actions_);
+    g.on_start_action = [this](std::string_view command) { execute(std::string(command)); };
+    g.on_compare = [this](ui::EditorWidget& e) {
+        host_->set_focus(&e);
+        compare_with_disk(buffer_of(&e));
+    };
 }
 
 // Отмена завершает жест до отпускания мыши и убирает также отложенный перенос.
@@ -225,6 +242,10 @@ void EditorApp::register_contexts() {
         return json::Value(std::ranges::any_of(
             split_->groups(), [](ui::EditorGroup* group) { return group->tab_bar().dragging(); }));
     });
+    state_context_.add("welcome_has_focus", [this] {
+        return json::Value(group_->empty() && !overlay_open() &&
+                           (!host_->focus() || host_->focus() == group_));
+    });
     state_context_.add("editor_has_focus", [this] {
         const auto* view = dynamic_cast<const ui::EditorWidget*>(host_->focus());
         return json::Value(view && buffer_of(view));
@@ -235,7 +256,7 @@ void EditorApp::register_contexts() {
     state_context_.add("plugin_document_view_has_focus", [this] { return json::Value(layout_->output_panel().visible() && layout_->output_panel().document_view() && host_->focus() == layout_->output_panel().document_view()); });
     state_context_.add("navigation_pending", [this] {
         return json::Value(navigation_request_.has_value() || !opening_.empty() ||
-                           !reloading_.empty());
+                           !reloading_.empty() || disk_comparison_.has_value());
     });
     state_context_.add("terminal_has_focus", [this] { return json::Value(host_->focus() == &layout_->terminal() ||
             ((menu_open_ || context_menu_) && focus_before_menu_ == &layout_->terminal())); });
@@ -477,14 +498,14 @@ void EditorApp::close_view(ui::EditorWidget& view, bool force) {
     if (!b) return;
     const bool last_view = views_of(*b).size() == 1;
     if (last_view) {
-        const bool discard =
-            force || may_discard({b}, std::format("close:{}", b->id()), "app.close_file");
         const auto token = navigation_views_.at(&view);
-        if (defer_saves({b}, std::format("close:{}", token), [this, pointer = &view, token, force] {
-                const auto found = navigation_views_.find(pointer);
-                if (found != navigation_views_.end() && found->second == token)
-                    close_view(*pointer, force);
-            }))
+        auto resume = [this, pointer = &view, token](bool confirmed) {
+            const auto found = navigation_views_.find(pointer);
+            if (found != navigation_views_.end() && found->second == token)
+                close_view(*pointer, confirmed);
+        };
+        const bool discard = force || may_discard({b}, resume);
+        if (defer_saves({b}, std::format("close:{}", token), [resume] { resume(false); }))
             return;
         if (!discard) return;
     }
@@ -541,7 +562,7 @@ void EditorApp::close_all() {
     close_views(all_views());
 }
 
-void EditorApp::close_views(const std::vector<ui::EditorWidget*>& views) {
+void EditorApp::close_views(const std::vector<ui::EditorWidget*>& views, bool force) {
     std::vector<Buffer*> all;
     std::vector<std::pair<ui::EditorWidget*, std::uint64_t>> tokens;
     for (auto* view : views) {
@@ -550,53 +571,119 @@ void EditorApp::close_views(const std::vector<ui::EditorWidget*>& views) {
             tokens.emplace_back(view, navigation_views_.at(view));
         }
     }
-    const bool discard = may_discard(all, "close_all", "app.close_all");
-    if (defer_saves(all, "close_all", [this, tokens] {
-            std::vector<ui::EditorWidget*> remaining;
-            for (const auto& [pointer, token] : tokens) {
-                const auto found = navigation_views_.find(pointer);
-                if (found != navigation_views_.end() && found->second == token)
-                    remaining.push_back(pointer);
-            }
-            close_views(remaining);
-        }))
-        return;
+    const auto resume = [this, tokens](bool confirmed) {
+        std::vector<ui::EditorWidget*> remaining;
+        for (const auto& [pointer, token] : tokens) {
+            const auto found = navigation_views_.find(pointer);
+            if (found != navigation_views_.end() && found->second == token)
+                remaining.push_back(pointer);
+        }
+        close_views(remaining, confirmed);
+    };
+    const bool discard = force || may_discard(all, resume);
+    if (defer_saves(all, "close_all", [resume] { resume(false); })) return;
     if (!discard) return;
     for (auto* view : views) close_view(*view, true);
 }
 
-// Можно ли закрыть буферы без потери правок? С автосохранением — сначала сохраняем.
-// Иначе — подтверждение повторным вызовом той же команды в течение kConfirmWindow.
-bool EditorApp::may_discard(const std::vector<Buffer*>& buffers, const std::string& what,
-                            std::string_view command) {
-    const auto now = Clock::now();
-    std::vector<const Buffer*> unsaved;
+// Перед вопросом даём текущему автосохранению закончиться.
+bool EditorApp::may_discard(const std::vector<Buffer*>& buffers, std::function<void(bool)> proceed,
+                            bool whole_workspace) {
+    std::vector<Buffer*> unsaved;
     for (Buffer* b : buffers) {
-        (void)b->check_disk_deletion();  // закрытие может опередить событие наблюдателя
+        (void)b->check_disk_deletion();
         if (b->is_modified() && b->auto_save().enabled() && b->path() && !b->auto_save().paused())
             auto_save_buffer(*b);
         if (b->is_modified()) unsaved.push_back(b);
     }
-    if (std::ranges::any_of(
-            buffers, [this](const auto* buffer) { return saving_.contains(buffer->id()); })) {
-        confirm_.reset();
+    if (std::ranges::any_of(buffers, [this](const Buffer* b) { return saving_.contains(b->id()); })) {
         set_status("Saving before closing…", false);
         return false;
     }
     if (unsaved.empty()) return true;
-    if (confirm_ && confirm_->what == what && now - confirm_->at <= kConfirmWindow) {
-        confirm_.reset();
-        return true;
+    if (overlay_name() == "confirm_unsaved") return false;
+
+    std::vector<std::uint64_t> ids;
+    for (const auto* b : unsaved) ids.push_back(b->id());
+
+    // Фоновые правки плагинов могут прийти, пока открыт диалог.
+    using Version = std::tuple<std::uint64_t, std::uint64_t, LineEnding, Encoding, bool>;
+    std::vector<Version> versions;
+    for (const auto* b : buffers) {
+        const auto& doc = b->document();
+        versions.emplace_back(b->id(), doc.version(), doc.line_ending(), doc.encoding(), doc.has_bom());
     }
-    confirm_ = Confirm{what, now};
-    const std::string subject = unsaved.size() == 1
-                                    ? std::format("Unsaved changes in {}", unsaved.front()->name())
-                                    : std::format("{} files have unsaved changes", unsaved.size());
-    set_status(
-        std::format("{}. Press {} again to discard them, {} to save", subject, key_hint(command),
-                    key_hint(unsaved.size() == 1 ? "app.save" : "app.save_all")),
-        true);
+
+    ui::QuickPanelSpec spec;
+    spec.name = "confirm_unsaved";
+    const bool single = unsaved.size() == 1;
+    spec.placeholder = single ? std::format("Save changes in {}?", unsaved.front()->name())
+                              : std::format("Save changes in {} files?", unsaved.size());
+    const bool needs_path = single &&
+                            (!unsaved.front()->path() || unsaved.front()->auto_save().conflict());
+    spec.items = [single, needs_path](std::string_view) {
+        const std::string_view save_label = needs_path ? "Save As…" : "Save";
+        return std::vector<ui::QuickItem>{
+            {.id = "cancel", .label = "Cancel"},
+            {.id = "save", .label = single ? std::string(save_label) : "Save All"},
+            {.id = "discard", .label = "Discard Changes"},
+        };
+    };
+    spec.on_accept = [this, ids = std::move(ids), versions = std::move(versions),
+                      proceed = std::move(proceed), whole_workspace](const ui::QuickItem* item, std::string_view) {
+        if (item && item->id == "save") {
+            defer([this, ids, proceed] { save_before_discard(ids, [proceed] { proceed(false); }); });
+        } else if (item && item->id == "discard") {
+            defer([this, versions, proceed, whole_workspace] {
+                const bool current = std::ranges::all_of(versions, [this](const Version& version) {
+                    const auto& [id, revision, ending, encoding, bom] = version;
+                    const auto* buffer = workspace_.find(id);
+                    if (!buffer) return true;
+                    const auto& doc = buffer->document();
+                    return doc.version() == revision && doc.line_ending() == ending &&
+                           doc.encoding() == encoding && doc.has_bom() == bom;
+                });
+                const bool new_changes = whole_workspace && std::ranges::any_of(
+                    workspace_.buffers(), [&](const auto& buffer) {
+                        return buffer->is_modified() && std::ranges::none_of(versions, [&](const auto& version) {
+                            return std::get<0>(version) == buffer->id();
+                        });
+                    });
+                proceed(current && !new_changes);
+            });
+        }
+        return ui::QuickAccept::kClose;
+    };
+    show_quick_panel(std::move(spec));
+    quick_->input().set_visible(false);
+    host_->set_focus(nullptr);
     return false;
+}
+
+// Ждём публикации каждого файла. Отмена Save As и ошибки оставляют вкладки открытыми.
+void EditorApp::save_before_discard(std::vector<std::uint64_t> ids, std::function<void()> proceed) {
+    while (!ids.empty()) {
+        const auto id = ids.front();
+        ids.erase(ids.begin());
+        auto* buffer = workspace_.find(id);
+        if (!buffer || !buffer->is_modified()) continue;
+        auto after_save = [this, id, ids = std::move(ids), proceed = std::move(proceed)] {
+            if (save_errors_.contains(id)) return;
+            save_before_discard(ids, proceed);
+        };
+        auto wait_for_save = [this, id, after_save] {
+            auto* target = workspace_.find(id);
+            if (!target || !defer_saves({target}, std::format("confirm_save:{}", id), after_save))
+                after_save();
+        };
+        if (!buffer->path() || buffer->auto_save().conflict()) {
+            show_file_dialog(ui::PathPickerMode::kSaveFile, buffer, std::move(wait_for_save));
+        } else if (request_save(*buffer, *buffer->path(), false, false)) {
+            wait_for_save();
+        }
+        return;
+    }
+    proceed();
 }
 
 // Набор IME в одном из видов буфера — не сохраняем посреди композиции.
@@ -611,10 +698,23 @@ ui::TabInfo EditorApp::tab_info(const ui::EditorWidget& view) const {
     ui::TabInfo info{.title = b->name(), .detail = {}, .modified = b->is_modified()};
     // Одноимённые файлы различаем по каталогу.
     if (b->path()) {
-        const bool ambiguous = std::ranges::any_of(workspace_.buffers(), [&](const auto& other) {
-            return other.get() != b && other->name() == info.title;
-        });
-        if (ambiguous) info.detail = fs::to_utf8(b->path()->parent_path().filename());
+        info.path = fs::to_utf8(*b->path());
+        std::vector<std::filesystem::path> others;
+        for (const auto& other : workspace_.buffers())
+            if (other.get() != b && other->path() && other->name() == info.title)
+                others.push_back(other->path()->parent_path());
+        const bool ambiguous = !others.empty();
+        auto parent = b->path()->parent_path();
+        auto suffix = parent.filename();
+        while (!others.empty()) {
+            std::erase_if(others, [&](const auto& path) { return path.filename() != parent.filename(); });
+            if (others.empty() || parent == parent.root_path()) break;
+            parent = parent.parent_path();
+            for (auto& path : others) path = path.parent_path();
+            suffix = parent.filename() / suffix;
+        }
+        if (ambiguous)
+            info.detail = fs::to_utf8(parent == parent.root_path() ? parent / suffix : suffix);
     }
     return info;
 }

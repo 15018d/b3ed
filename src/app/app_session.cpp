@@ -126,8 +126,8 @@ void EditorApp::touch_session() {
 }
 
 // Состояние окна для сессии (тексты — снапшоты, O(1)).
-Session EditorApp::capture_session() const {
-    const bool hot = settings_->get_bool("hot_exit");
+Session EditorApp::capture_session(bool keep_unsaved) const {
+    const bool hot = keep_unsaved && settings_->get_bool("hot_exit");
     const bool remember = settings_->get_bool("remember_open_files");
     Session s;
     s.search_history = find_.history;
@@ -393,12 +393,27 @@ void EditorApp::reload_font() {
     }
     fonts_ = std::move(*fonts);
     measurer_.set_fonts(fonts_);
+    reload_interface_font();
     // Ширина символов изменилась — перенос и пределы прокрутки тоже.
     for (ui::EditorWidget* e : all_views()) e->controller().invalidate_layout();
-    quick_->input().controller().invalidate_layout();
     layout_->menu_bar().layout();
     force_redraw_ = true;
     reload_themes();
+}
+
+void EditorApp::reload_interface_font() {
+    const auto family = settings_->get_string("ui_font_face");
+    interface_fonts_.reset();
+    if (family != "editor") {
+        auto fonts = render::FontSet::load(family, font_px());
+        if (fonts)
+            interface_fonts_.emplace(std::move(*fonts));
+        else
+            B3ED_WARN("{}", fonts.error().message);
+    }
+    interface_measurer_.set_fonts(interface_fonts_ ? *interface_fonts_ : fonts_);
+    if (quick_) quick_->input().controller().invalidate_layout();
+    force_redraw_ = true;
 }
 
 void EditorApp::set_status(std::string text, bool error) {

@@ -70,7 +70,7 @@ with tempfile.TemporaryDirectory(prefix="b3ed-font-fallback-") as temporary:
     # В этом неизменённом встроенном шрифте нет кириллицы. Ж и Ш должны прийти
     # из системного запасного шрифта; прямой рендер основным даёт одинаковые квадраты.
     (config / "settings.json").write_text(json.dumps({
-        "font_face": str(font.resolve()), "font_size": 24, "color_theme": "dark",
+        "ui_font_face": str(font.resolve()), "font_size": 24, "color_theme": "dark",
         "hot_exit": False, "plugins": False, "git": False, "lsp": False, "caret_blink": False}))
     (config / "menu.json").write_text(json.dumps([
         {"id": "file", "caption": "Ж", "children": []},

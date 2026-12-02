@@ -41,11 +41,20 @@ void FindPanel::changed() {
 
 float FindPanel::row_height() const { return std::round(measurer_->line_height() * 1.6F); }
 
-std::size_t FindPanel::rows() const { if (mode_ == FindMode::kReplaceInFiles) return 3;
-    return mode_ == FindMode::kFind ? 1 : 2; }
+std::size_t FindPanel::rows() const {
+    if (mode_ == FindMode::kReplaceInFiles) return 3;
+    return mode_ == FindMode::kFind ? 1 : 2;
+}
 
-float FindPanel::preferred_height() const {
-    return (static_cast<float>(rows()) * row_height()) + std::round(measurer_->cell_width() * 1.5F);
+bool FindPanel::compact(float width) const { return width < measurer_->cell_width() * 68; }
+
+float FindPanel::preferred_height(float width) const {
+    const auto count = rows() + (compact(width) ? 1 : 0);
+    return (static_cast<float>(count) * row_height()) + std::round(measurer_->cell_width() * 1.5F);
+}
+
+bool FindPanel::toggle_visible(std::size_t i) const {
+    return !(i == 0 && mode_ == FindMode::kReplaceInFiles) && !(i == 3 && project_find(mode_));
 }
 
 bool FindPanel::field_visible(Field f) const noexcept {
@@ -133,7 +142,15 @@ render::Rect FindPanel::toggle_rect(std::size_t i) const {
     const float rh = row_height();
     const float w = std::round(cell * kToggleCells);
     const float h = std::round(measurer_->line_height() * 1.2F);
-    return {bounds().x + pad + (static_cast<float>(i) * (w + pad)), bounds().y + pad + std::round((rh - h) / 2), w, h};
+    const auto& b = bounds();
+    const float top = b.y + pad + (compact(b.w) ? static_cast<float>(rows()) * rh : 0);
+    return {b.x + pad + (static_cast<float>(i) * (w + pad)), top + std::round((rh - h) / 2), w, h};
+}
+
+float FindPanel::label_x() const {
+    const float cell = measurer_->cell_width();
+    const float pad = std::round(cell * 0.5F);
+    return (compact(bounds().w) ? bounds().x : toggle_rect(3).right()) + pad + cell;
 }
 
 void FindPanel::layout() {
@@ -142,8 +159,10 @@ void FindPanel::layout() {
     const float pad = std::round(cell * 0.5F);
     const float rh = row_height();
     const float lh = measurer_->line_height();
-    const float input_x = toggle_rect(3).right() + pad + std::round(cell * kLabelCells);
-    const float input_w = std::max(cell * 10, b.right() - input_x - std::round(cell * kStatusCells));
+    const bool narrow = compact(b.w);
+    const float input_x = narrow ? label_x() + measurer_->layout(kFieldLabels[1]).width + (pad * 3)
+                                 : toggle_rect(3).right() + pad + std::round(cell * kLabelCells);
+    const float input_w = std::max(0.0F, b.right() - input_x - (narrow ? pad * 2 : std::round(cell * kStatusCells)));
     std::size_t row = 0;
     for (std::size_t i = 0; i < 3; ++i) {
         if (!field_visible(static_cast<Field>(i))) continue;
@@ -156,6 +175,7 @@ void FindPanel::layout() {
 bool FindPanel::on_mouse_down(const platform::MouseButtonEvent& e) {
     if (e.button != platform::MouseButton::Left) return false;
     for (std::size_t i = 0; i < 4; ++i) {
+        if (!toggle_visible(i)) continue;
         const render::Rect r = toggle_rect(i);
         if (e.x >= r.x && e.x < r.right() && e.y >= r.y && e.y < r.bottom()) {
             if (i == 0) toggle_regex();
@@ -182,7 +202,7 @@ void FindPanel::paint(PaintContext& ctx) {
     // Переключатели: включённый — подсвечен.
     const std::array<bool, 4> on{regex_, case_sensitive_, whole_word_, in_selection_};
     for (std::size_t i = 0; i < 4; ++i) {
-        if ((i == 0 && mode_ == FindMode::kReplaceInFiles) || (i == 3 && project_find(mode_))) continue;
+        if (!toggle_visible(i)) continue;
         const render::Rect r = toggle_rect(i);
         ctx.renderer.fill_rect(r, on[i] ? th.list_selected : th.panel_input_background);
         const std::string label(kToggleLabels[i]);
@@ -196,7 +216,7 @@ void FindPanel::paint(PaintContext& ctx) {
         if (!field_visible(static_cast<Field>(i))) continue;
         const render::Rect& in = fields_[i]->bounds();
         const float baseline = in.y + m.ascent;
-        measurer_->draw_text(ctx.glyphs, std::string(kFieldLabels[i]), toggle_rect(3).right() + pad + m.cell_width, baseline, th.status_text);
+        measurer_->draw_text(ctx.glyphs, std::string(kFieldLabels[i]), label_x(), baseline, th.status_text);
         ctx.renderer.fill_rect({in.x - pad, in.y - std::round((rh - in.h) / 2) + border, in.w + (pad * 2), rh - (border * 2)},
                                th.panel_input_background);
         EditorTheme input_theme = th;
@@ -207,9 +227,13 @@ void FindPanel::paint(PaintContext& ctx) {
 
     if (!status_.empty()) {
         const render::Rect& in = fields_[0]->bounds();
-        const float x = in.right() + (pad * 3);
-        measurer_->draw_text(ctx.glyphs, fit_text(*measurer_, status_, b.right() - x - pad), x, in.y + m.ascent,
-                             status_error_ ? th.status_error : th.status_text);
+        const bool narrow = compact(b.w);
+        const float x = (narrow ? toggle_rect(project_find(mode_) ? 2 : 3).right() : in.right()) + (pad * 3);
+        const float width = b.right() - x - pad;
+        const float baseline = in.y + m.ascent + (narrow ? static_cast<float>(rows()) * rh : 0);
+        if (width > pad)
+            measurer_->draw_text(ctx.glyphs, fit_text(*measurer_, status_, width), x, baseline,
+                                 status_error_ ? th.status_error : th.status_text);
     }
 }
 

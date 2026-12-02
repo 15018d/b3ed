@@ -26,7 +26,7 @@ std::optional<std::filesystem::path> theme_path(std::string_view id,
 std::optional<std::filesystem::path> color_theme_path(std::string_view id,
                                                     const std::filesystem::path& config_dir,
                                                     const plugins::Catalog* plugins) {
-    if (id == "dark" || id == "light") return std::nullopt;
+    if (ui::is_builtin_color_theme(id)) return std::nullopt;
     if (id.starts_with("plugin:")) {
         const auto* resource = plugins ? plugins->resource(id, plugins::ResourceKind::ColorTheme) : nullptr;
         return resource ? std::optional(resource->path) : std::nullopt;
@@ -58,7 +58,7 @@ Result<std::string> read_theme(const std::filesystem::path& path, const std::str
 }
 Result<ui::ColorTheme> load_theme(const std::string& id, const std::filesystem::path& directory,
                                   const plugins::Catalog* catalog, std::vector<std::string>& warnings) {
-    if (id == "dark" || id == "light") return ui::builtin_color_theme(id);
+    if (ui::is_builtin_color_theme(id)) return ui::builtin_color_theme(id);
     if (id.starts_with("plugin:")) {
         const auto* resource = catalog ? catalog->resource(id, plugins::ResourceKind::ColorTheme) : nullptr;
         if (!resource) {
@@ -68,7 +68,7 @@ Result<ui::ColorTheme> load_theme(const std::string& id, const std::filesystem::
         return ui::parse_color_theme(resource->text);
     }
     const auto path = color_theme_path(id, directory);
-    if (!path) return Error{0, "Invalid color_theme: expected dark, light or a UTF-8 JSON path"};
+    if (!path) return Error{0, "Invalid color_theme: expected a built-in ID or a UTF-8 JSON path"};
     const auto text = read_theme(*path, id);
     if (!text) return text.error();
     auto result = ui::parse_color_theme(*text);
@@ -119,9 +119,10 @@ std::vector<ThemeChoice> choices(const std::filesystem::path& directory,
         result.push_back({"builtin", "b3ed File Icons"});
         result.push_back({"none", "None"});
     } else {
-        result.push_back({"dark", "b3ed Dark"});
-        result.push_back({"light", "b3ed Light"});
+        for (auto id : ui::builtin_color_theme_ids())
+            result.push_back({std::string(id), ui::builtin_color_theme(id).name});
     }
+    const auto builtin_count = static_cast<std::ptrdiff_t>(result.size());
     const std::string folder = icons ? "icon_themes" : "themes";
     if (catalog) {
         const auto kind = icons ? plugins::ResourceKind::IconTheme : plugins::ResourceKind::ColorTheme;
@@ -139,7 +140,7 @@ std::vector<ThemeChoice> choices(const std::filesystem::path& directory,
         const std::string name = fs::to_utf8(it->path().filename());
         if (utf8::is_valid(name)) result.push_back({std::format("{}/{}", folder, name), fs::to_utf8(it->path().stem())});
     }
-    std::sort(result.begin() + 2, result.end(), [](const ThemeChoice& a, const ThemeChoice& b) {
+    std::sort(result.begin() + builtin_count, result.end(), [](const ThemeChoice& a, const ThemeChoice& b) {
         return a.label < b.label;
     });
     return result;

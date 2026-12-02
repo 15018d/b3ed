@@ -91,7 +91,7 @@ with tempfile.TemporaryDirectory(prefix="b3ed-settings-dialog-") as temporary:
             time.sleep(float(os.environ.get("B3ED_E2E_STARTUP", "3")))
             # Сокращённая полоса: Settings — пятый видимый заголовок, хотя его
             # исходный индекс другой. Мышь должна открыть именно его меню.
-            keys("drag:260,16,260,16", "Down", "Return", "Down", "Down", "Down", "ctrl+a", "text:18", "Return")
+            keys("drag:224,16,224,16", "Down", "Return", "Down", "Down", "Down", "ctrl+a", "text:18", "Return")
             until(lambda: values().get("font_size") == 18)
             keys("F9", "Escape", "F6")
             before = values()
@@ -193,6 +193,14 @@ with tempfile.TemporaryDirectory(prefix="b3ed-settings-dialog-") as temporary:
             until(lambda: values().get("font_face") == "monospace")
             keys("Escape")
             print("ok   settings_dialog_theme_font_catalogs_and_custom_path", flush=True)
+
+            keys("ctrl+comma", "ctrl+f", "text:Interface font family", "Return", "Return",
+                 "text:Same as editor", "Return")
+            until(lambda: values().get("ui_font_face") == "editor")
+            keys("Return", "text:System sans-serif", "Return")
+            until(lambda: values().get("ui_font_face") == "sans-serif")
+            keys("Escape")
+            print("ok   settings_dialog_interface_font_changes_live", flush=True)
 
             keys("F7", "ctrl+n", "ctrl+f", "text:ignored", "Escape", "Escape", "Escape", "ctrl+End", "text:?", "ctrl+s")
             until(lambda: document.read_text() == "original!?")

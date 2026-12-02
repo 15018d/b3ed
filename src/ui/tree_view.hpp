@@ -30,6 +30,7 @@ struct TreeRow {
     bool expandable = false;
     bool expanded = false;
     bool current = false;  // открыт в активной вкладке — подсвечивается
+    bool contains_current = false;  // активный файл внутри свёрнутого каталога
     TreeDecoration decoration = TreeDecoration::kNone;
     std::optional<FileIcon> icon = std::nullopt;
     friend bool operator==(const TreeRow&, const TreeRow&) = default;

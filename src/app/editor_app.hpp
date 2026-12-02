@@ -90,24 +90,12 @@ namespace b3ed::app {
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 
-constexpr auto kConfirmWindow = 3s;  // повторное нажатие подтверждает потерю правок
 constexpr std::size_t kMaxPrimarySelection = std::size_t{1} << 20;
 constexpr std::size_t kMaxRecentCommands = 20;
-// Сессия пишется в фоне не чаще, чем раз в столько после действий пользователя (и при выходе).
+// Сессия пишется в фоне после действий пользователя и при выходе.
 constexpr auto kSessionSaveDelay = 2s;
-// Сообщения строки состояния гаснут сами (ошибки — позже): место — для диагностики под кареткой.
 constexpr auto kStatusTtl = 6s;
 constexpr auto kErrorStatusTtl = 12s;
-
-constexpr std::string_view kWelcome =
-    "b3ed — be free editor\n"
-    "\n"
-    "Usage: b3ed [file or folder...] [--font <name|path>] [--font-size <px>]\n"
-    "\n"
-    "Ctrl+Shift+P command palette · Ctrl+O open file · Ctrl+K Ctrl+O open folder · Ctrl+B side "
-    "bar\n"
-    "Ctrl+N new file · Ctrl+S save · Ctrl+Shift+S save as · Ctrl+W close · Ctrl+Tab next tab\n"
-    "Ctrl+Z / Ctrl+Shift+Z undo / redo · Ctrl+D next occurrence · Ctrl+Q quit\n";
 
 inline FileFilter file_filter_from_settings(const config::Settings& s) {
     return FileFilter{
@@ -214,9 +202,10 @@ private:
     void close_view(ui::EditorWidget& view, bool force = false);
     void remove_view(ui::EditorWidget& view);
     void close_all();
-    void close_views(const std::vector<ui::EditorWidget*>& views);
-    bool may_discard(const std::vector<Buffer*>& buffers, const std::string& what,
-                     std::string_view command);
+    void close_views(const std::vector<ui::EditorWidget*>& views, bool force = false);
+    bool may_discard(const std::vector<Buffer*>& buffers, std::function<void(bool)> proceed,
+                     bool whole_workspace = false);
+    void save_before_discard(std::vector<std::uint64_t> ids, std::function<void()> proceed);
 
     // Сочетание команды для подсказок ("Ctrl+W") или, если его нет, её заголовок.
     std::string key_hint(std::string_view command, const json::Object& args = {}) const {
@@ -361,6 +350,8 @@ private:
     std::optional<std::string_view> detect_language(const Buffer& b) const;
     void attach_syntax(Buffer& b);
     void open_set_syntax();
+    void open_set_line_ending();
+    void reload_interface_font();
     const syntax::Languages& syntax_languages() const;
     std::shared_ptr<const syntax::Language> compiled_language(std::string_view id) const;
     void poll_language_catalog();
@@ -425,17 +416,22 @@ private:
     void goto_line(std::size_t line);
     void process_file_changes();
     void check_external_change(Buffer& b);
+    void compare_with_disk(Buffer* buffer);
+    void poll_disk_comparison();
     void revert_file();
     void update_watches();
     std::filesystem::path dialog_start_dir() const;
     static platform::FileDialogKind native_kind(ui::PathPickerMode mode);
     static std::string suggested_name(ui::PathPickerMode mode, const Buffer* b);
-    void show_file_dialog(ui::PathPickerMode mode);
+    void show_file_dialog(ui::PathPickerMode mode, const Buffer* target = nullptr,
+                          std::function<void()> saving_started = {});
     void show_builtin_dialog(ui::PathPickerMode mode, const std::filesystem::path& start,
-                             const std::string& suggested, std::uint64_t buffer_id);
+                             const std::string& suggested, std::uint64_t buffer_id,
+                             std::function<void()> saving_started = {});
     void on_file_dialog(const platform::FileDialogEvent& r);
     void dialog_result(ui::PathPickerMode mode, std::uint64_t buffer_id,
-                       const std::vector<std::filesystem::path>& paths);
+                       const std::vector<std::filesystem::path>& paths,
+                       const std::function<void()>& saving_started = {});
     void load_menu();
     void refresh_menu_bar();
     void open_settings(std::string_view category = {});
@@ -486,7 +482,7 @@ private:
     bool saving_path(const std::filesystem::path& path) const;
     bool defer_saves(const std::vector<Buffer*>& buffers, std::string key,
                      std::function<void()> action, bool cancel = false);
-    void request_quit();
+    void request_quit(bool discard = false);
     void remember_last_session();
 
     // ================================================================ сессия
@@ -498,7 +494,7 @@ private:
     void switch_session(const std::optional<std::filesystem::path>& folder);
     void save_before_leaving();
     void touch_session();
-    Session capture_session() const;
+    Session capture_session(bool keep_unsaved = true) const;
     void restore_session();
     void poll_session_restore();
     void apply_session_restore(RestoredSession restored, bool merge);
@@ -661,14 +657,11 @@ private:
     void close_popups();
     void register_completion_commands();
 
-    struct Confirm {
-        std::string what;  // что подтверждается: "quit", "close_all", "close:<id буфера>"
-        Clock::time_point at;
-    };
     struct PendingDialog {
         std::uint64_t id;
         ui::PathPickerMode mode;
         std::uint64_t buffer_id;  // «Сохранить как»: какой буфер
+        std::function<void()> saving_started;
     };
     // Когда перестраивать строки дерева.
     struct SidebarKey {
@@ -684,11 +677,13 @@ private:
     render::Renderer* renderer_;
     render::GlyphCache glyphs_;
     render::FontSet fonts_;
+    std::optional<render::FontSet> interface_fonts_;
     config::Settings* settings_;
     Connection settings_changed_;
     std::optional<std::filesystem::file_time_type> settings_mtime_;
     std::optional<std::filesystem::file_time_type> project_settings_mtime_;
     ui::FontMeasurer measurer_;
+    ui::FontMeasurer interface_measurer_;
     PlatformClipboard clipboard_;
     GuiOptions options_;
     ui::EditorTheme theme_;
@@ -716,6 +711,13 @@ private:
         std::shared_ptr<FileReader::Ticket> ticket;
     };
     std::unique_ptr<FileReader> file_reader_;
+    struct DiskComparison {
+        std::uint64_t id;
+        std::filesystem::path path;
+        std::uint64_t version;
+        std::shared_ptr<FileReader::Ticket> ticket;
+    };
+    std::optional<DiskComparison> disk_comparison_;
     std::vector<OpeningFile> opening_;
     std::unordered_map<std::uint64_t, ReadingBuffer> reloading_;
     std::optional<std::filesystem::path> initial_active_path_;
@@ -874,7 +876,7 @@ private:
     MainLayout* layout_ = nullptr;
     ui::SplitLayout* split_ = nullptr;
     ui::EditorGroup* group_ = nullptr;  // активная группа: новые файлы открываются в ней
-    std::vector<std::string> empty_hint_;
+    std::vector<ui::EditorGroup::StartAction> start_actions_;
     std::unordered_map<const ui::EditorWidget*, Buffer*> buffer_of_;  // вид (вкладка) → буфер
     std::unique_ptr<ui::QuickPanel> quick_;                           // оверлеи
     std::unique_ptr<ui::SettingsDialog> settings_dialog_;
@@ -1037,7 +1039,6 @@ private:
     };
     std::optional<PendingTabDrop> pending_tab_drop_;
 
-    std::optional<Confirm> confirm_;
     bool quit_ = false;
     std::string title_;
     std::string status_;

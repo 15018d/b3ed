@@ -4,9 +4,11 @@
 #include "ui/widget.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <ranges>
 #include <utility>
 
+#include "ui/status_bar.hpp"
 namespace b3ed::ui {
 
 // ------------------------------------------------------------------- Widget
@@ -282,7 +284,30 @@ void WidgetHost::paint(PaintContext& ctx) {
     root_->paint(ctx);
     for (Widget* p : popups_)
         if (p->visible()) p->paint(ctx);
-    if (overlay_ && overlay_->visible()) overlay_->paint(ctx);
+    if (overlay_ && overlay_->visible()) {
+        overlay_->paint(ctx);
+        return;
+    }
+    if (!pointer_ || !hovered_ || captured_ || !popups_.empty()) return;
+    const auto tip = hovered_->tooltip();
+    if (tip.empty() || root_->hit_test(pointer_->x, pointer_->y) != hovered_) return;
+    const auto area = root_->bounds();
+    const auto& metrics = ctx.measurer.font().metrics();
+    const float pad = std::round(metrics.line_height * 0.4F);
+    const float max_width = area.w - (4 * pad);
+    if (max_width < metrics.cell_width) return;
+    const auto label = fit_text(ctx.measurer, std::string(tip), max_width);
+    const float width = std::min(area.w, std::ceil(ctx.measurer.layout(label).width) + (2 * pad));
+    const float height = std::round(metrics.line_height + pad);
+    if (height > area.h) return;
+    const float x = std::clamp(pointer_->x, area.x, area.right() - width);
+    const float y = std::min(hovered_->bounds().bottom() + 4, area.bottom() - height);
+    const float baseline = y + std::round(((height - metrics.ascent - metrics.descent) / 2) + metrics.ascent);
+    ctx.renderer.fill_rect({x, y, width, height}, ctx.theme.tab_separator);
+    ctx.renderer.fill_rect({x + 1, y + 1, width - 2, height - 2}, ctx.theme.panel_background);
+    ctx.renderer.push_clip({x, y, width, height});
+    ctx.measurer.draw_text(ctx.glyphs, label, x + pad, baseline, ctx.theme.tab_active_text);
+    ctx.renderer.pop_clip();
 }
 
 std::uint64_t WidgetHost::revision() const {

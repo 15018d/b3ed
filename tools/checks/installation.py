@@ -19,7 +19,8 @@ COMMON_LICENSES = {"LICENSE", "THIRD-PARTY-NOTICES.txt", "PCRE2.txt", "tree-sitt
 COMMON_LICENSES.update(f"tree-sitter-{name}.txt" for name in
                        ("c", "cpp", "python", "json", "bash", "go", "make", "java", "markdown", "xml"))
 GUI_LICENSES = {"SDL3.txt", "SDL3-CREDITS.md", "SDL3-yuv2rgb.txt", "FreeType.txt", "FreeType-FTL.txt",
-                "FreeType-BDF.txt", "FreeType-PCF.txt", "HarfBuzz.txt", "HarfBuzz-Microsoft.txt", "Font-Awesome.txt"}
+                "FreeType-BDF.txt", "FreeType-PCF.txt", "HarfBuzz.txt", "HarfBuzz-Microsoft.txt", "Font-Awesome.txt",
+                "theme-dracula.txt", "theme-catppuccin.txt", "theme-nord.txt", "theme-one-dark.txt"}
 
 
 def cache_values(build):

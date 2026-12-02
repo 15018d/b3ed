@@ -24,7 +24,7 @@ constexpr float kDragThresholdCells = 0.6F;  // дальше — перетас�
 
 }  // namespace
 
-float TabBar::preferred_height() const { return std::round(measurer_->line_height() * 1.9F); }
+float TabBar::preferred_height() const { return std::round(measurer_->line_height() * 1.7F); }
 
 float TabBar::close_size() const { return std::round(measurer_->line_height() * 1.0F); }
 
@@ -33,6 +33,8 @@ void TabBar::set_tabs(std::vector<TabInfo> tabs, std::size_t active) {
     // Состав списка изменился: сохранённый индекс больше не определяет ту же вкладку.
     if (tabs.size() != tabs_.size()) cancel_drag();
     const bool active_changed = active != active_ || tabs.size() != tabs_.size();
+    if (active_changed || (hover_ && *hover_ < tabs.size() && tabs[*hover_].path != tabs_[*hover_].path))
+        on_hover_leave();
     tabs_ = std::move(tabs);
     active_ = tabs_.empty() ? 0 : std::min(active, tabs_.size() - 1);
     if (hover_ && *hover_ >= tabs_.size()) hover_.reset();
@@ -104,6 +106,9 @@ bool TabBar::over_close_button(std::size_t tab, float x, float y) const {
 
 bool TabBar::on_mouse_down(const platform::MouseButtonEvent& e) {
     const auto tab = tab_at(e.x, e.y);
+    tip_due_.reset();
+    tip_visible_ = false;
+    request_redraw();
     if (!tab) {
         if (e.button == platform::MouseButton::Left && e.clicks == 2 && on_new) on_new();
         return true;
@@ -164,6 +169,7 @@ render::Rect TabBar::insertion_marker(std::size_t index) const {
 bool TabBar::on_wheel(const platform::WheelEvent& e) {
     const float overflow = content_width() - bounds().w;
     if (overflow <= 0) return true;
+    on_hover_leave();
     const float step = measurer_->cell_width() * 6;
     scroll_ = std::clamp(scroll_ - ((e.dy + e.dx) * step), 0.0F, overflow);
     request_redraw();
@@ -176,6 +182,10 @@ void TabBar::on_hover(const platform::MouseMoveEvent& e) {
     if (tab == hover_ && close == hover_close_) return;
     hover_ = tab;
     hover_close_ = close;
+    tip_visible_ = false;
+    tip_due_.reset();
+    if (hover_ && !hover_close_ && !tabs_[*hover_].path.empty())
+        tip_due_ = Clock::now() + std::chrono::milliseconds(500);
     request_redraw();
 }
 
@@ -183,7 +193,20 @@ void TabBar::on_hover_leave() {
     if (!hover_) return;
     hover_.reset();
     hover_close_ = false;
+    tip_due_.reset();
+    tip_visible_ = false;
     request_redraw();
+}
+
+void TabBar::tick(Clock::time_point now) {
+    if (!tip_due_ || now < *tip_due_) return;
+    tip_due_.reset();
+    tip_visible_ = true;
+    request_redraw();
+}
+
+std::string_view TabBar::tooltip() const {
+    return tip_visible_ && hover_ ? std::string_view(tabs_[*hover_].path) : std::string_view{};
 }
 
 void TabBar::paint(PaintContext& ctx) {
@@ -208,14 +231,17 @@ void TabBar::paint(PaintContext& ctx) {
         } else if (hovered) {
             ctx.renderer.fill_rect(r, th.tab_hover_background);
         }
-        ctx.renderer.fill_rect({r.right() - line, r.y + std::round(r.h * 0.25F), line, std::round(r.h * 0.5F)},
+        ctx.renderer.fill_rect({r.right() - line, r.y + std::round(r.h / 3), line, std::round(r.h / 3)},
                                th.tab_separator);
 
         // Заголовок (+ уточнение), обрезанный до места перед кнопкой закрытия.
         const render::Rect close = close_rect(i);
         const float text_x = r.x + std::round(m.cell_width * kPadLeft);
         const float avail = close.x - (m.cell_width * kGap) - text_x;
-        const std::string title = fit_text(*measurer_, t.title, avail);
+        const float detail_width = t.detail.empty()
+                                       ? 0
+                                       : std::min(measurer_->layout(t.detail).width + m.cell_width, avail * 0.44F);
+        const std::string title = fit_text(*measurer_, t.title, avail - detail_width);
         const auto& color = active ? th.tab_active_text : th.tab_text;
         measurer_->draw_text(ctx.glyphs, title, text_x, baseline, color);
         if (!t.detail.empty()) {
@@ -223,7 +249,7 @@ void TabBar::paint(PaintContext& ctx) {
             const float detail_avail = avail - title_w - m.cell_width;
             if (detail_avail >= m.cell_width * 0.5F)
                 measurer_->draw_text(ctx.glyphs, fit_text(*measurer_, t.detail, detail_avail), text_x + title_w + m.cell_width,
-                                     baseline, th.dim_text);
+                                     baseline, th.status_text);
         }
 
         // Кнопка: × — у активной и под мышью; ● — изменённый файл (× поверх при наведении).

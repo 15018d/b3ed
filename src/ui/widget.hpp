@@ -94,6 +94,7 @@ public:
     // Наведение (кнопки не нажаты): движение над виджетом и уход с него.
     virtual void on_hover(const platform::MouseMoveEvent& /*e*/) {}
     virtual void on_hover_leave() {}
+    virtual std::string_view tooltip() const { return {}; }
     virtual bool on_wheel(const platform::WheelEvent& /*e*/) { return false; }
     virtual bool on_text(std::string_view /*text*/) { return false; }
     virtual bool on_text_editing(const platform::TextEditingEvent& /*e*/) { return false; }

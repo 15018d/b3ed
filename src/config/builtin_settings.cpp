@@ -24,7 +24,7 @@ const SettingsSchema& builtin_schema() {
                .per_language = true, .notify_layers = true,
         });
         s.add({.key = "color_theme", .title = "Color theme", .category = "appearance", .default_value = "dark",
-               .description = "Color theme: dark, light, plugin:<id>/<theme>, or a JSON path relative to your settings directory.\n"
+               .description = "Color theme: select a built-in theme ID, plugin:<id>/<theme>, or a JSON path relative to your settings directory.\n"
                               "Custom themes in themes/*.json appear in Settings > Color Theme. User settings only.",
                .user_only = true});
         s.add({.key = "icon_theme", .title = "File icon theme", .category = "appearance", .default_value = "builtin",
@@ -38,12 +38,20 @@ const SettingsSchema& builtin_schema() {
         // ---- шрифт и отображение
         s.add({.key = "font_face", .title = "Font family", .category = "appearance",
                .default_value = "monospace",
-               .description = "Font family[:bold|italic] or a path to a font file."});
+               .description = "Editor and terminal font family[:bold|italic] or path to a font file."});
         s.add({.key = "font_size", .title = "Font size", .category = "appearance",
                .default_value = 15.0,
                .description = "Font size in logical pixels (multiplied by the display scale).",
                .min = 4,
                .max = 200});
+        s.add({.key = "ui_font_face", .title = "Interface font family", .category = "appearance",
+               .default_value = "sans-serif",
+               .description = "Font for menus, tabs, side bar and settings. Use editor to share the editor font.",
+               .user_only = true});
+        s.add({.key = "show_render_time", .title = "Show frame render time", .category = "appearance",
+               .default_value = false,
+               .description = "Show the most recent frame rendering time in the status bar.",
+               .user_only = true});
         s.add({.key = "text_contrast", .title = "Text contrast", .category = "appearance",
                .default_value = 0.35,
                .description = "Thicken light text on dark backgrounds: 0 = linear coverage.",

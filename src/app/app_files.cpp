@@ -152,8 +152,9 @@ std::string EditorApp::suggested_name(ui::PathPickerMode mode, const Buffer* b) 
     return "untitled.txt";
 }
 
-void EditorApp::show_file_dialog(ui::PathPickerMode mode) {
-    const Buffer* b = active_buffer();
+void EditorApp::show_file_dialog(ui::PathPickerMode mode, const Buffer* target,
+                                 std::function<void()> saving_started) {
+    const Buffer* b = target ? target : active_buffer();
     const std::string suggested = suggested_name(mode, b);
     const std::filesystem::path start = dialog_start_dir();
     if (settings_->get_string("file_dialogs") == "native" && !native_dialogs_failed_) {
@@ -163,23 +164,24 @@ void EditorApp::show_file_dialog(ui::PathPickerMode mode) {
         request.default_location =
             fs::to_utf8(suggested.empty() ? start : start / fs::from_utf8(suggested));
         request.allow_many = mode == ui::PathPickerMode::kOpenFile;
-        pending_dialog_ = PendingDialog{request.id, mode, b ? b->id() : 0};
+        pending_dialog_ = PendingDialog{request.id, mode, b ? b->id() : 0, std::move(saving_started)};
         platform_->show_file_dialog(*window_, request);
         return;
     }
-    show_builtin_dialog(mode, start, suggested, b ? b->id() : 0);
+    show_builtin_dialog(mode, start, suggested, b ? b->id() : 0, std::move(saving_started));
 }
 
 void EditorApp::show_builtin_dialog(ui::PathPickerMode mode, const std::filesystem::path& start,
-                                    const std::string& suggested, std::uint64_t buffer_id) {
+                                    const std::string& suggested, std::uint64_t buffer_id,
+                                    std::function<void()> saving_started) {
     show_quick_panel(ui::make_path_picker(
         {.mode = mode,
          .start_dir = start,
          .suggested_name = suggested,
          .filter = file_filter_from_settings(*settings_)},
-        [this, mode, buffer_id](std::filesystem::path path) {
-            defer([this, mode, buffer_id, path = std::move(path)] {
-                dialog_result(mode, buffer_id, {path});
+        [this, mode, buffer_id, saving_started = std::move(saving_started)](std::filesystem::path path) {
+            defer([this, mode, buffer_id, path = std::move(path), saving_started] {
+                dialog_result(mode, buffer_id, {path}, saving_started);
             });
         },
         [this](const std::string& text) { quick_->set_query(text); }));
@@ -194,17 +196,18 @@ void EditorApp::on_file_dialog(const platform::FileDialogEvent& r) {
         B3ED_INFO("native file dialog unavailable ({}), using the built-in one", r.error);
         native_dialogs_failed_ = true;
         show_builtin_dialog(d.mode, dialog_start_dir(),
-                            suggested_name(d.mode, workspace_.find(d.buffer_id)), d.buffer_id);
+                            suggested_name(d.mode, workspace_.find(d.buffer_id)), d.buffer_id, d.saving_started);
         return;
     }
     std::vector<std::filesystem::path> paths;
     paths.reserve(r.paths.size());
     for (const std::string& p : r.paths) paths.push_back(fs::from_utf8(p));
-    if (!paths.empty()) dialog_result(d.mode, d.buffer_id, paths);
+    if (!paths.empty()) dialog_result(d.mode, d.buffer_id, paths, d.saving_started);
 }
 
 void EditorApp::dialog_result(ui::PathPickerMode mode, std::uint64_t buffer_id,
-                              const std::vector<std::filesystem::path>& paths) {
+                              const std::vector<std::filesystem::path>& paths,
+                              const std::function<void()>& saving_started) {
     switch (mode) {
         case ui::PathPickerMode::kOpenFile:
             for (const auto& p : paths) open_file(p);
@@ -223,7 +226,7 @@ void EditorApp::dialog_result(ui::PathPickerMode mode, std::uint64_t buffer_id,
                            true);
                 return;
             }
-            (void)request_save(*b, paths.front(), true, false);
+            if (request_save(*b, paths.front(), true, false) && saving_started) saving_started();
             break;
         }
     }

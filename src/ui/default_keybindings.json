@@ -80,6 +80,9 @@
 
     // ---- application
     { "keys": ["ctrl+s"], "command": "app.save", "context": [{ "key": "terminal_has_focus", "operand": false }] },
+    { "keys": ["tab"], "command": "welcome.next", "context": [{ "key": "welcome_has_focus" }] },
+    { "keys": ["shift+tab"], "command": "welcome.previous", "context": [{ "key": "welcome_has_focus" }] },
+    { "keys": ["enter"], "command": "welcome.activate", "context": [{ "key": "welcome_has_focus" }] },
     { "keys": ["ctrl+n"], "command": "app.new_file", "context": [{ "key": "terminal_has_focus", "operand": false }] },
     { "keys": ["ctrl+f4"], "command": "app.close_file", "context": [{ "key": "terminal_has_focus", "operand": false }] },
     { "keys": ["ctrl+w"], "command": "app.close_file", "context": [{ "key": "terminal_has_focus", "operand": false }] },
@@ -224,6 +227,8 @@
     { "keys": ["enter"], "command": "overlay.accept", "context": [{ "key": "overlay_visible" }] },
     { "keys": ["tab"], "command": "overlay.complete", "context": [{ "key": "overlay_visible" }] },
     { "keys": ["escape"], "command": "overlay.cancel", "context": [{ "key": "overlay_visible" }] },
+    { "keys": ["tab"], "command": "overlay.select_next", "context": [{ "key": "overlay_name", "operand": "confirm_unsaved" }] },
+    { "keys": ["shift+tab"], "command": "overlay.select_previous", "context": [{ "key": "overlay_name", "operand": "confirm_unsaved" }] },
     { "keys": ["right"], "command": "menu.next", "context": [{ "key": "overlay_name", "operand": "menu" }] },
     { "keys": ["left"], "command": "menu.previous", "context": [{ "key": "overlay_name", "operand": "menu" }] },
 

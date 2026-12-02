@@ -15,6 +15,7 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
       fonts_(std::move(fonts)),
       settings_(&settings),
       measurer_(fonts_, static_cast<int>(settings.get_int("tab_size"))),
+      interface_measurer_(fonts_),
       clipboard_(platform),
       options_(std::move(options)),
       themes_(&themes),
@@ -23,6 +24,7 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
     theme_ = ui::builtin_color_theme(settings_->get_string("color_theme")).colors;
     icon_theme_ = ui::builtin_icon_theme();
     icon_theme_.enabled = settings_->get_string("icon_theme") != "none";
+    reload_interface_font();
     build_widgets();
     plugin_decorations_.on_changed = [this](std::uint64_t buffer) { refresh_plugin_decorations(buffer); };
     // Фоновые потоки будят цикл событий через Platform::wake (потокобезопасно).
@@ -86,8 +88,6 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
             pending.guard.source_version = buffer->document().version();
     }
     initial_files_pending_ = !opening_.empty() || session_restorer_;
-    if (workspace_.buffers().empty() && !project_ && !initial_files_pending_)
-        open_view(workspace_.new_untitled(kWelcome));
     if (ui::EditorWidget* e = group_->active())
         e->controller().scroll_to(0, options_.scroll_lines * measurer_.line_height());
     reload_plugins();
@@ -189,7 +189,8 @@ void EditorApp::handle(const platform::Event& ev) {
 void EditorApp::on_window_focus(bool gained) {
     if (gained) {
         // Фокус возвращается туда, где был; конфиг и файлы могли поправить снаружи.
-        host_->set_focus(focus_before_blur_ ? focus_before_blur_ : group_->active());
+        if (overlay_name() != "confirm_unsaved")
+            host_->set_focus(focus_before_blur_ ? focus_before_blur_ : group_->active());
         focus_before_blur_ = nullptr;
         reload_config(false);
         if (settings_dialog_->visible()) settings_dialog_->refresh();
@@ -224,6 +225,9 @@ void EditorApp::on_key(const platform::KeyEvent& k) {
             break;
         case ui::Keymap::Match::Kind::kCommand:
             if (!pending.empty()) status_.clear();
+            if (overlay_name() == "confirm_unsaved" &&
+                !std::string_view(m.binding->command).starts_with("overlay."))
+                break;
             if (settings_dialog_->visible()) {
                 const std::string_view command = m.binding->command;
                 // Модальное окно не передаёт глобальные действия документу под ним.
@@ -253,6 +257,7 @@ void EditorApp::on_key(const platform::KeyEvent& k) {
 // --exec: "имя", "имя {json-аргументы}" или "type:текст" (набор текста в элемент с фокусом).
 void EditorApp::run_exec(std::string_view spec) {
     if (spec.starts_with("type:")) {
+        if (!host_->focus() && group_->empty()) new_file();
         host_->text(spec.substr(5));
         return;
     }
@@ -275,6 +280,7 @@ void EditorApp::after_events() {
     poll_session_restore();
     poll_saves();
     poll_reads();
+    poll_disk_comparison();
     process_file_changes();
     run_plugin_form_action();
     // Пока Ctrl+P открыта, изменения папки и правил сразу обновляют её результаты.
@@ -339,6 +345,12 @@ void EditorApp::after_events() {
     for (ui::EditorGroup* g : split_->groups()) {
         g->refresh_tabs();
         g->tab_bar().set_focused_group(g == group_);
+        const auto* buffer = buffer_of(g->active());
+        using Notice = ui::EditorGroup::DiskNotice;
+        auto notice = Notice::None;
+        if (buffer && buffer->disk_missing()) notice = Notice::Deleted;
+        else if (buffer && buffer->auto_save().conflict()) notice = Notice::Changed;
+        g->set_disk_notice(notice);
     }
     update_sidebar();
     update_watches();
@@ -367,7 +379,7 @@ void EditorApp::after_events() {
     }
 }
 
-// ---- таймеры: виджеты (мигание, автопрокрутка), автосохранение, подтверждения
+// ---- таймеры: виджеты, автосохранение, сессия и сообщения
 std::optional<std::chrono::milliseconds> EditorApp::next_timeout() const {
     std::optional<Clock::time_point> at = host_->next_tick();
     const auto earliest = [&](std::optional<Clock::time_point> t) {
@@ -376,9 +388,8 @@ std::optional<std::chrono::milliseconds> EditorApp::next_timeout() const {
     earliest(workspace_.next_auto_save());
     if (!session_restorer_) earliest(session_due_);
     earliest(git_diff_due_);
-    if (!status_.empty() && !confirm_) earliest(status_time_ + (status_error_ ? kErrorStatusTtl : kStatusTtl));
+    if (!status_.empty()) earliest(status_time_ + (status_error_ ? kErrorStatusTtl : kStatusTtl));
     earliest(git_blame_due_);
-    if (confirm_) earliest(confirm_->at + kConfirmWindow);
     if (!at) return std::nullopt;  // спим до события
     const auto now = Clock::now();
     if (*at <= now) return 0ms;
@@ -394,12 +405,7 @@ void EditorApp::on_timers() {
         session_due_.reset();
         session_->submit(capture_session());
     }
-    if (confirm_ && now - confirm_->at > kConfirmWindow) {
-        confirm_.reset();
-        status_.clear();
-        force_redraw_ = true;
-    }
-    if (!status_.empty() && !confirm_ && now - status_time_ >= (status_error_ ? kErrorStatusTtl : kStatusTtl)) {
+    if (!status_.empty() && now - status_time_ >= (status_error_ ? kErrorStatusTtl : kStatusTtl)) {
         status_.clear();
         force_redraw_ = true;
     }
@@ -409,12 +415,13 @@ bool EditorApp::needs_redraw() const {
     return force_redraw_ || host_->revision() != drawn_revision_;
 }
 
-void EditorApp::request_quit() {
-    if (wait_for_session_restore([this] { request_quit(); })) return;
+void EditorApp::request_quit(bool discard) {
+    if (overlay_name() == "confirm_unsaved") return;
+    if (wait_for_session_restore([this, discard] { request_quit(discard); })) return;
     cancel_reads();
     std::vector<Buffer*> all;
     for (const auto& b : workspace_.buffers()) all.push_back(b.get());
-    if (session_ && settings_->get_bool("hot_exit")) {
+    if (!discard && session_ && settings_->get_bool("hot_exit")) {
         // Hot exit: несохранённое уходит в сессию, спрашивать не о чем. Автосохранение —
         // как обычно при выходе (файл на диске совпадёт с тем, что видел пользователь).
         save_before_leaving();
@@ -428,11 +435,11 @@ void EditorApp::request_quit() {
         // Не записали — правки не теряем молча: обычный вопрос о несохранённом.
         report_problem(std::format("Cannot save the session: {}", st.error().message));
     }
-    const bool discard = may_discard(all, "quit", "app.quit");
+    const bool can_quit = discard || may_discard(all, [this](bool force) { request_quit(force); }, true);
     if (defer_saves(all, "quit", [this] { request_quit(); })) return;
-    if (!discard) return;
+    if (!can_quit) return;
     if (session_) {
-        if (const Status st = session_->save_now(capture_session()); !st)
+        if (const Status st = session_->save_now(capture_session(!discard)); !st)
             B3ED_WARN("session not saved: {}", st.error().message);
         remember_last_session();
     }
@@ -462,7 +469,7 @@ void EditorApp::update_status_bar() {
     }
     const bool error = editor_error || (status_.empty() ? diag_error : status_error_);
     if (!view) {
-        layout_->status_bar().set("", message, "", error);
+        layout_->status_bar().set("", message, {}, error);
         return;
     }
     ui::EditorController& c = view->controller();
@@ -485,9 +492,8 @@ void EditorApp::update_status_bar() {
             p.length() <= (std::size_t{1} << 20)
                 ? std::format("   ({} selected)", utf8::length(text.substr(p.start(), p.length())))
                 : std::format("   ({} bytes selected)", p.length());
-    std::string auto_save;
-    if (const Buffer* b = buffer_of(view); b && b->auto_save().enabled())
-        auto_save = b->auto_save().conflict() ? "Auto Save: paused   " : "Auto Save   ";
+    std::vector<ui::StatusBar::Field> fields;
+    const auto* buffer = buffer_of(view);
     std::string language = "Plain Text";
     if (const Buffer* b = buffer_of(view)) {
         if (const auto it = highlighters_.find(b->id()); it != highlighters_.end())
@@ -501,13 +507,19 @@ void EditorApp::update_status_bar() {
         for (std::size_t n = 0; n < kMaxBlame - 1; ++n) cut += utf8::decode(blame, cut).len;
         blame = blame.substr(0, cut) + "…";
     }
-    if (!blame.empty()) blame += "   ";
-    if (const std::string counts = lsp_status_counts(); !counts.empty()) blame = counts + "   " + blame;
-    std::string right = std::format(
-        "{}{}{}{} {}   {}{}   {}   {}   {:.1f} ms", blame, auto_save, c.word_wrap_active() ? "Wrap   " : "",
-        indent.use_tabs ? "Tabs:" : "Spaces:", indent.width, to_string(doc.encoding()),
-        doc.has_bom() ? " BOM" : "", to_string(doc.line_ending()), language, frame_ms_);
-    layout_->status_bar().set(std::move(left), message, std::move(right), error);
+    if (const auto counts = lsp_status_counts(); !counts.empty()) fields.push_back({counts});
+    if (!blame.empty()) fields.push_back({std::move(blame)});
+    if (buffer && buffer->auto_save().enabled())
+        fields.push_back({buffer->auto_save().conflict() ? "Auto Save paused" : "Auto Save"});
+    if (c.word_wrap_active()) fields.push_back({"Wrap"});
+    fields.push_back({std::format("{} {}", indent.use_tabs ? "Tabs" : "Spaces", indent.width)});
+    if (settings_->get_bool("show_render_time")) fields.push_back({std::format("{:.1f} ms", frame_ms_)});
+    fields.push_back({std::format("{}{}", to_string(doc.encoding()), doc.has_bom() ? " BOM" : "")});
+    using StatusAction = ui::StatusBar::Action;
+    fields.push_back({std::string(to_string(doc.line_ending())),
+                      buffer && !doc.read_only() ? StatusAction::kLineEnding : StatusAction::kNone});
+    fields.push_back({std::move(language), buffer ? StatusAction::kSyntax : StatusAction::kNone});
+    layout_->status_bar().set(std::move(left), std::move(message), std::move(fields), error);
 }
 
 void EditorApp::draw() {
@@ -516,7 +528,7 @@ void EditorApp::draw() {
     renderer_->begin_frame(window_->pixel_width(), window_->pixel_height(), theme_.background);
     ui::PaintContext ctx{.renderer = *renderer_,
                          .glyphs = glyphs_,
-                         .measurer = measurer_,
+                         .measurer = interface_measurer_,
                          .theme = theme_,
                          .now = t0};
     host_->paint(ctx);

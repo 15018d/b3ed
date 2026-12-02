@@ -23,6 +23,7 @@ struct TabInfo {
     std::string detail = {};  // NOLINT(readability-redundant-member-init): GCC -Wmissing-field-initializers
                               // приглушённое уточнение (каталог одноимённого файла)
     bool modified = false;
+    std::string path = {};
     friend bool operator==(const TabInfo&, const TabInfo&) = default;
 };
 
@@ -65,6 +66,9 @@ public:
     bool on_wheel(const platform::WheelEvent& e) override;
     void on_hover(const platform::MouseMoveEvent& e) override;
     void on_hover_leave() override;
+    std::optional<Clock::time_point> next_tick() const override { return tip_due_; }
+    void tick(Clock::time_point now) override;
+    std::string_view tooltip() const override;
 
 private:
     struct Slot {
@@ -86,6 +90,8 @@ private:
     float scroll_ = 0;
     std::optional<std::size_t> hover_;
     bool hover_close_ = false;
+    std::optional<Clock::time_point> tip_due_;
+    bool tip_visible_ = false;
     struct Drag {
         std::size_t tab = 0;
         float x = 0;  // где нажали

@@ -47,33 +47,54 @@ public:
     // Заголовки вкладок; refresh_tabs() перечитывает их (после правок, сохранений).
     void set_tab_provider(std::function<TabInfo(const EditorWidget&)> provider) { provider_ = std::move(provider); }
     void refresh_tabs();
-    // Подсказка в пустой группе (строки, обычно — сочетания клавиш из кеймапа).
-    void set_empty_hint(std::vector<std::string> lines);
+    struct StartAction {
+        std::string command;
+        std::string title;
+        std::string shortcut;
+        friend bool operator==(const StartAction&, const StartAction&) = default;
+    };
+    void set_start_actions(std::vector<StartAction> actions);
+    void move_start_selection(int direction);
+    void accept_start_action();
+    bool focusable() const override { return empty(); }
+    enum class DiskNotice { None, Changed, Deleted };
+    void set_disk_notice(DiskNotice notice);
 
     std::function<void(EditorWidget&)> on_close_requested;
     std::function<void()> on_new_requested;
-    std::function<void()> on_clicked;  // щелчок по пустой группе — сделать её активной
+    std::function<void()> on_clicked;
+    std::function<void(std::string_view)> on_start_action;
+    std::function<void(EditorWidget&)> on_compare;
     // Перетаскивание вкладки (координаты окна): куда её бросить, решает владелец.
     std::function<void(EditorWidget&, float x, float y)> on_tab_drag;
     std::function<void(EditorWidget&, float x, float y)> on_tab_drop;
 
-    bool on_mouse_down(const platform::MouseButtonEvent& /*e*/) override {
-        if (on_clicked) on_clicked();
-        return false;
-    }
+    bool on_mouse_down(const platform::MouseButtonEvent& e) override;
+    void on_mouse_up(const platform::MouseButtonEvent& e) override;
+    void on_mouse_cancel() override { pressed_.reset(); }
+    void on_hover(const platform::MouseMoveEvent& e) override;
+    void on_hover_leave() override;
 
     void layout() override;
     void paint(PaintContext& ctx) override;
 
 private:
     void show_active();
+    std::optional<std::size_t> action_at(float x, float y) const;
 
     FontMeasurer* measurer_;
     TabBar* tabs_;
     std::vector<EditorWidget*> order_;  // порядок вкладок
     std::vector<EditorWidget*> mru_;    // недавно использованные: активный — первый
     std::function<TabInfo(const EditorWidget&)> provider_;
-    std::vector<std::string> empty_hint_;
+    std::vector<StartAction> start_actions_;
+    std::vector<render::Rect> start_bounds_;
+    DiskNotice disk_notice_ = DiskNotice::None;
+    render::Rect notice_bounds_;
+    render::Rect compare_bounds_;
+    std::optional<std::size_t> pressed_;
+    std::optional<std::size_t> hovered_;
+    std::optional<std::size_t> start_selection_;
 };
 
 }  // namespace b3ed::ui

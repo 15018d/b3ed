@@ -17,6 +17,7 @@ public:
     struct Reply {
         std::unique_ptr<Buffer> buffer;
         std::optional<Buffer::ReloadChange> reload;
+        std::string comparison = {};
     };
     using Read = std::function<Result<Reply>(const std::filesystem::path&,
                                              std::optional<Buffer::ReloadSource>,
@@ -41,7 +42,8 @@ public:
     FileReader(FileReader&&) = delete;
     FileReader& operator=(FileReader&&) = delete;
     std::shared_ptr<Ticket> submit(std::filesystem::path path,
-                                   std::optional<Buffer::ReloadSource> reload = std::nullopt);
+                                   std::optional<Buffer::ReloadSource> reload = std::nullopt,
+                                   std::optional<DocumentSnapshot> comparison = std::nullopt);
     static Result<Reply> read(const std::filesystem::path& path,
                               std::optional<Buffer::ReloadSource> reload,
                               const std::function<bool()>& cancelled);
@@ -51,6 +53,7 @@ private:
         std::filesystem::path path;
         std::optional<Buffer::ReloadSource> reload;
         std::shared_ptr<Ticket> ticket;
+        std::optional<DocumentSnapshot> comparison;
     };
     void run(const std::stop_token& stop);
     std::function<void()> wake_;

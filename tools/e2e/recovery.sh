@@ -126,7 +126,7 @@ setup deleted_close 'keep' "{$BASE,\"hot_exit\":false}"
 start "$FILE"
 rm "$FILE"
 sleep 0.5
-keys ctrl+w ctrl+s
+keys ctrl+w Escape ctrl+s
 check_file keep
 quit
 echo 'ok   recovery_deleted_close_confirmation'
@@ -137,7 +137,7 @@ rm "$FILE"
 sleep 0.5
 keys ctrl+q sleep:0.2
 kill -0 "$LIVE_PID"
-keys ctrl+s
+keys Escape ctrl+s
 check_file keep
 quit
 echo 'ok   recovery_deleted_quit_confirmation'

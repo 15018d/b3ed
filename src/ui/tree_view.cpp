@@ -209,7 +209,17 @@ void TreeView::paint(PaintContext& ctx) {
             ctx.renderer.fill_rect({b.x, top, b.w, rh}, focused() ? th.list_selected : th.sidebar_selected_inactive);
         } else if (hover_ == i) {
             ctx.renderer.fill_rect({b.x, top, b.w, rh}, th.tab_hover_background);
+        } else if (r.current) {
+            render::Color fill = th.tab_accent;
+            fill.a = 0.12F;
+            ctx.renderer.fill_rect({b.x, top, b.w, rh}, fill);
         }
+        if (r.current)
+            ctx.renderer.fill_rect({b.x, top + 2, 2, rh - 4}, th.tab_accent);
+        const float marker_space = r.contains_current ? m.cell_width : 0.0F;
+        if (r.contains_current)
+            ctx.renderer.fill_rect({b.right() - (m.cell_width * 1.5F), top + std::round((rh - 4) / 2), 4, 4},
+                                   th.tab_accent);
         const float x = b.x + std::round(m.cell_width * 0.8F) + (static_cast<float>(r.depth) * indent);
         const float baseline = top + baseline_in_row;
         if (r.expandable)
@@ -228,7 +238,7 @@ void TreeView::paint(PaintContext& ctx) {
             case TreeDecoration::kIgnored: color = th.git_ignored; break;
             case TreeDecoration::kConflict: color = th.git_conflict; break;
         }
-        measurer_->draw_text(ctx.glyphs, fit_text(*measurer_, r.label, b.right() - label_x - m.cell_width), label_x, baseline,
+        measurer_->draw_text(ctx.glyphs, fit_text(*measurer_, r.label, b.right() - label_x - m.cell_width - marker_space), label_x, baseline,
                              color);
     }
     ctx.renderer.pop_clip();

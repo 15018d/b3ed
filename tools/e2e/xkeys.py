@@ -6,6 +6,7 @@
   text:<строка>   набрать текст (Shift нажимается автоматически, где нужен)
   <сочетание>     нажать сочетание: ctrl+s, ctrl+alt+Down, shift+Tab, Return, F5
   sleep:<сек>     пауза
+  move:x,y       переместить указатель относительно окна с фокусом
   drag:x1,y1,x2,y2  протянуть левой кнопкой мыши из (x1, y1) в (x2, y2) — пиксели
                   относительно окна с фокусом ввода (окна редактора)
 
@@ -154,6 +155,10 @@ for step in sys.argv[1:]:
         time.sleep(float(step[6:]))
     elif step.startswith("drag:"):
         drag(*(int(v) for v in step[5:].split(",")))
+    elif step.startswith("move:"):
+        x, y = (int(value) for value in step[5:].split(","))
+        ox, oy = window_origin()
+        move(ox + x, oy + y)
     elif step.startswith("text:"):
         for c in step[5:]:
             type_char(c)

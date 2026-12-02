@@ -183,6 +183,38 @@ void EditorApp::open_set_syntax() {
     show_quick_panel(std::move(spec));
 }
 
+void EditorApp::open_set_line_ending() {
+    const auto* buffer = active_buffer();
+    if (!buffer || buffer->document().read_only()) return;
+    constexpr std::array formats{LineEnding::LF, LineEnding::CRLF, LineEnding::CR};
+    ui::QuickPanelSpec spec;
+    spec.name = "set_line_ending";
+    spec.placeholder = "Line ending for this file";
+    spec.items = [formats, active = buffer->document().line_ending()](std::string_view query) {
+        std::vector<ui::QuickItem> items;
+        for (const auto format : formats) {
+            const std::string name(to_string(format));
+            items.push_back({.id = name, .label = name, .hint = format == active ? "current" : ""});
+        }
+        ui::fuzzy_filter(items, query);
+        return items;
+    };
+    spec.on_accept = [this, formats, id = buffer->id()](const ui::QuickItem* item, std::string_view) {
+        auto* target = workspace_.find(id);
+        if (item && target && !target->document().read_only()) {
+            for (const auto format : formats) {
+                if (to_string(format) != item->id || target->document().line_ending() == format) continue;
+                target->document().set_line_ending(format);
+                target->auto_save().on_edit(Clock::now());
+                touch_session();
+                break;
+            }
+        }
+        return ui::QuickAccept::kClose;
+    };
+    show_quick_panel(std::move(spec));
+}
+
 float EditorApp::font_px() const {
     const auto base = static_cast<float>(settings_->get_number("font_size"));
     return std::max(4.0F, base + zoom_) * window_->display_scale();
@@ -198,6 +230,11 @@ void EditorApp::apply_settings(const std::vector<std::string>& keys) {
     if (changed("font_face") || changed("font_size")) {
         reload_font();
         layout();
+    } else if (changed("ui_font_face")) {
+        reload_interface_font();
+        layout();
+        if (quick_->is_open()) quick_->refresh();
+        if (settings_dialog_->visible()) settings_dialog_->refresh();
     }
     if (changed("terminal_height")) layout_->set_terminal_height(static_cast<float>(settings_->get_number("terminal_height")) * window_->display_scale());
     if (changed("caret_blink")) layout_->terminal().set_caret_blink(settings_->get_bool("caret_blink"));
@@ -302,16 +339,15 @@ void EditorApp::load_keymap() {
     if (!diags.empty())
         report_problem(diags.front() +
                        (diags.size() > 1 ? std::format(" (+{} more)", diags.size() - 1) : ""));
-    // Подсказка пустого окна — с актуальными сочетаниями.
-    std::vector<std::string> hint;
+    start_actions_.clear();
     for (const std::string_view cmd :
          {"app.new_file", "app.open_file", "app.open_folder", "app.command_palette"}) {
-        const commands::CommandInfo* info = registry_.find(cmd);
-        if (const auto keys = keymap_.shortcut_for(cmd, {}, &contexts_); info && keys)
-            hint.push_back(std::format("{}   {}", info->title, ui::display_keys(*keys)));
+        if (const auto* info = registry_.find(cmd)) {
+            const auto keys = keymap_.shortcut_for(cmd, {}, &contexts_);
+            start_actions_.push_back({std::string(cmd), info->title, keys ? ui::display_keys(*keys) : ""});
+        }
     }
-    empty_hint_ = std::move(hint);
-    for (ui::EditorGroup* g : split_->groups()) g->set_empty_hint(empty_hint_);
+    for (ui::EditorGroup* g : split_->groups()) g->set_start_actions(start_actions_);
     sidebar_key_ = {};  // подсказка дерева тоже показывает сочетание
 }
 

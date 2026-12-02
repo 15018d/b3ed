@@ -40,6 +40,12 @@ Windows использует системные DirectWrite, Schannel и CNG в�
 [GCC runtime exception](GCC-RUNTIME-LICENSE.txt), [MinGW-w64](MINGW-RUNTIME-LICENSE.txt),
 [winpthreads](WINPTHREADS-LICENSE.txt). Они устанавливаются только на Windows.
 
+Встроенные темы b3ed используют палитры [Dracula](https://github.com/dracula/dracula-theme),
+[One Dark](https://github.com/atom/one-dark-syntax), [Nord](https://www.nordtheme.com/docs/colors-and-palettes)
+и [Catppuccin](https://github.com/catppuccin/palette). Цвета сопоставлены ролям
+редактора, интерфейса и терминала b3ed. Тексты лицензий MIT хранятся в
+[каталоге тем](../src/ui/themes/licenses) и устанавливаются вместе с GUI.
+
 `cmake --install` устанавливает тексты лицензий, уведомления и общий указатель
 `THIRD-PARTY-NOTICES.txt` в `share/licenses/b3ed` (с учётом `CMAKE_INSTALL_DATADIR`).
 Они входят в компонент `Runtime` вместе с бинарником; собственные SDK и библиотеки

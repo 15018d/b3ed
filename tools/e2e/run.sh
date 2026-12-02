@@ -157,7 +157,7 @@ live autosave_toggle '' ctrl+shift+p 'text:toggle auto save' sleep:0.2 Return te
 # его не перезаписывает (без правок файл просто перечитывается: см. external_reload).
 live autosave_conflict '{ "auto_save": "after_delay", "auto_save_delay": 1500 }' text:a &&
     { printf 'external' > "$LIVE_FILE"; sleep 2.5; } &&
-    expect_file autosave_conflict 'external' && finish autosave_conflict ctrl+q ctrl+q
+    expect_file autosave_conflict 'external' && finish autosave_conflict ctrl+q
 
 # on_focus_change: открыли палитру — редактор потерял фокус — сохранено.
 live autosave_focus '{ "auto_save": "on_focus_change" }' text:z ctrl+shift+p sleep:0.5 &&
@@ -201,8 +201,8 @@ tabs tabs_switch '' 'a.txt b.txt c.txt' text:C ctrl+s ctrl+Prior text:B ctrl+s a
     expect_tab tabs_switch a.txt 'A' && expect_tab tabs_switch b.txt 'B' && expect_tab tabs_switch c.txt 'C' &&
     finish tabs_switch ctrl+q
 
-# Закрытие несохранённой вкладки — только по второму Ctrl+W; затем активна прежняя вкладка.
-tabs tabs_close '' 'c.txt' ctrl+n text:lost ctrl+w ctrl+w text:C ctrl+s sleep:0.3 &&
+# Esc и повторное Ctrl+W сохраняют правки; закрывает только явный выбор Discard Changes.
+tabs tabs_close '' 'c.txt' ctrl+n text:lost ctrl+w Escape ctrl+w ctrl+w Down Down Return text:C ctrl+s sleep:0.3 &&
     expect_tab tabs_close c.txt 'C' && finish tabs_close ctrl+q
 
 # Ctrl+Shift+T возвращает закрытую вкладку.
@@ -444,6 +444,8 @@ tabs tab_drag_reorder '' 'r.txt s.txt t.txt' drag:210,52,5,52 sleep:0.3 ctrl+Tab
     expect_tab tab_drag_reorder t.txt 'T' && expect_tab tab_drag_reorder r.txt - && finish tab_drag_reorder ctrl+q
 
 python3 "$HERE/tab_drag.py" "$B3ED" || failed=1
+python3 "$HERE/editor_chrome.py" "$B3ED" || failed=1
+python3 "$HERE/release_polish.py" "$B3ED" || failed=1
 python3 "$HERE/resize_cursor.py" "$B3ED" || failed=1
 python3 "$HERE/keymap.py" "$B3ED" || failed=1
 python3 "$HERE/wrap_navigation.py" "$B3ED" || failed=1

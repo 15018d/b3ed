@@ -5,6 +5,49 @@
 #include "app/editor_app.hpp"
 
 namespace b3ed::app {
+void EditorApp::compare_with_disk(Buffer* buffer) {
+    if (!buffer || !buffer->path() || buffer->disk_missing()) return;
+    if (disk_comparison_) disk_comparison_->ticket->cancel();
+    disk_comparison_.reset();
+    auto ticket = file_reader_->submit(*buffer->path(), std::nullopt, buffer->document().save_snapshot());
+    if (!ticket) {
+        report_problem("Too many pending file reads");
+        return;
+    }
+    disk_comparison_ = DiskComparison{buffer->id(), *buffer->path(), buffer->document().version(),
+                                      std::move(ticket)};
+    set_status("Reading disk version…", false);
+}
+
+void EditorApp::poll_disk_comparison() {
+    if (!disk_comparison_ || !disk_comparison_->ticket->ready()) return;
+    const auto pending = std::exchange(disk_comparison_, std::nullopt);
+    auto result = pending->ticket->take();
+    const auto* source = active_buffer();
+    if (!source || source->id() != pending->id || source->path() != pending->path || overlay_open()) return;
+    if (source->document().version() != pending->version) {
+        set_status("Document changed during comparison. Run Compare with Disk again.", true);
+        return;
+    }
+    if (!result) return;
+    if (!*result) {
+        report_problem(result->error().message);
+        return;
+    }
+    if (!(*result)->buffer->disk_revision()) {
+        report_problem("The file no longer exists on disk");
+        return;
+    }
+    const auto name = std::format("Compare with Disk — {}", source->name());
+    auto& view = workspace_.new_untitled((*result)->comparison);
+    view.set_scratch(true);
+    view.set_display_name(name);
+    view.document().set_read_only(true);
+    open_view(view);
+    set_status({}, false);
+}
+
+
 // Открыть файл (уже открытый — переключиться на его вкладку).
 void EditorApp::open_file(const std::filesystem::path& path) {
     std::vector<Buffer*> saving_buffers;
@@ -57,7 +100,11 @@ void EditorApp::cancel_reload(std::uint64_t id) {
 }
 
 void EditorApp::cancel_reads() {
-    const bool pending_read = !opening_.empty() || !reloading_.empty();
+    const bool pending_read = !opening_.empty() || !reloading_.empty() || disk_comparison_.has_value();
+    if (disk_comparison_) {
+        disk_comparison_->ticket->cancel();
+        disk_comparison_.reset();
+    }
     for (const auto& pending : opening_)
         if (pending.ticket) pending.ticket->cancel();
     if (!opening_.empty()) initial_files_cancelled_ = initial_files_pending_;
@@ -140,7 +187,6 @@ void EditorApp::finish_initial_files() {
     if (!initial_files_pending_ || !opening_.empty() || session_restorer_) return;
     initial_files_pending_ = false;
     if (initial_files_cancelled_) return;
-    if (workspace_.buffers().empty() && !project_) open_view(workspace_.new_untitled(kWelcome));
     if (initial_active_path_)
         if (const auto* buffer = workspace_.find(*initial_active_path_))
             (void)activate_existing_view(*buffer);

@@ -28,7 +28,8 @@ namespace b3ed::app {
 
 class MainLayout final : public ui::Widget {
 public:
-    MainLayout(ui::FontMeasurer& measurer, render::GlyphCache& glyphs, ui::Clipboard& clipboard);
+    MainLayout(ui::FontMeasurer& measurer, ui::FontMeasurer& ui_measurer,
+               render::GlyphCache& glyphs, ui::Clipboard& clipboard);
 
     ui::MenuBar& menu_bar() noexcept { return *menu_bar_; }
     ui::TreeView& sidebar() noexcept { return *sidebar_; }

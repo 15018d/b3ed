@@ -15,9 +15,25 @@
 namespace b3ed::embedded {
 extern const std::string_view dark_color_theme;
 extern const std::string_view light_color_theme;
+extern const std::string_view dracula_color_theme;
+extern const std::string_view one_dark_color_theme;
+extern const std::string_view nord_color_theme;
+extern const std::string_view catppuccin_mocha_color_theme;
+extern const std::string_view catppuccin_latte_color_theme;
 }
 namespace b3ed::ui {
 namespace {
+struct BuiltinTheme { std::string_view id; const std::string_view* text; };
+constexpr std::array kBuiltinThemes{
+    BuiltinTheme{"dark", &embedded::dark_color_theme},
+    BuiltinTheme{"light", &embedded::light_color_theme},
+    BuiltinTheme{"dracula", &embedded::dracula_color_theme},
+    BuiltinTheme{"one-dark", &embedded::one_dark_color_theme},
+    BuiltinTheme{"nord", &embedded::nord_color_theme},
+    BuiltinTheme{"catppuccin-mocha", &embedded::catppuccin_mocha_color_theme},
+    BuiltinTheme{"catppuccin-latte", &embedded::catppuccin_latte_color_theme},
+};
+
 struct Member { std::string_view name; render::Color EditorTheme::*value; };
 constexpr Member kMembers[] = {
     {"icon_file", &EditorTheme::icon_file},
@@ -94,8 +110,8 @@ Result<std::uint32_t> opaque_color(const json::Value& value, std::string_view ke
 Status apply(ColorTheme& theme, const json::Object& root) {
     for (const auto& [section, value] : root) {
         if (section == "base") {
-            if (!value.as_string() || (*value.as_string() != "dark" && *value.as_string() != "light"))
-                return Error{0, "base: expected dark or light"};
+            if (!value.as_string() || !is_builtin_color_theme(*value.as_string()))
+                return Error{0, "base: expected an installed built-in theme ID"};
         } else if (section == "name") {
             const auto* name = value.as_string();
             if (!name || name->empty() || name->size() > 128 ||
@@ -162,13 +178,32 @@ ColorTheme embedded_theme(std::string_view id) {
     return theme;
 }
 }  // namespace
-std::string_view builtin_color_theme_text(std::string_view id) {
-    return id == "light" ? embedded::light_color_theme : embedded::dark_color_theme;
+std::span<const std::string_view> builtin_color_theme_ids() {
+    static constexpr auto ids = [] {
+        std::array<std::string_view, kBuiltinThemes.size()> result{};
+        for (std::size_t i = 0; i < result.size(); ++i) result[i] = kBuiltinThemes[i].id;
+        return result;
+    }();
+    return ids;
 }
+
+bool is_builtin_color_theme(std::string_view id) {
+    return std::ranges::find(kBuiltinThemes, id, &BuiltinTheme::id) != kBuiltinThemes.end();
+}
+
+std::string_view builtin_color_theme_text(std::string_view id) {
+    const auto* entry = std::ranges::find(kBuiltinThemes, id, &BuiltinTheme::id);
+    return *(entry == kBuiltinThemes.end() ? kBuiltinThemes.front().text : entry->text);
+}
+
 const ColorTheme& builtin_color_theme(std::string_view id) {
-    static const ColorTheme dark = embedded_theme("dark");
-    static const ColorTheme light = embedded_theme("light");
-    return id == "light" ? light : dark;
+    static const auto themes = [] {
+        std::array<ColorTheme, kBuiltinThemes.size()> result;
+        for (std::size_t i = 0; i < result.size(); ++i) result[i] = embedded_theme(kBuiltinThemes[i].id);
+        return result;
+    }();
+    const auto* entry = std::ranges::find(kBuiltinThemes, id, &BuiltinTheme::id);
+    return themes[entry == kBuiltinThemes.end() ? 0 : static_cast<std::size_t>(entry - kBuiltinThemes.begin())];
 }
 Result<ColorTheme> parse_color_theme(std::string_view text) {
     if (text.size() > std::size_t{256} * 1024 || !utf8::is_valid(text))

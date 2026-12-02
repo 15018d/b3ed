@@ -64,6 +64,20 @@ with open(sys.argv[1]) as f: assert json.load(f)['color_theme'] == 'light'
 PY
 echo 'ok   theme_select_light'
 
+keys ctrl+k ctrl+t text:dracula sleep:0.3 Return sleep:0.8
+pixel 1000 300 282A36
+pixel 20 400 21222C
+set_theme one-dark
+pixel 1000 300 282C34
+set_theme nord
+pixel 1000 300 2E3440
+set_theme catppuccin-mocha
+pixel 1000 300 1E1E2E
+set_theme catppuccin-latte
+pixel 1000 300 EFF1F5
+set_theme light
+echo 'ok   theme_extra_builtin_palettes'
+
 keys F6 'text:printf "%s" $$ > shell.before; printf "\033[41m             \033[48;2;170;17;34m             \033[0m"' Return sleep:0.5
 pixel 1000 740 FFFFFF
 echo 'ok   theme_terminal_light'

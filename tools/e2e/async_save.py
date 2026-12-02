@@ -151,7 +151,7 @@ with tempfile.TemporaryDirectory(prefix="b3ed-async-save-") as temporary:
             keys("text:D", "ctrl+w")
             release()
             until(lambda: source.read_text() == expected + "C")
-            keys("ctrl+End")
+            keys("Escape", "ctrl+End")
             time.sleep(.2)
             assert "●" in title(), "New edits were incorrectly marked saved"
             assert source.name in title(), "Pending close discarded newer edits"

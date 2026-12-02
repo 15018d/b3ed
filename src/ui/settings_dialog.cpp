@@ -36,7 +36,8 @@ std::size_t adjacent(std::size_t index, std::size_t count, int direction) {
 }
 
 bool custom_choice(const config::SettingSpec& spec) {
-    return spec.key == "font_face" || spec.key == "color_theme" || spec.key == "icon_theme";
+    return spec.key == "font_face" || spec.key == "ui_font_face" || spec.key == "color_theme" ||
+           spec.key == "icon_theme";
 }
 
 bool modified_setting(const config::Settings& settings, const config::SettingSpec& spec) {
@@ -586,8 +587,8 @@ void SettingsDialog::refresh_choices() {
             values.push_back({
                 .id = {},
                 .label = "Custom...",
-                .detail = spec->key == "font_face" ? "Enter a family or file path"
-                                                   : "Enter a theme file path",
+                .detail = spec->key == "font_face" || spec->key == "ui_font_face"
+                              ? "Enter a family or file path" : "Enter a theme file path",
             });
         }
         choice_cache_.emplace(spec->key, std::move(values));

@@ -8,13 +8,14 @@
 
 namespace b3ed::app {
 
-MainLayout::MainLayout(ui::FontMeasurer& measurer, render::GlyphCache& glyphs, ui::Clipboard& clipboard)
+MainLayout::MainLayout(ui::FontMeasurer& measurer, ui::FontMeasurer& ui_measurer,
+                       render::GlyphCache& glyphs, ui::Clipboard& clipboard)
     : measurer_(&measurer),
-      menu_bar_(add_child(std::make_unique<ui::MenuBar>(measurer))),
-      sidebar_(add_child(std::make_unique<ui::TreeView>(measurer))),
+      menu_bar_(add_child(std::make_unique<ui::MenuBar>(ui_measurer))),
+      sidebar_(add_child(std::make_unique<ui::TreeView>(ui_measurer))),
       splitter_(add_child(std::make_unique<ui::Splitter>())),
-      split_(add_child(std::make_unique<ui::SplitLayout>(measurer))),
-      status_(add_child(std::make_unique<ui::StatusBar>())),
+      split_(add_child(std::make_unique<ui::SplitLayout>(ui_measurer))),
+      status_(add_child(std::make_unique<ui::StatusBar>(ui_measurer))),
       find_(add_child(std::make_unique<ui::FindPanel>(measurer, glyphs, clipboard))),
       terminal_(add_child(std::make_unique<ui::TerminalView>(measurer, clipboard))),
       terminal_splitter_(add_child(std::make_unique<ui::Splitter>())),
@@ -72,8 +73,8 @@ void MainLayout::layout() {
         menu_bar_->set_bounds({b.x, top, b.w, mh});
         top += mh;
     }
-    const float sh = std::round(measurer_->line_height() * 1.25F);
-    const float fh = find_->visible() ? find_->preferred_height() : 0;
+    const float sh = status_->preferred_height();
+    const float fh = find_->visible() ? find_->preferred_height(b.w) : 0;
     const float middle_h = std::max(0.0F, b.bottom() - sh - fh - top);
     status_->set_bounds({b.x, b.bottom() - sh, b.w, sh});
     if (find_->visible()) find_->set_bounds({b.x, b.bottom() - sh - fh, b.w, fh});

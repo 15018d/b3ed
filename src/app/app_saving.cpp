@@ -104,7 +104,6 @@ bool EditorApp::request_save(Buffer& buffer, const std::filesystem::path& destin
         return false;
     }
     SaveIntent intent{absolute.lexically_normal(), save_as, automatic};
-    if (!automatic) confirm_.reset();
     const auto active = saving_.find(buffer.id());
     if (!save_as && active != saving_.end()) {
         const auto* target = &active->second.intent;

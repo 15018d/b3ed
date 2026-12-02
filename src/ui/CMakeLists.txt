@@ -41,8 +41,10 @@ b3ed_embed_text(b3ed_ui default_keybindings.json default_keybindings)
 b3ed_embed_text(b3ed_ui default_menu.json default_menu)
 b3ed_set_warnings(b3ed_ui)
 
-b3ed_embed_text(b3ed_ui themes/dark.json dark_color_theme)
-b3ed_embed_text(b3ed_ui themes/light.json light_color_theme)
+foreach(id dark light dracula one-dark nord catppuccin-mocha catppuccin-latte)
+  string(REPLACE "-" "_" symbol "${id}")
+  b3ed_embed_text(b3ed_ui "themes/${id}.json" "${symbol}_color_theme")
+endforeach()
 
 b3ed_embed_text(b3ed_ui themes/file_icons.json file_icon_theme)
 b3ed_embed_text(b3ed_ui "${PROJECT_SOURCE_DIR}/resources/fonts/FONT-AWESOME-LICENSE.txt" icon_font_license)

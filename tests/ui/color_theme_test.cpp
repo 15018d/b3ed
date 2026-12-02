@@ -47,6 +47,28 @@ TEST_CASE("theme: built-in JSON palettes cover dark and light surfaces") {
     CHECK(dark->colors.terminal == terminal::Palette{});
     CHECK(light->colors.syntax[static_cast<std::size_t>(Style::kKeyword)].r != light->colors.text.r);
 }
+TEST_CASE("theme: shipped palettes load from their IDs and can be used as bases") {
+    const auto expected = std::array{
+        std::pair{"dracula", "Dracula"},
+        std::pair{"one-dark", "One Dark"},
+        std::pair{"nord", "Nord"},
+        std::pair{"catppuccin-mocha", "Catppuccin Mocha"},
+        std::pair{"catppuccin-latte", "Catppuccin Latte"},
+    };
+    for (const auto& [id, label] : expected) {
+        CAPTURE(id);
+        CHECK(is_builtin_color_theme(id));
+        CHECK_FALSE(color_theme_path(id, "/settings"));
+        const auto parsed = parse_color_theme(builtin_color_theme_text(id));
+        REQUIRE(parsed);
+        CHECK(parsed->name == label);
+        const auto derived = parse_color_theme(std::string("{\"base\":\"") + id + "\"}");
+        REQUIRE(derived);
+        CHECK(derived->colors.terminal.background == parsed->colors.terminal.background);
+    }
+    CHECK_FALSE(is_builtin_color_theme("unknown-theme"));
+}
+
 TEST_CASE("theme: sparse overrides inherit a complete built-in palette") {
     const auto theme = parse_color_theme(R"({"base":"light", "name":"My theme",
         "colors":{"text":"#123456","selection":"#AABBCC80","whitespace":"#345678"},
@@ -90,8 +112,8 @@ TEST_CASE("theme loader: catalog, UTF-8 names and relative paths") {
     REQUIRE(ready);
     REQUIRE(ready->theme);
     CHECK(ready->theme->name == "Custom");
-    REQUIRE(ready->choices.size() == 3);
-    CHECK(ready->choices[2].id == "themes/светлая.json");
+    REQUIRE(ready->choices.size() == std::size_t{1} + builtin_color_theme_ids().size());
+    CHECK(ready->choices.back().id == "themes/светлая.json");
     CHECK_FALSE(color_theme_path("dark", dir.path()));
     CHECK_FALSE(color_theme_path("relative.json", {}));
     CHECK(color_theme_path("themes/светлая.json", dir.path()) == dir.path() / "themes" / fs::from_utf8("светлая.json"));
@@ -357,7 +379,7 @@ TEST_CASE("theme loader: plugin resources use stable ids and captured JSON") {
     CHECK(ready->uses_plugins); CHECK(ready->plugins == catalog);
     CHECK(ready->theme->colors.background.r == doctest::Approx(18.0 / 255));
     CHECK(ready->icons->icon_for("test.cpp", false, false)->symbol == BuiltinIcon::Document);
-    REQUIRE(ready->choices.size() == 3); CHECK(ready->choices.back().id == "plugin:assets/ocean");
+    REQUIRE(ready->choices.size() == builtin_color_theme_ids().size() + 1); CHECK(ready->choices.back().id == "plugin:assets/ocean");
     CHECK(ready->choices.back().label == "Assets: Ocean");
     CHECK(color_theme_path("plugin:assets/ocean", {}, catalog.get()) == dir.path() / "assets/ocean.json");
     CHECK_FALSE(color_theme_path("plugin:assets/icons", {}, catalog.get()));
@@ -374,7 +396,7 @@ TEST_CASE("theme loader: removing an owner falls back even when overrides refer 
     loader.service.submit("plugin:assets/ocean", {}, "plugin:assets/icons", 15, *overrides, empty);
     const auto ready = loader.wait(); REQUIRE(ready); REQUIRE(ready->theme); REQUIRE(ready->icons);
     CHECK(ready->theme->colors.background.r == builtin_color_theme("dark").colors.background.r);
-    CHECK(ready->choices.size() == 2); CHECK(ready->icon_choices.size() == 2);
+    CHECK(ready->choices.size() == builtin_color_theme_ids().size()); CHECK(ready->icon_choices.size() == 2);
     CHECK(ready->warnings.size() == 1); CHECK(ready->icons->warnings.size() == 1);
     CHECK(ready->icons->icon_for("test.cpp", false, false)->symbol == BuiltinIcon::Source);
 }
@@ -415,7 +437,7 @@ TEST_CASE("theme loader: newest plugin catalog wins and invalid color data does 
     const auto empty = std::make_shared<const plugins::Catalog>();
     const auto sequence = loader.service.submit("plugin:assets/ocean", {}, "none", 15, json::Object{}, empty);
     auto ready = loader.wait(); REQUIRE(ready); CHECK(ready->sequence == sequence); REQUIRE(ready->icons);
-    CHECK_FALSE(ready->icons->enabled); CHECK(ready->choices.size() == 2);
+    CHECK_FALSE(ready->icons->enabled); CHECK(ready->choices.size() == builtin_color_theme_ids().size());
     std::ofstream(dir.path() / "assets/ocean.json") << R"({"colors":{"background":"wrong"}})";
     const auto broken = std::make_shared<const plugins::Catalog>(plugins::discover(dir.path(), {}));
     loader.service.submit("plugin:assets/ocean", {}, "plugin:assets/icons", 15, json::Object{}, broken);
