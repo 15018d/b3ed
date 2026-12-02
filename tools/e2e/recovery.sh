@@ -60,10 +60,11 @@ while not p.exists() or p.read_text()!=sys.argv[2]:
 PY
 }
 backup() {
-    python3 - "$XDG_STATE_HOME" "$FILE" "$1" <<'PY'
+    python3 - "$XDG_STATE_HOME" "$FILE" "$1" "${2:-missing}" <<'PY'
 import json,sys,time
 from pathlib import Path
 root,file,expected=Path(sys.argv[1]),sys.argv[2],sys.argv[3]
+missing=sys.argv[4]=='missing'
 deadline=time.monotonic()+6
 while True:
  for path in root.rglob('session.json'):
@@ -71,11 +72,11 @@ while True:
    s=json.loads(path.read_text())
    for b in s.get('buffers',[]):
     u=b.get('unsaved',{})
-    if b.get('path')==file and u and u.get('disk_missing') is True:
+    if b.get('path')==file and u and u.get('disk_missing',False)==missing:
      content=(path.parent/'buffers'/(u['key']+'.txt')).read_text()
      if content==expected: sys.exit(0)
   except (OSError,ValueError,KeyError): pass
- assert time.monotonic()<deadline,('deleted buffer has no recovery snapshot',file)
+ assert time.monotonic()<deadline,('missing expected recovery snapshot',file,expected)
  time.sleep(.05)
 PY
 }
@@ -181,6 +182,47 @@ keys ctrl+s
 check_file recover
 quit
 echo 'ok   recovery_deleted_idle_crash'
+
+# Фоновая правка приходит после записи первого черновика и без нового ввода.
+setup task_crash 'base' "{$BASE,\"hot_exit\":true,\"plugins\":true,\"auto_save\":\"off\"}"
+PLUGIN="$XDG_CONFIG_HOME/b3ed/plugins/late_edit"
+mkdir -p "$PLUGIN"
+cat > "$PLUGIN/plugin.json" <<'JSON'
+{"api_version":1,"id":"late_edit","name":"Late Edit","entry":"main.lua",
+ "requires_features":["editor.edits","tasks","process.run"],"commands":[{"name":"append","title":"Append"}]}
+JSON
+cat > "$PLUGIN/main.lua" <<'LUA'
+local api = require("b3ed")
+api.register_command("append", function(ctx)
+    local directory = assert(ctx.path:match("^(.*)/[^/]+$"))
+    api.start_task({id = "append"}, function()
+        return api.run_process({argv = {"sh", "-c", "while [ ! -f continue ]; do sleep 0.05; done"},
+            cwd = directory, timeout_ms = 10000})
+    end, function(original, result)
+        assert(result.ok and result.value.ok and result.value.exit_code == 0)
+        local position = #original.text
+        api.edit({{start = position, finish = position, text = "B"}})
+        api.log("Background edit applied")
+    end)
+end)
+LUA
+cat > "$XDG_CONFIG_HOME/b3ed/keybindings.json" <<'JSON'
+[{"keys":["f6"],"command":"plugin.late_edit.append"}]
+JSON
+start "$FILE"
+keys End text:A F6
+backup baseA present
+touch "$CASE/continue"
+backup baseAB present
+check_file base
+kill -KILL "$LIVE_PID"
+wait "$LIVE_PID" 2>/dev/null || true
+LIVE_PID=''
+start
+keys ctrl+s
+check_file baseAB
+quit
+echo 'ok   recovery_background_edit_idle_crash'
 
 setup deleted_between_launches 'original' "{$BASE,\"hot_exit\":true}"
 start "$FILE"

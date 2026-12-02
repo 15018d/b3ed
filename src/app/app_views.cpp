@@ -387,8 +387,10 @@ ui::EditorWidget& EditorApp::open_view(Buffer& b, std::optional<std::size_t> ind
     navigation_views_[view] = next_navigation_view_++;
     if (!navigation_connections_.contains(b.id()))
         navigation_connections_[b.id()] = b.document().on_change().connect(
-            [this, id = b.id()](const DocumentChange& change) {
-                navigation_history_.rebase(id, change.changes, change.after);
+            [this, &b](const DocumentChange& change) {
+                navigation_history_.rebase(b.id(), change.changes, change.after);
+                // Фоновая правка тоже обновляет черновик сессии, даже без нового ввода.
+                if (!b.scratch()) touch_session();
             });
     if (!plugin_changed_connections_.contains(b.id()))
         plugin_changed_connections_[b.id()] = b.document().on_change().connect(
