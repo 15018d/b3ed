@@ -95,7 +95,7 @@ with tempfile.TemporaryDirectory(prefix="b3ed-settings-dialog-") as temporary:
             until(lambda: values().get("font_size") == 18)
             keys("F9", "Escape", "F6")
             before = values()
-            keys("drag:800,220,800,220")
+            keys("drag:1000,220,1000,220")
             until(lambda: values() != before)
             changed = [key for key in values() if values().get(key) != before.get(key)]
             assert len(changed) == 1 and changed[0] in {"menu_selection", "menu_layout", "menu_code"}
@@ -105,6 +105,18 @@ with tempfile.TemporaryDirectory(prefix="b3ed-settings-dialog-") as temporary:
             print("ok   settings_dialog_mouse_menu_and_controls", flush=True)
             keys("F7", "Return")
             until(lambda: values().get("word_wrap") is True)
+            # Название выбирает строку; Off/On задают состояние, а не инвертируют его.
+            before = path.read_text()
+            keys("drag:400,150,400,150", "drag:1000,160,1000,160", "drag:1000,160,1000,160")
+            assert path.read_text() == before
+            keys("drag:800,160,800,160")
+            until(lambda: values().get("word_wrap") is False)
+            before = path.read_text()
+            keys("drag:800,160,800,160")
+            assert path.read_text() == before
+            keys("space")
+            until(lambda: values().get("word_wrap") is True)
+            print("ok   settings_dialog_explicit_boolean_choices_and_keyboard", flush=True)
             before = values()
             keys("Tab", "Return", "Down")
             assert values() == before  # Открытие и навигация ничего не сохраняют.
@@ -241,6 +253,13 @@ with tempfile.TemporaryDirectory(prefix="b3ed-settings-dialog-") as temporary:
 
             resize(640, 400)
             keys("F6", "Return")
+            until(lambda: values().get("menu_bar") is False)
+            keys("drag:500,150,500,150")
+            until(lambda: values().get("menu_bar") is True)
+            before = path.read_text()
+            keys("drag:500,150,500,150", "drag:230,110,230,110")
+            assert path.read_text() == before
+            keys("drag:300,150,300,150")
             until(lambda: values().get("menu_bar") is False)
             keys("Return", "Escape")
             until(lambda: values().get("menu_bar") is True)

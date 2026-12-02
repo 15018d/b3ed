@@ -115,6 +115,8 @@ private:
                       render::Color color, std::size_t first_row = 0) const;
     void paint_checkbox(PaintContext& context, const render::Rect& rect, bool checked,
                         std::string_view label) const;
+    void paint_boolean(PaintContext& context, const render::Rect& rect, bool value,
+                       bool focused) const;
 
     const config::Settings* settings_;
     FontMeasurer* measurer_;

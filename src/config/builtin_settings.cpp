@@ -11,7 +11,7 @@ namespace b3ed::config {
 const SettingsSchema& builtin_schema() {
     static const SettingsSchema schema = [] {
         SettingsSchema s;
-        s.add({.key = "plugins", .title = "Enable extensions", .category = "extensions", .default_value = true,
+        s.add({.key = "plugins", .title = "Extensions", .category = "extensions", .default_value = true,
                .description = "Load Lua extensions from plugins/*/plugin.json next to your user settings. User settings only.",
                .user_only = true,
         });
@@ -167,7 +167,7 @@ const SettingsSchema& builtin_schema() {
         s.add({.key = "git_blame_status_bar", .title = "Show Git blame in status bar", .category = "git",
                .default_value = false,
                .description = "Show the author, date and commit message of the current line in the status bar."});
-        s.add({.key = "lsp", .title = "Enable language servers", .category = "tools",
+        s.add({.key = "lsp", .title = "Language servers", .category = "tools",
                .default_value = false,
                .description = "Enable automatic language servers for diagnostics, go to definition and hover — built-in ones\n"
                               "(clangd, pyright, gopls, ...) when they are installed (found in PATH)."});

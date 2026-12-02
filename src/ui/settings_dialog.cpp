@@ -30,6 +30,11 @@ std::string input_text(const json::Value& value) {
     return value.as_string() ? *value.as_string() : json::write(value, {.indent = 0});
 }
 
+std::string display_value(const json::Value& value) {
+    if (const auto boolean = value.as_bool()) return *boolean ? "On" : "Off";
+    return input_text(value);
+}
+
 std::size_t adjacent(std::size_t index, std::size_t count, int direction) {
     if (direction < 0) return index == 0 ? count - 1 : index - 1;
     return (index + 1) % count;
@@ -815,7 +820,7 @@ render::Rect SettingsDialog::inline_details_rect() const {
 std::string SettingsDialog::inline_details_text() const {
     const auto* spec = selected();
     if (!spec) return {};
-    auto text = spec->description + "  Default: " + input_text(spec->default_value);
+    auto text = spec->description + "  Default: " + display_value(spec->default_value);
     const auto origin = settings_->origin(spec->key, language_);
     if (!uses_override(origin)) text += "  Source: " + origin_label(origin, language_);
     return text;
@@ -975,6 +980,30 @@ void SettingsDialog::paint_checkbox(PaintContext& context, const render::Rect& r
               checked ? context.theme.text : context.theme.status_text);
 }
 
+void SettingsDialog::paint_boolean(PaintContext& context, const render::Rect& rect, bool value,
+                                   bool has_focus) const {
+    const auto& theme = context.theme;
+    context.renderer.fill_rect(rect, has_focus ? theme.tab_accent : theme.panel_border);
+    const float inset = has_focus ? 2.0F : 1.0F;
+    const float half = std::floor(rect.w / 2);
+    for (const bool option : {false, true}) {
+        const bool current = option == value;
+        const render::Rect segment{
+            rect.x + (option ? half : inset), rect.y + inset,
+            std::max(0.0F, (option ? rect.w - half : half) - inset),
+            std::max(0.0F, rect.h - inset * 2),
+        };
+        context.renderer.fill_rect(segment, current ? theme.list_selected : theme.panel_input_background);
+        if (current)
+            context.renderer.fill_rect({segment.x, segment.bottom() - 3, segment.w, 3}, theme.tab_accent);
+        const std::string label = std::string(current ? "✓ " : "  ") + (option ? "On" : "Off");
+        const float width = measurer_->layout(label).width;
+        const float pad = std::max(0.0F, (segment.w - width) / 2);
+        draw_text(context, label, {segment.x + pad, segment.y, std::max(0.0F, segment.w - pad), segment.h},
+                  current ? theme.tab_active_text : theme.text);
+    }
+}
+
 void SettingsDialog::paint_rows(PaintContext& context) {
     const auto list = list_rect();
     const auto pad = measurer_->cell_width();
@@ -1015,7 +1044,7 @@ void SettingsDialog::paint_rows(PaintContext& context) {
             const bool project_link = origin.layer == config::Layer::kProject;
             const std::string label = project_link ? source + " ↗" : source;
             const float source_width = std::min(summary.w * 0.6F, measurer_->layout(label).width + pad);
-            const auto value_label = "Effective: " + input_text(effective) + "  ·";
+            const auto value_label = "Effective: " + display_value(effective) + "  ·";
             auto text = summary;
             text.w = std::clamp(measurer_->layout(value_label).width + pad * 0.6F,
                                 0.0F, summary.w - source_width);
@@ -1030,7 +1059,7 @@ void SettingsDialog::paint_rows(PaintContext& context) {
             context.renderer.fill_rect({row.x, row.y + (row.h * 0.4F), 2, row.h * 0.2F},
                                        context.theme.tab_accent);
         if (const auto checked = value.as_bool()) {
-            paint_checkbox(context, field, *checked, *checked ? "Enabled" : "Disabled");
+            paint_boolean(context, field, *checked, i == selected_ && focused());
             continue;
         }
         const bool active_input = i == selected_ && input_->visible();
@@ -1091,12 +1120,12 @@ void SettingsDialog::paint_details(PaintContext& context) {
         context.renderer.fill_rect({g.details.x, g.details.y, g.details.w, 1},
                                    context.theme.panel_border);
         const auto origin = settings_->origin(spec->key, language_);
-        const auto effective = input_text(settings_->get(spec->key, language_));
+        const auto effective = display_value(settings_->get(spec->key, language_));
         const auto source = origin_label(origin, language_);
         const auto prefix =
-            spec->per_language && !language_.empty() ? "For " + language_ + ": " : "Configured: ";
+            spec->per_language && !language_.empty() ? "For " + language_ + ": " : "Current: ";
         draw_text(
-            context, "Default: " + input_text(spec->default_value),
+            context, "Default: " + display_value(spec->default_value),
             {g.details.x + pad, g.details.bottom() - (line * 2.4F), g.details.w - (pad * 2), line},
             context.theme.status_text);
         if (!uses_override(origin))
@@ -1127,7 +1156,12 @@ void SettingsDialog::paint_details(PaintContext& context) {
                   i == 1 && !reset_enabled ? context.theme.dim_text : context.theme.text);
     }
     const auto side = geometry().sidebar;
-    const auto hint = error_ ? std::string_view(message_) : std::string_view("Ctrl+F  Search");
+    std::string hint = "Ctrl+F  Search";
+    if (const auto* spec = selected(); spec && !search_focused()) {
+        if (const auto boolean = settings_->user_value(spec->key).as_bool())
+            hint = std::string("Enter / Space: turn ") + (*boolean ? "off" : "on");
+    }
+    if (error_) hint = message_;
     draw_text(
         context, hint,
         {side.x + pad, g.footer.y, std::max(0.0F, button_rect(0).x - side.x - pad * 2), g.footer.h},
@@ -1242,13 +1276,20 @@ bool SettingsDialog::on_mouse_down(const platform::MouseButtonEvent& event) {
             const auto* spec = items_[index];
             const bool project_link = inside(effective_rect(index)) &&
                                       settings_->origin(spec->key, language_).layer == config::Layer::kProject;
-            pending_ = [this, key = spec->key, project_link] {
+            const bool boolean = settings_->user_value(spec->key).as_bool().has_value();
+            const auto field = value_rect(index);
+            const std::optional<bool> choice = boolean && inside(field)
+                ? std::optional(event.x >= field.x + std::floor(field.w / 2)) : std::nullopt;
+            pending_ = [this, key = spec->key, project_link, boolean, choice] {
                 if (!apply_draft()) return;
                 const auto found = std::ranges::find_if(
                     items_, [&](const auto* item) { return item->key == key; });
                 if (found == items_.end()) return;
                 select(static_cast<std::size_t>(found - items_.begin()));
                 if (project_link) open_project_source();
+                else if (boolean) {
+                    if (choice && settings_->user_value(key).as_bool() != choice) (void)save(*choice);
+                }
                 else if (!input_->visible()) accept();
             };
             break;
