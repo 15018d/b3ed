@@ -2,10 +2,37 @@
 // Copyright (C) 2026 The b3ed Authors
 #include "plugins/effects.hpp"
 #include <algorithm>
+#include <utility>
 #include "core/utf8.hpp"
 
 namespace b3ed::plugins {
-Result<Effects> plan_effects(const json::Value& result, std::string_view text) {
+namespace {
+Status validate_edit_range(std::size_t start, std::size_t finish, std::string_view text) {
+    if (finish > text.size()) return Error{0, "Invalid plugin edit range or replacement text"};
+    const auto boundary = [&](std::size_t at) {
+        return at == text.size() || !utf8::is_continuation(static_cast<unsigned char>(text[at]));
+    };
+    if (!boundary(start) || !boundary(finish)) return Error{0, "Plugin edit splits a UTF-8 character"};
+    return {};
+}
+
+Status validate_selected_edit(std::int64_t start, std::int64_t finish, const json::Array& selections) {
+    for (const auto& selection : selections) {
+        const auto* fragment = selection.find("text");
+        const auto* offset = selection.find("start");
+        if (!fragment || !fragment->as_string() || !offset) continue;
+        const auto begin = offset->as_integer().value_or(-1);
+        if (begin < 0 || begin > start) continue;
+        const auto end = finish - begin;
+        if (std::cmp_less_equal(end, fragment->as_string()->size()))
+            return validate_edit_range(static_cast<std::size_t>(start - begin), static_cast<std::size_t>(end),
+                                       *fragment->as_string());
+    }
+    return Error{0, "Plugin edit is outside the available document text"};
+}
+
+Result<Effects> plan(const json::Value& result, std::optional<std::string_view> full_text,
+                     const json::Array* selected_text) {
     const auto* success = result.find("ok");
     if (!success || success->as_bool() != true) {
         const auto* error = result.find("error");
@@ -15,6 +42,7 @@ Result<Effects> plan_effects(const json::Value& result, std::string_view text) {
     const auto* array = value ? value->as_array() : nullptr;
     if (!array || array->size() > 64) return Error{0, "Invalid plugin effects"};
     Effects plan;
+    const auto text = full_text.value_or("");
     std::size_t bytes = 0;
     for (const auto& effect : *array) {
         const auto* type = effect.find("type");
@@ -28,12 +56,14 @@ Result<Effects> plan_effects(const json::Value& result, std::string_view text) {
                 const auto* replacement = entry.find("text");
                 const auto start = begin ? begin->as_integer() : std::nullopt;
                 const auto end = finish ? finish->as_integer() : std::nullopt;
-                if (!start || !end || *start < 0 || *end < *start || static_cast<std::uint64_t>(*end) > text.size() ||
+                if (!start || !end || *start < 0 || *end < *start || !std::in_range<std::size_t>(*end) ||
                     !replacement || !replacement->as_string() || !utf8::is_valid(*replacement->as_string()))
                     return Error{0, "Invalid plugin edit range or replacement text"};
-                const auto boundary = [&](std::size_t at) { return at == text.size() || !utf8::is_continuation(static_cast<unsigned char>(text[at])); };
-                if (!boundary(static_cast<std::size_t>(*start)) || !boundary(static_cast<std::size_t>(*end)))
-                    return Error{0, "Plugin edit splits a UTF-8 character"};
+                if (!full_text && !selected_text) return Error{0, "Document snapshot is not editable"};
+                const auto range = full_text
+                    ? validate_edit_range(static_cast<std::size_t>(*start), static_cast<std::size_t>(*end), text)
+                    : validate_selected_edit(*start, *end, *selected_text);
+                if (!range) return range.error();
                 bytes += replacement->as_string()->size();
                 if (plan.edits.size() >= 128 || bytes > (std::size_t{1} << 20U)) return Error{0, "Plugin edits exceed their size limit"};
                 plan.edits.push_back({{static_cast<std::size_t>(*start), static_cast<std::size_t>(*end)}, *replacement->as_string()});
@@ -93,5 +123,19 @@ Result<Effects> plan_effects(const json::Value& result, std::string_view text) {
         end = edit.range.end;
     }
     return plan;
+}
+}  // namespace
+
+Result<Effects> plan_effects(const json::Value& result, std::string_view text) {
+    return plan(result, text, nullptr);
+}
+
+Result<Effects> plan_document_effects(const json::Value& result, const json::Value& context) {
+    if (const auto* text = context.find("text"); text && text->as_string())
+        return plan(result, *text->as_string(), nullptr);
+    const auto* status = context.find("text_status");
+    const auto* selections = context.find("selections");
+    return plan(result, std::nullopt, status && status->as_string() && *status->as_string() == "too_large" &&
+        selections ? selections->as_array() : nullptr);
 }
 }  // namespace b3ed::plugins

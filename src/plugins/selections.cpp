@@ -3,10 +3,14 @@
 
 #include "plugins/selections.hpp"
 #include <algorithm>
+#include <utility>
+#include "core/piece_tree.hpp"
+#include "core/utf8.hpp"
 
 namespace b3ed::plugins {
 namespace {
 constexpr std::size_t kMaxSelections = 1024;
+constexpr std::size_t kSelectedTextBytes = std::size_t{64} * 1024;
 }
 
 void set_selection_context(json::Object& context, const SelectionSet* selections) {
@@ -30,6 +34,30 @@ void set_selection_context(json::Object& context, const SelectionSet* selections
     }
     context.set("selections", std::move(items));
     context.set("selections_truncated", selections && selections->size() > kMaxSelections);
+}
+
+void set_selected_text(json::Object& context, const TextSnapshot& snapshot) {
+    auto* value = context.find("selections");
+    auto* items = value ? value->as_array() : nullptr;
+    if (!items) return;
+    const auto boundary = [&](std::size_t offset) {
+        return offset == snapshot.size() || !utf8::is_continuation(static_cast<unsigned char>(snapshot.at(offset)));
+    };
+    auto remaining = kSelectedTextBytes;
+    for (auto& item : *items) {
+        const auto* start = item.find("start");
+        const auto* finish = item.find("finish");
+        if (!start || !finish) continue;
+        const auto begin = start->as_integer().value_or(-1);
+        const auto end = finish->as_integer().value_or(-1);
+        if (begin < 0 || end < begin || !std::cmp_less_equal(end, snapshot.size())) continue;
+        const auto offset = static_cast<std::size_t>(begin);
+        const auto length = static_cast<std::size_t>(end - begin);
+        if (length > remaining || !boundary(offset) || !boundary(offset + length)) continue;
+        remaining -= length;
+        auto text = snapshot.substr(offset, length);
+        if (utf8::is_valid(text)) item.as_object()->set("text", std::move(text));
+    }
 }
 
 bool selections_match(const json::Value& context, const SelectionSet& current) {

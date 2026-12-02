@@ -7,10 +7,16 @@ local function is_markdown(ctx)
     local path = (ctx.path or ""):lower()
     return ctx.language == "markdown" or path:match("%.md$") or path:match("%.markdown$") or path:match("%.mdown$")
 end
-local function readable(ctx)
+local function check_markdown(ctx)
     if not is_markdown(ctx) then api.status("Open a Markdown file (.md, .markdown or .mdown)"); return false end
-    if not ctx.text then api.status("Markdown tools support documents up to 1 MiB"); return false end
     return true
+end
+local function readable(ctx)
+    if not check_markdown(ctx) then return false end
+    if ctx.text then return true end
+    api.status(ctx.text_status == "too_large" and "This tool requires a Markdown document up to 1 MiB"
+        or "This tool requires a valid UTF-8 snapshot")
+    return false
 end
 local function preview(ctx, show)
     if not ctx.text then return end
@@ -63,18 +69,21 @@ api.register_command("outline", function(ctx)
         end)
 end)
 local function wrap(ctx, left, right)
-    if not readable(ctx) or ctx.read_only or ctx.selections_truncated then return end
+    if not check_markdown(ctx) or ctx.read_only then return end
+    if ctx.selections_truncated or #ctx.selections > 128 then api.status("Select at most 128 ranges"); return end
     if #ctx.selections == 1 and ctx.selections[1].start == ctx.selections[1].finish then
+        if not ctx.text and not ctx.selections[1].text then api.status("The caret text is unavailable"); return end
         api.run_command("editor.insert_snippet", {text = left .. "${1:text}" .. right .. "$0"})
         return
     end
     local edits = {}
     for _, selection in ipairs(ctx.selections) do
+        local text = ctx.text and ctx.text:sub(selection.start + 1, selection.finish) or selection.text
+        if not text then api.status("Selection text is unavailable"); return end
         edits[#edits + 1] = {start = selection.start, finish = selection.finish,
-            text = left .. ctx.text:sub(selection.start + 1, selection.finish) .. right}
+            text = left .. text .. right}
     end
-    if #edits > 128 then api.status("Select at most 128 ranges"); return end
-    api.edit(edits)
+    if #edits > 0 then api.edit(edits) end
 end
 api.register_command("toggle_task", function(ctx)
     if readable(ctx) and not ctx.read_only then api.run_command("editor.toggle_markdown_task") end

@@ -13,6 +13,7 @@ constexpr auto kFeatures = std::to_array<Feature>({
     {"editor.completions", "Snapshot-bound native completion lists and snippet insertion"},
     {"editor.decorations", "Owned document range decorations"},
     {"editor.edits", "Atomic edits against the source document snapshot"},
+    {"editor.selection_text", "Bounded selection text and local edits in large document snapshots"},
     {"editor.selections", "Directed byte ranges with the primary selection in document snapshots"},
     {"events.documents", "Document open, save, change and close events"},
     {"files.read_text", "Cancellable bounded UTF-8 file reads"},

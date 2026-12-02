@@ -6,10 +6,12 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
+from process_state import children
 
 here = Path(__file__).resolve().parent
 if not os.environ.get("B3ED_E2E_IN_XVFB"):
@@ -30,7 +32,9 @@ def navigation(visible):
                     "700", "80", "120", "180", "2B2D30", "5000"], check=True)
 
 
-scenarios = ["markdown_snippet", "markdown_auto_completion", "markdown_tags", "markdown_edit_lists", "markdown_preview_keyboard", "markdown_preview_copy", "markdown_preview", "markdown_lifecycle", "completion_escape", "completion_move"]
+scenarios = ["markdown_snippet", "markdown_auto_completion", "markdown_tags", "markdown_edit_lists",
+             "markdown_large_selections", "markdown_preview_keyboard", "markdown_preview_copy",
+             "markdown_preview", "markdown_lifecycle", "completion_escape", "completion_move"]
 with tempfile.TemporaryDirectory(prefix="b3ed-markdown-") as temporary:
     root = Path(temporary)
     binary = root / "b3ed"
@@ -56,6 +60,8 @@ with tempfile.TemporaryDirectory(prefix="b3ed-markdown-") as temporary:
             source = ""
         elif name == "markdown_edit_lists":
             source = "- [x] done"
+        elif name == "markdown_large_selections":
+            source = "saved saved\n\n" + ("padding" * 36 + "\n") * 4200
         elif name == "markdown_tags":
             source = "#todo\n#topic\n\n#to"
         elif name.startswith("completion_"):
@@ -109,6 +115,29 @@ end)
                     saved("- [ ] done\n- [ ] Next\n")
                     keys("ctrl+z")
                     saved("- [x] done\n- [ ] Next\n")
+                elif name == "markdown_large_selections":
+                    keys("ctrl+Home", "shift+End", "text:draft draft",
+                         "ctrl+Home", "ctrl+d", "ctrl+d", "F8", "sleep:0.6")
+                    unchanged = source.replace("saved saved", "draft draft", 1)
+                    formatted = source.replace("saved saved", "**draft** **draft**", 1)
+                    assert path.read_text() == source, "Formatting must target the unsaved buffer"
+                    saved(formatted)
+                    keys("ctrl+z")
+                    saved(unchanged)
+                    keys("ctrl+Home", "ctrl+d", "ctrl+d")
+                    hosts = children(editor.pid)
+                    assert len(hosts) == 1, hosts
+                    # Оставляем запрос форматирования в работе, пока UI меняет версию буфера.
+                    os.kill(hosts[0], signal.SIGSTOP)
+                    try:
+                        keys("F8", "sleep:0.15", "ctrl+Home", "text:!")
+                    finally:
+                        os.kill(hosts[0], signal.SIGCONT)
+                    deadline = time.monotonic() + 3
+                    while "document changed; result discarded" not in log_path.read_text():
+                        assert time.monotonic() < deadline, log_path.read_text()
+                        time.sleep(0.02)
+                    saved("!" + unchanged)
                 elif name == "markdown_preview_keyboard":
                     keys("F6", "sleep:0.8", "drag:1000,650,1000,650", "Tab", "Down", "Return", "text:Keyboard")
                     saved(source.replace("## Second", "Keyboard"))

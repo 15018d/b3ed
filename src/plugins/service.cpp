@@ -10,6 +10,7 @@
 #include "platform/process.hpp"
 #include "core/utf8.hpp"
 #include "plugins/effects.hpp"
+#include "plugins/selections.hpp"
 #include "plugins/settings.hpp"
 #include "plugins/file_io.hpp"
 #include "plugins/file_write.hpp"
@@ -211,6 +212,7 @@ Status Service::event(std::string name, Context context, int depth, json::Value 
         if (job.context.metadata.as_object()) {
             job.context.metadata.as_object()->erase("text");
             job.context.metadata.as_object()->set("closed", true); job.context.metadata.as_object()->set("read_only", true);
+            job.context.metadata.as_object()->set("text_status", "closed");
         }
         job.context.text.reset(); closed_.push_back(std::move(job));
     } else {
@@ -349,8 +351,7 @@ Status Service::ensure(const Manifest& manifest, const Job& source, const std::s
     return {};
 }
 void Service::process_tasks(const Job& source, const json::Value& result, const std::stop_token& stop) {
-    const auto* text = source.context.metadata.find("text");
-    auto plan = plan_effects(result, text && text->as_string() ? std::string_view(*text->as_string()) : std::string_view{});
+    auto plan = plan_document_effects(result, source.context.metadata);
     if (!plan || plan->tasks.empty()) return;
     for (const auto& operation : plan->tasks) {
         Job task = source; task.method = "task_step"; task.name = operation.id; task.token = operation.token;
@@ -491,12 +492,16 @@ void Service::process(Job job, const std::stop_token& stop) {
         process_callback(std::move(job), stop); return;
     }
     if ((job.method == "activate_language" || (job.method == "event" && job.name != "startup")) && cancelled(job)) return;
-    if (job.context.text && job.context.metadata.as_object()) {
+    if (auto* context = job.context.metadata.as_object(); job.context.text && context) {
         if (job.context.text->size() <= (std::size_t{1} << 20U)) {
             auto text = job.context.text->text();
-            if (utf8::is_valid(text)) job.context.metadata.as_object()->set("text", std::move(text));
-            else job.context.metadata.as_object()->set("read_only", true);
-        } else { job.context.metadata.as_object()->set("read_only", true); }
+            const bool valid = utf8::is_valid(text);
+            context->set("text_status", valid ? "full" : "invalid_utf8");
+            if (valid) context->set("text", std::move(text));
+        } else {
+            context->set("text_status", "too_large");
+            set_selected_text(*context, *job.context.text);
+        }
         job.context.text.reset();
     }
     for (const auto& manifest : catalog_->plugins) {

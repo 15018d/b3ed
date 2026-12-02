@@ -39,10 +39,9 @@ plugins::Context EditorApp::plugin_context(Buffer* buffer) {
     result.set("path", buffer->path() ? fs::to_utf8(*buffer->path()) : "");
     result.set("language", language_id(*buffer));
     plugins::set_selection_context(result, view ? &view->controller().selections() : nullptr);
-    const bool readable = document.text().size() <= (std::size_t{1} << 20U);
-    result.set("read_only", document.read_only() || !readable);
+    result.set("read_only", document.read_only());
     result.set("closed", false);
-    return {std::move(result), readable ? std::optional(document.snapshot()) : std::nullopt, plugin_focus_context(), layers};
+    return {std::move(result), document.snapshot(), plugin_focus_context(), layers};
 }
 void EditorApp::reload_plugins() {
     if (!plugins_) return;
@@ -99,11 +98,7 @@ void EditorApp::plugin_event(std::string name, Buffer* buffer) {
     if (std::ranges::none_of(plugin_catalog_->plugins, [&](const auto& plugin) {
         return std::ranges::find(plugin.events, name) != plugin.events.end() || (name == "document_opened" && plugin.deferred_activation());
     })) return;
-    auto context = plugin_context(buffer);
-    if (name == "document_closed" && context.metadata.as_object()) {
-        context.text.reset(); context.metadata.as_object()->set("closed", true); context.metadata.as_object()->set("read_only", true);
-    }
-    if (const auto status = plugins_->event(std::move(name), std::move(context), plugin_depth_); !status)
+    if (const auto status = plugins_->event(std::move(name), plugin_context(buffer), plugin_depth_); !status)
         plugin_log(status.error().message, true);
 }
 void EditorApp::plugin_document_changed(std::uint64_t buffer, const DocumentChange& change) {
@@ -166,8 +161,7 @@ void EditorApp::poll_plugins() {
             force_redraw_ = true;
             continue;
         }
-        const auto* captured = update.context.find("text");
-        auto plan = plugins::plan_effects(update.result, captured && captured->as_string() ? std::string_view(*captured->as_string()) : std::string_view{});
+        auto plan = plugins::plan_document_effects(update.result, update.context);
         if (!plan) {
             finish_plugin_form(update, {}, 0, plan.error().message, true);
             if (const auto* effects = update.result.find("effects"); effects && effects->as_array() && effects->as_array()->size() <= 64) {
@@ -215,7 +209,6 @@ void EditorApp::apply_plugin_edit_commands(const plugins::Update& update, plugin
                               (update.task && update.task->cancelled) ||
                               (update.resource && update.resource->cancelled))))
         return;
-    const auto* captured = update.context.find("text");
     Buffer* buffer = workspace_.find(static_cast<std::uint64_t>(integer(update.context, "buffer")));
     if (!plan.edits.empty() || !plan.commands.empty()) {
         if (integer(update.context, "buffer") != 0 &&
@@ -246,7 +239,7 @@ void EditorApp::apply_plugin_edit_commands(const plugins::Update& update, plugin
     }
     if (!plan.edits.empty()) {
         const auto* readonly = update.context.find("read_only");
-        if (!buffer || !captured || !readonly || readonly->as_bool() != false) {
+        if (!buffer || !readonly || readonly->as_bool() != false) {
             finish_plugin_form(update, {}, 0, "Document snapshot is not editable", true);
             plugin_log(update.plugin + ": document snapshot is not editable", true); return;
         }

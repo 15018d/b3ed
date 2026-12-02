@@ -23,4 +23,5 @@ struct Effects {
     std::vector<TaskOperation> tasks;
 };
 Result<Effects> plan_effects(const json::Value& result, std::string_view text);
+Result<Effects> plan_document_effects(const json::Value& result, const json::Value& context);
 }  // namespace b3ed::plugins

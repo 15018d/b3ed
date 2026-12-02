@@ -5,6 +5,7 @@
 #include <fstream>
 #include <condition_variable>
 #include "plugins/runtime.hpp"
+#include "plugins/selections.hpp"
 #include "plugins/service.hpp"
 #include "plugins/effects.hpp"
 #include "platform/fs.hpp"
@@ -349,13 +350,62 @@ TEST_CASE("plugins: worker reads immutable snapshots and bounds document payload
     auto ready = loader.wait(2); REQUIRE(ready.size() == 2);
     REQUIRE(ready.back().context.find("text"));
     CHECK(*ready.back().context.find("text")->as_string() == "original");
+    CHECK(*ready.back().context.find("text_status")->as_string() == "full");
     CHECK(ready.back().context.find("read_only")->as_bool() == false);
-    for (const auto& content : {std::string("\xFF"), std::string((std::size_t{1} << 20U) + 1, 'x')}) {
-        const PieceTree invalid(content);
-        Context context; context.text = invalid.snapshot(); context.metadata.as_object()->set("read_only", false);
-        REQUIRE(loader.service.command("demo", "hello", std::move(context), json::Object{}));
-        ready = loader.wait(); REQUIRE(ready.size() == 1);
-        CHECK_FALSE(ready[0].context.find("text"));
-        CHECK(ready[0].context.find("read_only")->as_bool() == true);
-    }
+    const PieceTree invalid("\xFF");
+    Context context; context.text = invalid.snapshot(); context.metadata.as_object()->set("read_only", false);
+    REQUIRE(loader.service.command("demo", "hello", std::move(context), json::Object{}));
+    ready = loader.wait(); REQUIRE(ready.size() == 1);
+    CHECK_FALSE(ready[0].context.find("text"));
+    CHECK(*ready[0].context.find("text_status")->as_string() == "invalid_utf8");
+    CHECK(ready[0].context.find("read_only")->as_bool() == false);
+}
+TEST_CASE("plugins: oversized snapshots expose bounded UTF-8 fragments and restrict edit effects") {
+    const test::TempDir dir;
+    file(dir.path() / "a", "plugin.json", manifest_text());
+    file(dir.path() / "a", "main.lua", R"lua(
+b3ed.register_command('hello', function(ctx, args)
+    assert(ctx.text_status == 'too_large' and not ctx.read_only and ctx.text == nil)
+    assert(ctx.selections[1].text == nil and ctx.selections[2].text == nil)
+    assert(#ctx.selections[3].text == 65529)
+    assert(ctx.selections[4].text == 'é🙂' and ctx.selections[5].text == '')
+    assert(ctx.selections[6].text == nil)
+    b3ed.edit({{start=args.start, finish=args.finish, text='replacement'}})
+end)
+b3ed.on('document_saved', function() end)
+)lua");
+    Loader loader; loader.service.reload(dir.path(), {}); REQUIRE(loader.wait().size() == 1);
+    constexpr int offset = (1U << 20U) + 1U;
+    constexpr std::size_t budget = 64U * 1024U;
+    constexpr std::size_t sample = 4 + budget + 1;
+    auto content = std::string(offset, 'x') + "é🙂\n end";
+    content[1] = '\xff';
+    PieceTree live(content);
+    const SelectionSet selections({Selection::range(1, 2), Selection::range(3, 3 + budget + 1),
+                                   Selection::range(sample + 1, sample + 1 + budget - 7),
+                                   Selection::range(offset + 6, offset), Selection::caret(offset + 7),
+                                   Selection::range(offset + 8, offset + 11)}, 3);
+    Context context; context.text = live.snapshot(); context.metadata.as_object()->set("read_only", false);
+    set_selection_context(*context.metadata.as_object(), &selections);
+    json::Object args; args.set("start", offset); args.set("finish", offset + 6);
+    REQUIRE(loader.service.command("demo", "hello", std::move(context), std::move(args)));
+    live.insert(offset, "live ");
+    const auto ready = loader.wait(2); REQUIRE(ready.size() == 2);
+    const auto& update = ready.back();
+    CAPTURE(json::write(update.result));
+    const auto plan = plan_document_effects(update.result, update.context);
+    REQUIRE(plan);
+    REQUIRE(plan->edits.size() == 1);
+    CHECK(plan->edits.front().range.start == offset);
+    const auto validate = [&](int start, int finish) {
+        auto result = update.result;
+        auto& effect = result.as_object()->find("effects")->as_array()->front();
+        auto& edit = effect.as_object()->find("edits")->as_array()->front();
+        edit.as_object()->set("start", start); edit.as_object()->set("finish", finish);
+        return plan_document_effects(result, update.context);
+    };
+    CHECK_FALSE(validate(offset + 1, offset + 6));
+    CHECK_FALSE(validate(offset + 6, offset + 7));
+    CHECK_FALSE(validate(0, 1));
+    CHECK(validate(offset + 7, offset + 7));
 }

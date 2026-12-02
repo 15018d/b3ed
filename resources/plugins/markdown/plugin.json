@@ -14,6 +14,7 @@
     "requires_features": [
         "ui.document_views",
         "editor.completions",
+        "editor.selection_text",
         "tasks",
         "ui.quick_pick"
     ],

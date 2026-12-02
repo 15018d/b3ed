@@ -6,7 +6,10 @@
 #include "core/json.hpp"
 #include "core/selection.hpp"
 
+namespace b3ed { class TextSnapshot; }
+
 namespace b3ed::plugins {
 void set_selection_context(json::Object& context, const SelectionSet* selections);
+void set_selected_text(json::Object& context, const TextSnapshot& snapshot);
 bool selections_match(const json::Value& context, const SelectionSet& current);
 }  // namespace b3ed::plugins
