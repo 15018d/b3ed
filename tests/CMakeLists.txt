@@ -85,6 +85,7 @@ b3ed_set_warnings(b3ed_tests)
 b3ed_link_sanitizer_support(b3ed_tests)
 add_test(NAME b3ed_tests COMMAND b3ed_tests)
 target_include_directories(b3ed_tests PRIVATE ${PROJECT_SOURCE_DIR})
+b3ed_embed_text(b3ed_tests "${PROJECT_SOURCE_DIR}/tools/lua/b3ed.lua" "lua_api_definitions")
 if(WIN32)
   # Эти сценарии проверяют POSIX shell, права Unix и LD_PRELOAD. Эквиваленты
   # системных операций Windows находятся в platform/windows_test.cpp.

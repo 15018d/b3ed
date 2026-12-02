@@ -19,6 +19,7 @@ api.register_command("run", function(ctx, args)
         return
     end
     local argv = ctx.settings.argv
+    ---@cast argv string[]
     api.start_task({id = "report"}, function(original)
         return api.run_process({argv = argv, cwd = cwd, stdin = original.text, max_output_bytes = 65536, timeout_ms = 5000})
     end, function(original, answer)

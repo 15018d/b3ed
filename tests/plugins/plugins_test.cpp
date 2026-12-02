@@ -14,6 +14,7 @@
 using namespace b3ed;
 using namespace b3ed::plugins;
 using namespace std::chrono_literals;
+namespace b3ed::embedded { extern const std::string_view lua_api_definitions; }
 namespace {
 std::string manifest_text(std::string id = "demo") {
     return "{\"api_version\":1,\"id\":\"" + id + R"(","name":"Demo","entry":"main.lua",
@@ -77,6 +78,35 @@ TEST_CASE("plugins: manifests are strict and versioned") {
         CHECK_FALSE(plugins::parse_manifest(json::write(*value)));
     }
     CHECK_FALSE(plugins::parse_manifest(std::string(65537, ' ')));
+}
+TEST_CASE("plugins: LuaLS declarations track the host export names") {
+    const test::TempDir dir;
+    file(dir.path(), "api_definitions.lua", embedded::lua_api_definitions);
+    file(dir.path(), "main.lua", R"lua(
+local host = require('b3ed')
+local definitions = require('api_definitions')
+b3ed = host
+local function check_exports(host_table, declared, prefix)
+    for name, value in pairs(host_table) do
+        if type(value) == 'function' then
+            assert(type(declared[name]) == 'function', 'Missing LuaLS declaration: ' .. prefix .. name)
+        end
+    end
+    for name, value in pairs(declared) do
+        if type(value) == 'function' then
+            assert(type(host_table[name]) == 'function', 'Unknown LuaLS declaration: ' .. prefix .. name)
+        end
+    end
+end
+assert(definitions.api_version == host.api_version, 'LuaLS API version differs from the host')
+check_exports(host, definitions, 'b3ed.')
+check_exports(host.json, definitions.json, 'b3ed.json.')
+host.register_command('hello', function() end)
+host.on('document_saved', function() end)
+)lua");
+    Runtime runtime(manifest(dir.path()));
+    const auto activated = runtime.call(request("activate"));
+    CHECK_MESSAGE(activated.find("ok")->as_bool() == true, json::write(activated));
 }
 TEST_CASE("plugins: declarative contributions do not require a Lua entry") {
     const auto pure = plugins::parse_manifest(R"({"api_version":1,"id":"assets","name":"Assets",

@@ -125,6 +125,7 @@ api.register_command("open", function(ctx)
     if not editable(ctx) then return end
     local note = notes[ctx.buffer]
     local path = note and note.path or ctx.settings.path
+    ---@cast path string
     if note and note.base and not path:match("^[/\\]") and not path:match("^%a:[/\\]") then path = note.base .. "/" .. path end
     api.show_form({id = "note", title = "Note", focus = true,
         fields = {{id = "path", label = "Path", text = path}},

@@ -49,7 +49,9 @@ local function link_at(text, at)
     if finish then return begin + 1, label_end - 1, finish, image end
 end
 function M.inline(text)
-    local spans, hidden = array(), {}
+    ---@type B3ed.Span[]
+    local spans = array()
+    local hidden = {}
     local function emit(value, style)
         if value == "" then return end
         value = value:gsub("\n", " ")
@@ -286,7 +288,7 @@ function M.cached(ctx)
     if not entry or entry.version <= ctx.version then cache[ctx.buffer] = {version = ctx.version, path = ctx.path, value = value, used = clock} end
     local count, oldest, used = 0, nil, math.huge
     for id, item in pairs(cache) do count = count + 1; if item.used < used then oldest, used = id, item.used end end
-    if count > 8 then cache[oldest] = nil end
+        if count > 8 and oldest then cache[oldest] = nil end
     return value
 end
 function M.forget(buffer) cache[buffer] = nil end
