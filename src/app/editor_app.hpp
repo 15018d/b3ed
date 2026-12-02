@@ -526,12 +526,9 @@ private:
     void git_apply_changes(const Buffer& b);  // отметки — всем видам буфера
     // Отметки буфера, актуальные для текущего текста (досчитать сейчас, если устарели);
     // nullptr — файл не в git или исходник ещё не пришёл (сообщение — в строке состояния).
-    const std::vector<LineChange>* git_current_changes(const Buffer& b);
     std::string git_blame_text() const;  // для строки состояния
     ui::TreeDecoration git_decoration(const std::filesystem::path& path) const;
     std::vector<std::filesystem::path> git_watch_dirs() const;
-    void git_goto_change(int direction);
-    void git_revert_change();
     void git_blame_file();
     void git_open_blame_view(const Buffer& b);
     void register_git_commands();

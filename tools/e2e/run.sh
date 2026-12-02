@@ -401,24 +401,7 @@ mkdir -p "$WORK/tree_drag/sub" && printf 'M' > "$WORK/tree_drag/m.txt"
 tabs tree_drag '' '.' drag:60,102,60,74 sleep:0.5 &&
     expect_tab tree_drag sub/m.txt 'M' && expect_tab tree_drag m.txt - && finish tree_drag ctrl+q
 
-# ---- git: отметки изменений (дифф с индексом), откат изменения, переход между изменениями
-# git_repo <каталог> <файл> <закоммиченное (printf)> <рабочее (printf)> — репозиторий с одним коммитом.
-git_repo() {
-    mkdir -p "$1" && git -C "$1" init -q && printf "$3" > "$1/$2" && git -C "$1" add "$2" &&
-        git -C "$1" -c user.name=E2E -c user.email=e2e@example.com -c commit.gpgsign=false commit -qm init &&
-        printf "$4" > "$1/$2"
-}
-# Изменённая строка и удалённая строка — Revert Change возвращает обе (по одной).
-git_repo "$WORK/git_revert" f.txt 'a\nb\nc\nd\n' 'a\nX\nc\n'
-# Команда — клавишей (не палитрой): на медленных сборках (TSan) набор в палитре отстаёт от ввода.
-KEYBINDINGS='[ { "keys": ["f6"], "command": "git.revert_change" } ]' \
-tabs git_revert '' 'f.txt' sleep:2 ctrl+Home Down F6 ctrl+End F6 ctrl+s sleep:0.5 &&
-    expect_tab git_revert f.txt 'a\nb\nc\nd\n' && finish git_revert ctrl+q
-
-# Alt+F5 — к следующему изменению (строка 7).
-git_repo "$WORK/git_next" g.txt '1\n2\n3\n4\n5\n6\n7\n8\n' '1\n2\n3\n4\n5\n6\nseven\n8\n'
-tabs git_next '' 'g.txt' sleep:2 ctrl+Home alt+F5 'text:!' ctrl+s sleep:0.3 &&
-    expect_tab git_next g.txt '1\n2\n3\n4\n5\n6\n!seven\n8\n' && finish git_next ctrl+q
+bash "$HERE/git_display.sh" "$B3ED" || failed=1
 
 # ---- языковой сервер (clangd, если установлен): правка до перехода — сервер видит текущий текст
 if command -v clangd >/dev/null; then

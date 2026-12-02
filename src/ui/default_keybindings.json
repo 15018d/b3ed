@@ -190,10 +190,6 @@
     { "keys": ["f8"], "command": "lsp.next_diagnostic", "context": [{ "key": "terminal_has_focus", "operand": false }] },
     { "keys": ["shift+f8"], "command": "lsp.previous_diagnostic", "context": [{ "key": "terminal_has_focus", "operand": false }] },
 
-    // ---- git (as in VS Code)
-    { "keys": ["alt+f5"], "command": "git.next_change", "context": [{ "key": "terminal_has_focus", "operand": false }] },
-    { "keys": ["shift+alt+f5"], "command": "git.previous_change", "context": [{ "key": "terminal_has_focus", "operand": false }] },
-
     // ---- side bar: active while it has keyboard focus
     { "keys": ["down"], "command": "sidebar.select_next", "context": [{ "key": "sidebar_has_focus" }, { "key": "terminal_has_focus", "operand": false }] },
     { "keys": ["up"], "command": "sidebar.select_previous", "context": [{ "key": "sidebar_has_focus" }, { "key": "terminal_has_focus", "operand": false }] },

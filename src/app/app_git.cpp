@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The b3ed Authors
 
-// Git в окне: отметки изменённых строк в гаттере (дифф с текстом из git считается здесь, по
-// снапшоту — без запуска git при наборе), blame текущей строки в строке состояния, цвет имён
-// в дереве по статусу, переход между изменениями и откат изменения. Сам git — в фоне
-// (workspace/git).
+// Git в окне: отметки строк в гаттере, цвета статусов в дереве и blame.
+// GitService запускает команды в фоне; отметки пересчитываются по снимку текста.
 
 #include "app/editor_app.hpp"
 
@@ -179,29 +177,6 @@ void EditorApp::git_apply_changes(const Buffer& b) {
         v->view().set_line_changes(it != git_buffers_.end() ? it->second.changes : std::vector<LineChange>{});
 }
 
-const std::vector<LineChange>* EditorApp::git_current_changes(const Buffer& b) {
-    const auto it = git_buffers_.find(b.id());
-    if (it == git_buffers_.end()) {
-        set_status(b.path() ? std::format("{} is not in a git repository", b.name()) : "Not a file", false);
-        return nullptr;
-    }
-    GitBuffer& gb = it->second;
-    if (!gb.base_known) {
-        set_status("Git: still reading the file from the repository", false);
-        return nullptr;
-    }
-    if (!gb.base) {
-        set_status(std::format("{} is new: not in git yet", b.name()), false);
-        return nullptr;
-    }
-    if (gb.diff_version != b.document().version()) {
-        gb.diff_version = b.document().version();
-        gb.changes = diff_lines(*gb.base, b.document().text().text());
-        git_apply_changes(b);
-    }
-    return &gb.changes;
-}
-
 std::string EditorApp::git_blame_text() const {
     const ui::EditorWidget* view = group_->active();
     const Buffer* b = buffer_of(view);
@@ -231,105 +206,6 @@ std::vector<std::filesystem::path> EditorApp::git_watch_dirs() const {
     for (const auto& [id, gb] : git_buffers_)
         if (!gb.git_dir.empty()) dirs.push_back(gb.git_dir);
     return dirs;
-}
-
-// ---- команды
-void EditorApp::git_goto_change(int direction) {
-    ui::EditorWidget* view = group_->active();
-    const Buffer* b = buffer_of(view);
-    const std::vector<LineChange>* current = b ? git_current_changes(*b) : nullptr;
-    if (!current) return;
-    if (current->empty()) {
-        set_status("No changes", false);
-        return;
-    }
-    const std::vector<LineChange>& changes = *current;
-    ui::EditorController& c = view->controller();
-    const TextSnapshot& text = c.document().text();
-    const std::size_t line = text.line_of_offset(c.selections().primary().head);
-    const LineChange* target = nullptr;
-    if (direction > 0) {
-        for (const LineChange& ch : changes)
-            if (ch.line > line) {
-                target = &ch;
-                break;
-            }
-        if (!target) target = &changes.front();  // по кругу
-    } else {
-        for (const LineChange& ch : changes)
-            if (ch.line + std::max<std::size_t>(ch.count, 1) <= line) target = &ch;
-        if (!target) target = &changes.back();
-    }
-    const std::size_t to = std::min(target->line, text.line_count() - 1);
-    c.set_selections(SelectionSet(Selection::caret(text.line_start(to))));
-    c.reveal_primary();
-    const std::size_t index = static_cast<std::size_t>(target - changes.data()) + 1;
-    set_status(std::format("Change {} of {}", index, changes.size()), false);
-}
-
-// Вернуть изменение под кареткой к тексту из git (одна правка, Ctrl+Z — обратно).
-void EditorApp::git_revert_change() {
-    ui::EditorWidget* view = group_->active();
-    Buffer* b = buffer_of(view);
-    const std::vector<LineChange>* changes = b ? git_current_changes(*b) : nullptr;
-    if (!changes) return;
-    const auto it = git_buffers_.find(b->id());
-    const std::optional<std::string>& base = it->second.base;
-    if (!base) return;
-    ui::EditorController& c = view->controller();
-    const TextSnapshot& text = c.document().text();
-    const std::size_t line = text.line_of_offset(c.selections().primary().head);
-    const auto ch = std::ranges::find_if(*changes, [&](const LineChange& x) {
-        return x.kind == LineChange::Kind::kDeleted ? x.line == line || x.line == line + 1
-                                                    : line >= x.line && line < x.line + x.count;
-    });
-    if (ch == changes->end()) {
-        set_status("No change at the caret", false);
-        return;
-    }
-    // Тексты — строки, разделённые '\n' (как в диффе): кусок заменяет строки [line, line+count)
-    // текущего текста строками [base_line, base_line+base_count) исходного.
-    std::vector<std::string_view> base_lines;
-    for (std::string_view rest = *base;;) {
-        const std::size_t nl = rest.find('\n');
-        base_lines.push_back(rest.substr(0, nl));
-        if (nl == std::string_view::npos) break;
-        rest.remove_prefix(nl + 1);
-    }
-    std::string joined;
-    for (std::size_t i = ch->base_line; i < ch->base_line + ch->base_count && i < base_lines.size(); ++i) {
-        if (i > ch->base_line) joined.push_back('\n');
-        joined += base_lines[i];
-    }
-    const std::size_t n = text.line_count();
-    std::size_t start = 0;
-    std::size_t end = 0;
-    std::string replacement;
-    if (ch->count > 0 && ch->base_count > 0) {  // изменено: содержимое строк, переводы строк — те же
-        start = text.line_start(ch->line);
-        end = text.line_end(ch->line + ch->count - 1);
-        replacement = std::move(joined);
-    } else if (ch->count == 0) {  // удалено: вставить строки обратно
-        if (ch->line < n) {
-            start = end = text.line_start(ch->line);
-            replacement = joined + "\n";
-        } else {
-            start = end = text.size();
-            replacement = "\n" + joined;
-        }
-    } else if (ch->line + ch->count < n) {  // добавлено: убрать строки вместе с их переводами
-        start = text.line_start(ch->line);
-        end = text.line_start(ch->line + ch->count);
-    } else {  // добавлено в конце: убрать и перевод строки перед ними
-        start = ch->line > 0 ? text.line_start(ch->line) - 1 : 0;
-        end = text.size();
-    }
-    if (const Status st = c.document_ptr()->replace(start, end - start, replacement); !st) {
-        set_status(st.error().message, true);
-        return;
-    }
-    c.set_selections(SelectionSet(Selection::caret(start)));
-    set_status("Reverted the change (undo restores it)", false);
 }
 
 void EditorApp::git_blame_file() {
@@ -391,11 +267,7 @@ void EditorApp::git_open_blame_view(const Buffer& b) {
 }
 
 void EditorApp::register_git_commands() {
-    add_command("git.next_change", [this] { git_goto_change(1); });
-    add_command("git.previous_change", [this] { git_goto_change(-1); });
-    add_command("git.revert_change", [this] { git_revert_change(); });
     add_command("git.blame_file", [this] { git_blame_file(); });
-    add_command("git.refresh", [this] { git_refresh(); });
 }
 
 }  // namespace b3ed::app

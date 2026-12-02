@@ -239,7 +239,7 @@ const SettingsSchema& builtin_schema() {
         });
         s.add({.key = "menu_git", .title = "Show Git menu", .category = "menu",
                .default_value = false,
-               .description = "Show the Git section in the top menu bar. Commands remain available in the command palette.",
+               .description = "Show Blame File in the Git menu. The command is also available in the command palette.",
                .user_only = true,
         });
         s.add({.key = "menu_terminal", .title = "Show Terminal menu", .category = "menu",

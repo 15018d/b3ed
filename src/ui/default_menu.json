@@ -137,12 +137,7 @@
         { "caption": "Language Server Log", "command": "lsp.show_log" },
     ] },
     { "id": "git", "caption": "Git", "children": [
-        { "caption": "Next Change", "command": "git.next_change" },
-        { "caption": "Previous Change", "command": "git.previous_change" },
-        { "caption": "Revert Change", "command": "git.revert_change" },
-        { "caption": "-" },
         { "caption": "Blame File", "command": "git.blame_file" },
-        { "caption": "Refresh", "command": "git.refresh" },
     ] },
     { "id": "terminal", "caption": "Terminal", "children": [
         { "command": "terminal.toggle", "checkbox": [{ "key": "terminal_visible" }] },

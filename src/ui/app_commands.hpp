@@ -181,11 +181,7 @@
     X(LspRestart, "lsp.restart", "LSP: Restart Language Servers")                                  \
     X(LspShowLog, "lsp.show_log", "LSP: Show Language Server Log")                                 \
     /* git */                                                                                      \
-    X(GitNextChange, "git.next_change", "Git: Next Change")                                        \
-    X(GitPreviousChange, "git.previous_change", "Git: Previous Change")                            \
-    X(GitRevertChange, "git.revert_change", "Git: Revert Change")                                  \
     X(GitBlameFile, "git.blame_file", "Git: Blame File")                                           \
-    X(GitRefresh, "git.refresh", "Git: Refresh")                                                   \
     /* боковая панель (активны, пока она в фокусе) */                                              \
     X(SidebarNext, "sidebar.select_next", "Side Bar: Select Next")                                 \
     X(SidebarPrevious, "sidebar.select_previous", "Side Bar: Select Previous")                     \
