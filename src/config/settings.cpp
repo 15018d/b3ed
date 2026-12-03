@@ -4,6 +4,7 @@
 #include "config/settings.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <ranges>
 #include <utility>
@@ -93,6 +94,7 @@ std::string SettingsSchema::validate(const SettingSpec& spec, const json::Value&
             if (!item.as_string()) return std::format("expected an array of strings, found {}", to_string(item.type()));
     }
     if (const auto n = value.as_number()) {
+        if (!std::isfinite(*n)) return "expected a finite number";
         if ((spec.min && *n < *spec.min) || (spec.max && *n > *spec.max)) {
             return std::format("must be between {} and {}", spec.min ? format_number(*spec.min) : "-inf",
                                spec.max ? format_number(*spec.max) : "inf");

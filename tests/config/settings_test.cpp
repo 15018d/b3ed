@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 
 #include <fstream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -58,6 +59,20 @@ TEST_CASE("settings: defaults and layers") {
     CHECK(s.get_number("font_size") == 18.0);
     s.clear_layer(Layer::kUser);
     CHECK(s.get_int("tab_size") == 4);
+}
+
+TEST_CASE("settings: non-finite numbers cannot replace a valid value") {
+    const SettingsSchema schema = test_schema();
+    Settings settings(schema);
+    REQUIRE(settings.set(Layer::kUser, "font_size", 18.0));
+    for (const double value :
+         {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
+          -std::numeric_limits<double>::infinity()}) {
+        const auto status = settings.set(Layer::kUser, "font_size", value);
+        REQUIRE_FALSE(status);
+        CHECK(status.error().message.find("finite") != std::string::npos);
+        CHECK(settings.get_number("font_size") == 18.0);
+    }
 }
 
 TEST_CASE("settings: whitespace modes validate and inherit per-language overrides") {

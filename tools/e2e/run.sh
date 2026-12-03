@@ -209,10 +209,15 @@ tabs tabs_close '' 'c.txt' ctrl+n text:lost ctrl+w Escape ctrl+w ctrl+w Down Dow
 tabs tabs_reopen '' 'd.txt e.txt' ctrl+w text:D ctrl+shift+t text:E ctrl+s ctrl+Tab ctrl+s sleep:0.3 &&
     expect_tab tabs_reopen e.txt 'E' && expect_tab tabs_reopen d.txt 'D' && finish tabs_reopen ctrl+q
 
-# Без hot exit: выход с двумя несохранёнными файлами — подтверждение вторым Ctrl+Q, на диск ничего не пишется.
+# Без hot exit: повторный Ctrl+Q не закрывает окно; выход требует явного Discard Changes.
 tabs tabs_quit '{ "hot_exit": false }' 'h.txt i.txt' text:I ctrl+Tab text:H ctrl+q sleep:0.3 &&
     if kill -0 "$LIVE_PID" 2>/dev/null; then
-        finish tabs_quit ctrl+q && expect_tab tabs_quit h.txt - && expect_tab tabs_quit i.txt -
+        python3 "$HERE/xkeys.py" ctrl+q sleep:0.3
+        if kill -0 "$LIVE_PID" 2>/dev/null; then
+            finish tabs_quit Down Down Return && expect_tab tabs_quit h.txt - && expect_tab tabs_quit i.txt -
+        else
+            echo "FAIL tabs_quit: repeated quit discarded changes"; failed=1
+        fi
     else
         echo "FAIL tabs_quit: quit without confirmation"; failed=1
     fi

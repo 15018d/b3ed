@@ -166,6 +166,18 @@ def smoke_install(installation):
         assert "editor.toggle_word_wrap" in invoke("--print-default-keybindings").stdout
     print("ok   install_relocated_cli_and_defaults", flush=True)
 
+    if installation.gui:
+        cli_environment = dict(environment)
+        cli_environment.pop("DISPLAY", None)
+        cli_environment.pop("WAYLAND_DISPLAY", None)
+        for option in ("--font-size", "--text-contrast", "--scroll"):
+            for value in ("nan", "NaN", "-nan", "inf", "-inf", "infinity", "1e999"):
+                result = subprocess.run([executable, option, value], env=cli_environment, cwd=empty,
+                                        capture_output=True, text=True, timeout=30)
+                assert result.returncode == 2, (option, value, result.returncode, result.stderr)
+                assert f"invalid {option}" in result.stderr, (option, value, result.stderr)
+        print("ok   install_cli_rejects_nonfinite_numbers_without_display", flush=True)
+
     # Корень встроенного плагина намеренно отсутствует: Lua-модули должны прийти из бинарника.
     context = {"buffer": 1, "version": 1, "language": "markdown", "text": "word",
                "selections": [{"start": 0, "finish": 4}]}

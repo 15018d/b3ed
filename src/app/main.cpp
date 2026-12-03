@@ -3,6 +3,7 @@
 
 #include <charconv>
 #include <clocale>
+#include <cmath>
 #include <cstdio>
 #include <span>
 #include <string_view>
@@ -49,7 +50,7 @@ void print(std::FILE* f, std::string_view s) { std::fwrite(s.data(), 1, s.size()
 
 [[maybe_unused]] bool parse_float(std::string_view s, float& out) {
     const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), out);
-    return ec == std::errc{} && ptr == s.data() + s.size();
+    return ec == std::errc{} && ptr == s.data() + s.size() && std::isfinite(out);
 }
 
 int b3ed_main(int argc, char** argv) {
