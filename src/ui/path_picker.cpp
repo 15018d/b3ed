@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "platform/fs.hpp"
+#include "workspace/directory_listing.hpp"
 
 namespace b3ed::ui {
 namespace {
@@ -16,14 +17,6 @@ constexpr std::string_view kUp = "..";
 constexpr std::string_view kThisFolder = "<this folder>";
 constexpr std::string_view kSaveTyped = "<save typed>";
 constexpr std::string_view kOpenTyped = "<open typed>";
-
-// Каталог текущего запроса — читается один раз, пока пользователь набирает имя в нём.
-struct ListingCache {
-    std::filesystem::path dir;
-    std::vector<DirEntry> entries;
-    std::string error;
-    bool valid = false;
-};
 
 }  // namespace
 
@@ -44,23 +37,7 @@ QuickPanelSpec make_path_picker(const PathPickerOptions& options, std::function<
                                 std::function<void(std::string)> set_query) {
     const PathPickerMode mode = options.mode;
     const std::filesystem::path base = options.start_dir;
-    auto cache = std::make_shared<ListingCache>();
-    const FileFilter filter = options.filter;
-
-    const auto listing = [cache, filter](const std::filesystem::path& dir) -> const ListingCache& {
-        if (!cache->valid || cache->dir != dir) {
-            cache->dir = dir;
-            cache->valid = true;
-            cache->entries.clear();
-            cache->error.clear();
-            if (auto list = list_directory(dir, filter)) {
-                cache->entries = std::move(*list);
-            } else {
-                cache->error = list.error().message;
-            }
-        }
-        return *cache;
-    };
+    const auto listing = std::make_shared<DirectoryListing>(options.filter, options.wake);
 
     QuickPanelSpec spec;
     switch (mode) {
@@ -82,15 +59,18 @@ QuickPanelSpec make_path_picker(const PathPickerOptions& options, std::function<
 
     spec.items = [mode, base, listing](std::string_view query) {
         const PathQuery q = split_path_query(query, base);
-        const ListingCache& l = listing(q.dir);
+        listing->request(q);
+        const auto snapshot = listing->snapshot();
+        if (!snapshot) return std::vector<QuickItem>{};
+        const auto& l = *snapshot;
+        if (!l.error.empty()) return std::vector<QuickItem>{};
         std::vector<QuickItem> special;
         std::vector<QuickItem> entries;
         // Особые пункты — первыми: Enter по умолчанию делает самое ожидаемое.
         if (mode == PathPickerMode::kOpenFolder && q.name.empty())
             special.push_back({.id = std::string(kThisFolder), .label = "Open this folder", .detail = fs::to_utf8(q.dir)});
         if (mode == PathPickerMode::kSaveFile && !q.name.empty()) {
-            std::error_code ec;
-            const bool exists = std::filesystem::exists(q.dir / fs::from_utf8(q.name), ec);
+            const bool exists = l.target_exists;
             special.push_back({.id = std::string(kSaveTyped), .label = std::format("Save as {}", q.name),
                                .detail = exists ? "replaces the existing file" : fs::to_utf8(q.dir)});
         }
@@ -100,7 +80,7 @@ QuickPanelSpec make_path_picker(const PathPickerOptions& options, std::function<
             if (mode == PathPickerMode::kOpenFolder && !e.is_dir) continue;
             entries.push_back({.id = e.name, .label = e.is_dir ? e.name + "/" : e.name, .hint = e.is_dir ? "folder" : ""});
         }
-        fuzzy_filter(entries, q.name);
+        bounded_fuzzy_filter(entries, q.name);
         // Набранное имя не нашлось — Enter откроет его как новый файл.
         if (mode == PathPickerMode::kOpenFile && !q.name.empty() && entries.empty())
             special.push_back({.id = std::string(kOpenTyped), .label = std::format("Open {}", q.name), .detail = "new file"});
@@ -108,6 +88,12 @@ QuickPanelSpec make_path_picker(const PathPickerOptions& options, std::function<
         return special;
     };
 
+    spec.poll = [listing] { return listing->poll(); };
+    spec.empty_message = [listing] {
+        const auto snapshot = listing->snapshot();
+        if (!snapshot) return std::string("Reading folder...");
+        return snapshot->error.empty() ? std::string("No matching files") : snapshot->error;
+    };
     spec.on_complete = [base](const QuickItem& item, std::string_view query) -> std::optional<std::string> {
         const PathQuery q = split_path_query(query, base);
         if (item.id == kUp) return directory_query(q.dir.parent_path());

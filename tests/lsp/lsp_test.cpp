@@ -5,6 +5,8 @@
 #include "platform/fs.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <condition_variable>
 #include <chrono>
 #include <deque>
 #include <filesystem>
@@ -221,9 +223,25 @@ public:
         return received_;
     }
     bool fail_initialize = false;
+    bool ignore_initialize = false;
+    std::atomic<bool> block_writes{false};
+    std::atomic<bool> writing{false};
+    std::atomic<bool> fail_write{false};
 
     Status open() override { return {}; }
+    void abort() override {
+        const std::scoped_lock lock(block_mutex_);
+        aborted_ = true;
+        block_cv_.notify_all();
+    }
     Status send(std::string_view bytes) override {
+        if (fail_write) return Error{0, std::string(2 * 1024 * 1024, 'w')};
+        if (block_writes) {
+            std::unique_lock lock(block_mutex_);
+            writing = true;
+            block_cv_.wait(lock, [&] { return aborted_; });
+            return Error{0, "aborted"};
+        }
         reader_.feed(bytes);
         for (;;) {
             auto m = reader_.next();
@@ -238,6 +256,7 @@ public:
             if (!method) continue;  // ответ клиента на наш запрос
             const std::string& name = *method->as_string();
             if (name == "initialize") {
+                if (ignore_initialize) continue;
                 if (fail_initialize) {
                     reply_error(*id, "no");
                 } else {
@@ -283,6 +302,9 @@ private:
         o.set("error", std::move(e));
         push(o);
     }
+    std::mutex block_mutex_;
+    std::condition_variable block_cv_;
+    bool aborted_ = false;
     MessageReader reader_;
     mutable std::mutex mutex_;
     std::vector<json::Value> received_;
@@ -379,6 +401,7 @@ TEST_CASE("lsp: failed initialize and a crashing server are reported") {
     REQUIRE(client.start());
     pump(client, [&] { return !error.empty(); });
     CHECK(error.find("initialize failed: no") != std::string::npos);
+    CHECK_FALSE(pending.empty());
     CHECK(client.state() == Client::State::kStopped);
 }
 
@@ -596,4 +619,225 @@ TEST_CASE("lsp: workspace edits without a handler are rejected explicitly") {
     REQUIRE(result);
     REQUIRE(result->find("applied"));
     CHECK(result->find("applied")->as_bool() == false);
+}
+
+TEST_CASE("lsp: cancellation, deadlines and stop release pending handlers") {
+    auto transport = std::make_unique<FakeServer>();
+    auto& server = *transport;
+    Client client({.name = "fake", .root = "/tmp", .initialization_options = {}, .wake = [] {},
+                   .request_timeout = std::chrono::milliseconds(50), .max_pending = 4}, std::move(transport));
+    auto held = std::make_shared<int>(42);
+    std::weak_ptr<int> weak = held;
+    bool cancelled_called = false;
+    const auto cancelled = client.request("never", {}, [held, &cancelled_called](const auto*, const auto&) {
+        cancelled_called = true;
+    });
+    held.reset();
+    REQUIRE_FALSE(weak.expired());
+    client.cancel(cancelled);  // ещё до initialize: не должен попасть на сервер
+    CHECK(weak.expired());
+    REQUIRE(client.start());
+    pump(client, [&] { return client.state() == Client::State::kRunning; });
+    CHECK_FALSE(cancelled_called);
+    CHECK(std::ranges::none_of(server.messages(), [](const json::Value& m) {
+        const auto* method = m.find("method");
+        return method && method->as_string() && *method->as_string() == "never";
+    }));
+    int timed_out = 0;
+    const auto id = client.request("silent", {}, [&](const auto* result, const std::string& error) {
+        CHECK(result == nullptr);
+        CHECK(error.find("timed out") != std::string::npos);
+        ++timed_out;
+    });
+    REQUIRE(client.next_deadline());
+    pump(client, [&] { return timed_out != 0; });
+    CHECK(timed_out == 1);
+    json::Object late;
+    late.set("id", id);
+    late.set("result", 42);
+    server.push(late);
+    client.poll();
+    CHECK(timed_out == 1);
+
+    held = std::make_shared<int>(1);
+    weak = held;
+    int stopped = 0;
+    client.request("silent", {}, [held, &stopped](const auto* result, const std::string& error) {
+        CHECK(result == nullptr);
+        CHECK_FALSE(error.empty());
+        ++stopped;
+    });
+    held.reset();
+    client.stop();
+    CHECK(stopped == 1);
+    CHECK(weak.expired());
+}
+
+TEST_CASE("lsp: pending quota rejects excess requests and initialization expires") {
+    SUBCASE("pending quota") {
+        auto transport = std::make_unique<FakeServer>();
+        Client client({.name = "fake", .root = "/tmp", .initialization_options = {}, .wake = [] {},
+                       .max_pending = 2}, std::move(transport));
+        REQUIRE(client.start());
+        pump(client, [&] { return client.state() == Client::State::kRunning; });
+        CHECK(client.request("silent", {}, {}) != 0);
+        CHECK(client.request("silent", {}, {}) != 0);
+        int rejected = 0;
+        CHECK(client.request("silent", {}, [&](const auto*, const std::string& error) {
+            CHECK_FALSE(error.empty());
+            ++rejected;
+        }) == 0);
+        CHECK(rejected == 1);
+        CHECK(client.state() == Client::State::kRunning);
+    }
+    SUBCASE("initialize deadline") {
+        auto transport = std::make_unique<FakeServer>();
+        transport->ignore_initialize = true;
+        Client client({.name = "fake", .root = "/tmp", .initialization_options = {}, .wake = [] {},
+                       .initialize_timeout = std::chrono::milliseconds(20)}, std::move(transport));
+        int failed = 0;
+        client.request("silent", {}, [&](const auto*, const std::string&) { ++failed; });
+        REQUIRE(client.start());
+        pump(client, [&] { return client.state() == Client::State::kStopped; });
+        CHECK(client.state() == Client::State::kStopped);
+        CHECK(failed == 1);
+    }
+}
+
+TEST_CASE("lsp: blocked transport is aborted before writer join") {
+    auto transport = std::make_unique<FakeServer>();
+    auto& server = *transport;
+    auto client = std::make_unique<Client>(Client::Options{
+        .name = "fake", .root = "/tmp", .initialization_options = {}, .wake = [] {}}, std::move(transport));
+    REQUIRE(client->start());
+    pump(*client, [&] { return client->state() == Client::State::kRunning; });
+    server.block_writes = true;
+    client->notify("blocked", {});
+    pump(*client, [&] { return server.writing.load(); });
+    REQUIRE(server.writing);
+    bool expired = false;
+    SUBCASE("destroy immediately") {}
+    SUBCASE("a prior stop already exhausted the grace period") {
+        client->stop();
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        expired = true;
+    }
+    const auto before = Client::Clock::now();
+    client.reset();
+    const auto elapsed = Client::Clock::now() - before;
+    CHECK(elapsed < std::chrono::seconds(2));
+    if (expired) CHECK(elapsed < std::chrono::milliseconds(250));
+}
+
+TEST_CASE("lsp: queue overflow disconnects instead of dropping document changes") {
+    auto transport = std::make_unique<FakeServer>();
+    auto& server = *transport;
+    Client client({.name = "fake", .root = "/tmp", .initialization_options = {}, .wake = [] {},
+                   .max_queue_bytes = 32768}, std::move(transport));
+    int errors = 0;
+    client.on_error = [&](const std::string&) { ++errors; };
+    REQUIRE(client.start());
+    pump(client, [&] { return client.state() == Client::State::kRunning; });
+    SUBCASE("in-flight output is charged to the budget") {
+        server.block_writes = true;
+        client.notify("textDocument/didChange", std::string(20000, 'x'));
+        pump(client, [&] { return server.writing.load(); });
+        REQUIRE(server.writing);
+        client.notify("textDocument/didChange", std::string(20000, 'y'));
+    }
+    SUBCASE("incoming data") {
+        server.receive(encode_message(std::string(40000, 'x')));
+    }
+    client.poll();
+    CHECK(client.state() == Client::State::kStopped);
+    CHECK(errors == 1);
+    client.poll();
+    CHECK(errors == 1);
+}
+
+TEST_CASE("lsp: polling is bounded and every log source respects the byte cap") {
+    auto transport = std::make_unique<FakeServer>();
+    auto& server = *transport;
+    Client client({.name = "fake", .root = "/tmp", .initialization_options = {}, .wake = [] {},
+                   .poll_batch = 2}, std::move(transport));
+    REQUIRE(client.start());
+    pump(client, [&] { return client.state() == Client::State::kRunning; });
+    int count = 0;
+    client.on_notification = [&](const std::string&, const json::Value&) { ++count; };
+    json::Object notification;
+    notification.set("method", "test");
+    for (int i = 0; i < 5; ++i) server.push(notification);
+    client.poll();
+    CHECK(count == 2);
+    client.poll();
+    CHECK(count == 4);
+    client.poll();
+    CHECK(count == 5);
+    server.log(std::string(2 * 1024 * 1024, 'x'));
+    CHECK(client.log_text().size() == 1024 * 1024);
+    for (int i = 0; i < 40000; ++i) server.receive("Content-Length: nope\r\n\r\n");
+    const auto log = client.log_text();
+    CHECK(log.size() <= 1024 * 1024);
+    CHECK(log.ends_with("LSP: bad Content-Length 'nope'\n"));
+    server.fail_write = true;
+    client.notify("write failure", {});
+    pump(client, [&] { return client.state() == Client::State::kStopped; });
+    CHECK(client.log_text().size() == 1024 * 1024);
+    CHECK(client.log_text().ends_with("www\n"));
+}
+
+#ifndef _WIN32
+TEST_CASE("lsp: process transport interrupts a full pipe held by a server child") {
+    std::string command;
+    SUBCASE("leader is still running") { command = "sleep 10 & wait"; }
+    SUBCASE("exited leader left a child holding stdin") {
+        command = "exec 3<&0; sleep 10 <&3 >/dev/null 2>&1 & exit 0";
+    }
+    auto client = std::make_unique<Client>(Client::Options{.name = "blocked", .root = "/tmp",
+                   .initialization_options = std::string(2 * 1024 * 1024, 'x'), .wake = [] {}},
+                  process_transport({.argv = {"sh", "-c", command}}));
+    REQUIRE(client->start());
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    const auto before = Client::Clock::now();
+    client.reset();
+    CHECK(Client::Clock::now() - before < std::chrono::seconds(2));
+}
+#endif
+
+TEST_CASE("lsp: final replies are drained in bounded batches before reporting server exit") {
+    auto transport = std::make_unique<FakeServer>();
+    auto& server = *transport;
+    Client client({.name = "fake", .root = "/tmp", .initialization_options = {}, .wake = [] {},
+                   .poll_batch = 2}, std::move(transport));
+    REQUIRE(client.start());
+    pump(client, [&] { return client.state() == Client::State::kRunning; });
+    bool answered = false;
+    const auto id = client.request("silent", {}, [&](const json::Value* result, const std::string&) {
+        REQUIRE(result);
+        CHECK(result->as_integer() == 42);
+        answered = true;
+    });
+    int errors = 0;
+    int received = 0;
+    client.on_error = [&](const std::string&) { ++errors; };
+    client.on_notification = [&](const std::string&, const json::Value&) { ++received; };
+    json::Object notification;
+    notification.set("method", "test");
+    for (int i = 0; i < 4; ++i) server.push(notification);
+    json::Object reply;
+    reply.set("id", id);
+    reply.set("result", 42);
+    server.push(reply);
+    server.closed(1);
+    client.poll();
+    CHECK(received == 2);
+    CHECK_FALSE(answered);
+    CHECK(errors == 0);
+    client.poll();
+    CHECK(received == 4);
+    CHECK(errors == 0);
+    client.poll();
+    CHECK(answered);
+    CHECK(errors == 1);
+    CHECK(client.state() == Client::State::kStopped);
 }

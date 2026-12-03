@@ -54,12 +54,14 @@ bool EditorApp::signature_visible() const {
 }
 
 void EditorApp::completion_close() {
+    completion_request_.cancel();
     completion_.reset();
     ++completion_generation_;
     if (completion_visible()) host_->remove_popup(*completion_popup_);
 }
 
 void EditorApp::signature_close() {
+    signature_request_.cancel();
     signature_open_ = false;
     ++signature_generation_;
     if (signature_visible()) host_->remove_popup(*signature_popup_);
@@ -106,10 +108,14 @@ void EditorApp::completion_request(bool explicit_invoke, std::string_view trigge
     completion_ = std::move(c);
     if (completion_visible()) host_->remove_popup(*completion_popup_);
     const lsp::Encoding enc = client.encoding();
-    client.request("textDocument/completion", std::move(params),
+    completion_request_.cancel();
+    completion_request_.client = &client;
+    completion_request_.lifetime = t->server->lifetime;
+    completion_request_.id = client.request("textDocument/completion", std::move(params),
                    [this, generation, text, enc](const json::Value* r, const std::string&) {
                        if (generation != completion_generation_ || !completion_)
                            return;  // устарел или закрыли
+                       completion_request_.id = 0;
                        if (!r) {
                            completion_close();
                            return;
@@ -344,12 +350,16 @@ void EditorApp::signature_request() {
     ui::EditorWidget* view = t->view;
     const std::uint64_t version = signature_version_;
     const std::uint64_t buffer = t->buffer->id();
-    client.request(
+    signature_request_.cancel();
+    signature_request_.client = &client;
+    signature_request_.lifetime = t->server->lifetime;
+    signature_request_.id = client.request(
         "textDocument/signatureHelp", std::move(params),
         [this, generation, view, version, buffer, caret](const json::Value* r, const std::string&) {
             if (generation != signature_generation_ || group_->active() != view ||
                 host_->focus() != view)
                 return;
+            signature_request_.id = 0;
             const Buffer* current = workspace_.find(buffer);
             if (!current || current->document().version() != version ||
                 view->controller().selections().primary().head != caret)

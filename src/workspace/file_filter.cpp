@@ -86,21 +86,29 @@ bool FileFilter::excluded(std::string_view name, bool is_dir) const noexcept {
     return std::ranges::any_of(patterns, [&](const std::string& p) { return glob_match(p, name); });
 }
 
-Result<std::vector<DirEntry>> list_directory(const std::filesystem::path& dir, const FileFilter& filter) {
+Result<std::vector<DirEntry>> list_directory(const std::filesystem::path& dir, const FileFilter& filter,
+                                             const DirectoryReadOptions& options) {
     if (const auto status = fs::check_path_support(dir); !status) return status.error();
     std::error_code ec;
     std::filesystem::directory_iterator it(dir, std::filesystem::directory_options::skip_permission_denied, ec);
     if (ec) return Error{ec.value(), std::format("{}: {}", fs::to_utf8(dir), ec.message())};
     std::vector<DirEntry> out;
+    std::size_t bytes = 0;
     for (const std::filesystem::directory_iterator end; it != end; it.increment(ec)) {
         if (ec) break;
+        if (options.cancelled && options.cancelled()) return Error{0, "Directory reading cancelled"};
         std::error_code type_ec;
         const bool is_dir = it->is_directory(type_ec);  // по ссылке — тип цели
         if (type_ec) continue;
         std::string name = fs::to_utf8(it->path().filename());
         if (filter.excluded(name, is_dir)) continue;
+        const auto entry_bytes = sizeof(DirEntry) + name.capacity() + 1;
+        if (out.size() >= options.max_entries || entry_bytes > options.max_bytes - bytes)
+            return Error{0, "Directory is too large to display"};
+        bytes += entry_bytes;
         out.push_back({std::move(name), is_dir});
     }
+    if (ec) return Error{ec.value(), std::format("{}: {}", fs::to_utf8(dir), ec.message())};
     std::ranges::sort(out, [](const DirEntry& a, const DirEntry& b) {
         if (a.is_dir != b.is_dir) return a.is_dir;
         return natural_compare(a.name, b.name) < 0;

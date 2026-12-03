@@ -22,32 +22,50 @@ void FontMeasurer::set_fonts(render::FontSet& fonts) {
     ++revision_;
     fonts_ = &fonts;
     cache_.clear();
+    cached_bytes_ = 0;
 }
 
 void FontMeasurer::set_tab_width(int tab_width) { if (tab_width_ != tab_width) ++revision_; tab_width_ = tab_width; }  // кеш различает ширину таба
 
-const LineLayout& FontMeasurer::layout(std::string_view line, int tab_width) {
-    // Ширина таба — в ключе, только если в строке есть таб: ключ такой строки начинается
-    // с '\t', а строка без табов так начинаться не может — ключи не пересекаются.
+void FontMeasurer::set_key(std::string_view line, int tab_width) {
+    const bool truncated = line.size() > kMaxLayoutBytes;
+    if (truncated) line = line.substr(0, grapheme::floor(line, kMaxLayoutBytes));
+    // В ключе только реально раскладываемый префикс; флаг отличает усечённую строку
+    // от полной. Граница графемы зависит и от первого символа за пределом префикса.
     key_.clear();
-    if (line.find('\t') != std::string_view::npos) {
-        key_.push_back('\t');
-        key_.push_back(static_cast<char>(tab_width));
-    }
+    key_.push_back(truncated ? '1' : '0');
+    key_.push_back(line.find('\t') == std::string_view::npos ? '\0' : static_cast<char>(tab_width));
     key_.append(line);
+}
+
+const LineLayout& FontMeasurer::layout(std::string_view line, int tab_width) {
+    set_key(line, tab_width);
     if (const auto it = cache_.find(key_); it != cache_.end()) return it->second;
-    if (cache_.size() >= kMaxCachedLines) cache_.clear();
     LineLayout l;
     build(line, tab_width, l);
-    return cache_.emplace(key_, std::move(l)).first->second;
+    // Учитываем выделенные ёмкости, а не только число строк: длинная строка содержит
+    // десятки тысяч кареток и глифов. Ключ копируется с собственной ёмкостью.
+    std::string key(key_);
+    const auto bytes = sizeof(std::pair<const std::string, LineLayout>) + key.capacity() + 1 +
+        (l.carets.capacity() * sizeof(LineLayout::Caret)) + (l.glyphs.capacity() * sizeof(LineLayout::Glyph));
+    if (bytes > kMaxCacheBytes) {
+        uncached_layout_ = std::move(l);
+        return uncached_layout_;
+    }
+    if (cache_.size() >= kMaxCachedLines || bytes > kMaxCacheBytes - cached_bytes_) {
+        cache_.clear();
+        cached_bytes_ = 0;
+    }
+    cached_bytes_ += bytes;
+    return cache_.emplace(std::move(key), std::move(l)).first->second;
 }
 
 void FontMeasurer::draw_text(render::GlyphCache& glyphs, std::string_view text, float x,
                              float baseline, render::Color color) {
     // layout() может очистить полный кеш. Во время рисования это недопустимо:
     // например, подсветка совпадений ещё использует раскладку полной строки.
-    key_.assign(text);
-    const auto cached = text.find('\t') == std::string_view::npos ? cache_.find(key_) : cache_.end();
+    set_key(text, tab_width_);
+    const auto cached = cache_.find(key_);
     const LineLayout* shaped = nullptr;
     if (cached != cache_.end()) {
         shaped = &cached->second;

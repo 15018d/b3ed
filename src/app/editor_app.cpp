@@ -283,6 +283,7 @@ void EditorApp::after_events() {
     poll_reads();
     poll_disk_comparison();
     process_file_changes();
+    quick_->poll();
     run_plugin_form_action();
     // Пока Ctrl+P открыта, изменения папки и правил сразу обновляют её результаты.
     if (project_ && index_dirty_ && quick_->is_open() && quick_->name() == "goto_file") {
@@ -387,6 +388,7 @@ std::optional<std::chrono::milliseconds> EditorApp::next_timeout() const {
     const auto earliest = [&](std::optional<Clock::time_point> t) {
         if (t && (!at || *t < *at)) at = t;
     };
+    for (const auto& server : lsp_servers_) earliest(server->client->next_deadline());
     earliest(workspace_.next_auto_save());
     if (!session_restorer_) earliest(session_due_);
     earliest(git_diff_due_);

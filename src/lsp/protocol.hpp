@@ -27,6 +27,7 @@ std::string encode_message(const json::Value& message);
 // Разбор входящего потока: куски байт в любом разбиении → целые сообщения.
 class MessageReader {
 public:
+    std::size_t buffered_bytes() const noexcept { return buffer_.size(); }
     void feed(std::string_view data) { buffer_.append(data); }
     // Следующее сообщение; nullopt — данных пока не хватает. Ошибка разбора кадра —
     // Error (поток испорчен: сервер пишет не протокол — например, в stdout вывел лог).

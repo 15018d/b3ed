@@ -154,3 +154,31 @@ TEST_CASE("font_measurer graphemes: layout truncation ends before a complete clu
     const auto& clipped = m.layout(oversized); CHECK(clipped.truncated); REQUIRE(clipped.carets.size() == 1);
     CHECK(clipped.carets.back().byte == 0);
 }
+
+TEST_CASE("font_measurer: long unique lines stay within the cache byte budget") {
+    auto fonts = system_fonts();
+    if (!fonts) {
+        MESSAGE("no monospace font installed — skipping");
+        return;
+    }
+    FontMeasurer m(*fonts);
+    std::string line(FontMeasurer::kMaxLayoutBytes, 'a');
+    for (int i = 0; i < 32; ++i) {
+        line[0] = static_cast<char>('A' + i);
+        const auto& layout = m.layout(line);
+        REQUIRE_FALSE(layout.glyphs.empty());
+        CHECK(layout.carets.back().byte == line.size());
+        CHECK(m.cached_bytes() <= FontMeasurer::kMaxCacheBytes);
+    }
+    CHECK(m.cached_bytes() > 0);
+    const auto& truncated = m.layout(line + "extra");
+    CHECK(truncated.truncated);
+    const auto bytes = m.cached_bytes();
+    (void)m.layout(line + "another suffix");
+    CHECK(m.cached_bytes() == bytes);  // одинаковый усечённый префикс использует одну запись
+    const auto& combined = m.layout(line + "\xCC\x81" + "tail");
+    CHECK(combined.carets.back().byte == line.size() - 1);  // графема пересекла предел
+    CHECK(m.cached_bytes() <= FontMeasurer::kMaxCacheBytes);
+    m.set_fonts(*fonts);
+    CHECK(m.cached_bytes() == 0);
+}

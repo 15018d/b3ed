@@ -58,6 +58,9 @@ struct QuickPanelSpec {
     std::string empty_text = "No matches";
     // Элементы для запроса (уже отфильтрованные и упорядоченные).
     std::function<std::vector<QuickItem>(std::string_view query)> items;
+    // Фоновый источник: poll сообщает об обновлении, empty_message — о чтении/ошибке.
+    std::function<bool()> poll = {};
+    std::function<std::string()> empty_message = {};
     // Enter: выбранный элемент (nullptr — список пуст) и текст запроса.
     std::function<QuickAccept(const QuickItem* item, std::string_view query)> on_accept;
     // Tab: новый текст поля (дополнение пути и т. п.); nullopt — ничего не делать.
@@ -78,6 +81,7 @@ public:
     void set_query(std::string_view text);  // заменить текст поля, каретка — в конец
     // Обновить список с тем же запросом и выбором, если пункт с тем же id и текстом остался.
     void refresh();
+    void poll();
     void set_empty_text(std::string text);  // «Indexing files...» → «No matching files»
     void set_message(std::string text, bool error);  // строка под полем ввода (ошибка, подсказка)
 

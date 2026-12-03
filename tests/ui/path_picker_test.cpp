@@ -3,7 +3,12 @@
 
 #include <doctest/doctest.h>
 
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <fstream>
+#include <mutex>
+#include <thread>
 #include <optional>
 #include <string>
 #include <vector>
@@ -11,6 +16,7 @@
 #include "platform/fs.hpp"
 #include "tests/temp_dir.hpp"
 #include "ui/path_picker.hpp"
+#include "workspace/directory_listing.hpp"
 
 using namespace b3ed;
 using namespace b3ed::ui;
@@ -40,7 +46,17 @@ struct Picker {
                                 [this](std::string q) { query = std::move(q); });
         query = spec.initial_text;
     }
-    std::vector<QuickItem> items() const { return spec.items(query); }
+    std::vector<QuickItem> items() const {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        auto result = spec.items(query);
+        while (spec.empty_message() == "Reading folder..." && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            (void)spec.poll();
+            result = spec.items(query);
+        }
+        REQUIRE(spec.empty_message() != "Reading folder...");
+        return result;
+    }
     QuickAccept enter(std::size_t index = 0) {
         const auto list = items();
         return spec.on_accept(list.empty() ? nullptr : &list[index], query);
@@ -140,3 +156,146 @@ TEST_CASE("path picker: backslash navigates native Windows paths") {
     CHECK(p.picked == dir.path() / "src" / "file.txt");
 }
 #endif
+
+TEST_CASE("path picker: changes in the current folder refresh without navigation") {
+    test::TempDir dir;
+    touch(dir.path() / "before.txt");
+    Picker p(PathPickerMode::kOpenFile, dir.path());
+    REQUIRE(labels(p.items()) == std::vector<std::string>{"../", "before.txt"});
+    touch(dir.path() / "after.txt");
+    std::filesystem::remove(dir.path() / "before.txt");
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    std::vector<std::string> current;
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (p.spec.poll()) current = labels(p.items());
+        if (current == std::vector<std::string>{"../", "after.txt"}) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK(current == std::vector<std::string>{"../", "after.txt"});
+}
+
+TEST_CASE("path picker: save marks existing files even when excluded by the filter") {
+    test::TempDir dir;
+    touch(dir.path() / "existing.o");
+    Picker p(PathPickerMode::kSaveFile, dir.path(), "existing.o");
+    const auto items = p.items();
+    REQUIRE(items.size() == 1);
+    CHECK(items[0].detail == "replaces the existing file");
+}
+
+TEST_CASE("directory listing: stale reads are discarded and closing does not wait for I/O") {
+    struct Gate {
+        std::mutex mutex;
+        std::condition_variable cv;
+        bool entered = false;
+        bool released = false;
+        std::atomic<int> wakes{0};
+    };
+    test::TempDir dir;
+    std::filesystem::create_directory(dir.path() / "first");
+    std::filesystem::create_directory(dir.path() / "second");
+    auto gate = std::make_shared<Gate>();
+    auto listing = std::make_unique<DirectoryListing>(FileFilter{}, [gate] { ++gate->wakes; },
+        [gate](const std::filesystem::path& path, const std::function<bool()>&) -> Result<std::vector<DirEntry>> {
+            if (path.filename() == "first") {
+                std::unique_lock lock(gate->mutex);
+                gate->entered = true;
+                gate->cv.notify_all();
+                gate->cv.wait_for(lock, std::chrono::seconds(5), [&] { return gate->released; });
+            }
+            return std::vector<DirEntry>{{fs::to_utf8(path.filename()), false}};
+        });
+    listing->request({dir.path() / "first", ""});
+    {
+        std::unique_lock lock(gate->mutex);
+        REQUIRE(gate->cv.wait_for(lock, std::chrono::seconds(5), [&] { return gate->entered; }));
+    }
+    REQUIRE_FALSE(listing->snapshot());
+    SUBCASE("new query wins") {
+        listing->request({dir.path() / "second", ""});
+        {
+            const std::scoped_lock lock(gate->mutex);
+            gate->released = true;
+            gate->cv.notify_all();
+        }
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!listing->snapshot() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        const auto snapshot = listing->snapshot();
+        REQUIRE(snapshot);
+        CHECK(snapshot->query.dir == dir.path() / "second");
+        REQUIRE(snapshot->entries.size() == 1);
+        CHECK(snapshot->entries[0].name == "second");
+    }
+    SUBCASE("close cancels publication and wake callbacks") {
+        const auto before = std::chrono::steady_clock::now();
+        listing.reset();
+        CHECK(std::chrono::steady_clock::now() - before < std::chrono::milliseconds(100));
+        {
+            const std::scoped_lock lock(gate->mutex);
+            gate->released = true;
+            gate->cv.notify_all();
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        CHECK(gate->wakes == 0);
+    }
+}
+
+TEST_CASE("directory listing: enumeration limits and cancellation report errors") {
+    test::TempDir dir;
+    touch(dir.path() / "a");
+    touch(dir.path() / "b");
+    CHECK_FALSE(list_directory(dir.path(), {}, {.max_entries = 1}));
+    CHECK_FALSE(list_directory(dir.path(), {}, {.max_bytes = 1}));
+    CHECK_FALSE(list_directory(dir.path(), {}, {.cancelled = [] { return true; }}));
+    CHECK(list_directory(dir.path())->size() == 2);
+}
+
+TEST_CASE("directory listing: abandoned blocked reads keep their quota until workers finish") {
+    struct Gate {
+        std::mutex mutex;
+        std::condition_variable cv;
+        int entered = 0;
+        bool released = false;
+    };
+    test::TempDir dir;
+    auto gate = std::make_shared<Gate>();
+    const DirectoryListing::Read read = [gate](const auto&, const auto&) -> Result<std::vector<DirEntry>> {
+        std::unique_lock lock(gate->mutex);
+        ++gate->entered;
+        gate->cv.notify_all();
+        gate->cv.wait_for(lock, std::chrono::seconds(5), [&] { return gate->released; });
+        return std::vector<DirEntry>{};
+    };
+    std::vector<std::unique_ptr<DirectoryListing>> blocked;
+    for (int i = 0; i < 4; ++i) {
+        auto listing = std::make_unique<DirectoryListing>(FileFilter{}, nullptr, read);
+        listing->request({dir.path(), ""});
+        blocked.push_back(std::move(listing));
+        std::unique_lock lock(gate->mutex);
+        REQUIRE(gate->cv.wait_for(lock, std::chrono::seconds(5), [&] { return gate->entered == i + 1; }));
+    }
+    blocked.clear();
+    DirectoryListing refused({}, nullptr, read);
+    refused.request({dir.path(), ""});
+    const auto snapshot = refused.snapshot();
+    REQUIRE(snapshot);
+    CHECK(snapshot->error.find("Too many pending") != std::string::npos);
+    {
+        const std::scoped_lock lock(gate->mutex);
+        gate->released = true;
+        gate->cv.notify_all();
+    }
+    bool recovered = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < deadline) {
+        DirectoryListing fresh({}, nullptr);
+        fresh.request({dir.path(), ""});
+        while (!fresh.snapshot() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        const auto result = fresh.snapshot();
+        if (result && result->error.empty()) { recovered = true; break; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(recovered);
+}

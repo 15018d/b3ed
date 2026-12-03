@@ -399,6 +399,8 @@ struct Process::Impl {
     pid_t pid = 0;
     Fd in;
     std::mutex write_mutex;
+    std::mutex lifecycle_mutex;
+    bool group_owned = true;  // lifecycle_mutex: PID не освобождён, группу ещё можно убить
     std::atomic<bool> running{true};
     std::atomic<int> open_outputs{2};  // stdout и stderr: оба закрылись — процесс ждём
     Exit on_exit;
@@ -422,19 +424,33 @@ struct Process::Impl {
             break;  // конец вывода
         }
         if (open_outputs.fetch_sub(1) == 1) {
-            int status = 0;
-            while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+            // Удерживаем PID до убийства потомков: повторный kill не должен попасть
+            // в чужую группу после повторного использования номера процесса.
+            siginfo_t status{};
+            int result = ::waitid(P_PID, static_cast<id_t>(pid), &status, WEXITED | WNOWAIT);
+            while (result < 0 && errno == EINTR)
+                result = ::waitid(P_PID, static_cast<id_t>(pid), &status, WEXITED | WNOWAIT);
+            int code = 125;
+            if (result == 0) code = status.si_code == CLD_EXITED ? status.si_status : 128 + status.si_status;
+            {
+                const std::scoped_lock lock(lifecycle_mutex);
+                if (result == 0) {
+                    ::kill(-pid, SIGKILL);  // потомок ещё может держать stdin
+                    int reaped = 0;
+                    while (::waitpid(pid, &reaped, 0) < 0 && errno == EINTR) {
+                    }
+                }
+                group_owned = false;
             }
             running = false;
-            if (on_exit && !stop.stop_requested())
-                on_exit(WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status));
+            if (on_exit && !stop.stop_requested()) on_exit(code);
         }
     }
 };
 
 Result<std::unique_ptr<Process>> Process::start(const ProcessOptions& options, Output on_stdout, Output on_stderr,
                                                 Exit on_exit) {
-    auto child = spawn_child(options);
+    auto child = spawn_child(options, true);
     if (!child) return Error{child.error()};
     auto impl = std::make_unique<Impl>();
     impl->pid = child->pid;
@@ -456,11 +472,6 @@ Process::~Process() {
     impl_->err_reader.request_stop();
     impl_->out_reader = {};  // join
     impl_->err_reader = {};
-    if (impl_->running) {  // потоки остановлены раньше конца вывода — забрать процесс самим
-        int status = 0;
-        while (::waitpid(impl_->pid, &status, 0) < 0 && errno == EINTR) {
-        }
-    }
 }
 
 Status Process::write(std::string_view data) {
@@ -483,7 +494,10 @@ void Process::close_stdin() {
 }
 
 void Process::kill() {
-    if (impl_->running) ::kill(impl_->pid, SIGKILL);
+    const std::scoped_lock lock(impl_->lifecycle_mutex);
+    if (!impl_->group_owned) return;
+    ::kill(-impl_->pid, SIGKILL);
+    ::kill(impl_->pid, SIGKILL);
 }
 
 bool Process::running() const { return impl_->running; }

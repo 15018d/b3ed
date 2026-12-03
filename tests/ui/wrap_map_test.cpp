@@ -185,3 +185,20 @@ TEST_CASE("wrap_line: boundary side distinguishes the end from the next row star
     CHECK(wrap.hit(layout, 0, 1000) == 5);
     CHECK(wrap.hit(layout, 0, 1000, true) == 6);
 }
+
+TEST_CASE("wrap map: long unique lines stay within the cache byte budget") {
+    CellMeasurer measurer(10, 20);
+    WrapMap map(measurer);
+    std::string text;
+    const std::string line(256 * 1024, 'x');
+    for (int i = 0; i < 40; ++i) text += std::to_string(i) + line + "\n";
+    const PieceTree document(text);
+    map.set_width(800, document);
+    for (std::size_t i = 0; i < 40; ++i) {
+        CHECK(map.wrap(document, i).rows() > 1);
+        CHECK(map.cached_bytes() <= WrapMap::kMaxCacheBytes);
+    }
+    CHECK(map.cached_bytes() > 0);
+    map.reset(document);
+    CHECK(map.cached_bytes() == 0);
+}

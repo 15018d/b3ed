@@ -121,6 +121,10 @@ void QuickPanel::close() {
     items_.clear();
 }
 
+void QuickPanel::poll() {
+    if (open_ && spec_.poll && spec_.poll()) refresh();
+}
+
 void QuickPanel::refresh() {
     if (!open_) return;
     // Порядок может измениться при фоновом обновлении. Позиционные id владельцев
@@ -155,6 +159,7 @@ void QuickPanel::set_message(std::string text, bool error) {
 
 void QuickPanel::refilter() {
     items_ = spec_.items ? spec_.items(query()) : std::vector<QuickItem>{};
+    if (spec_.empty_message) spec_.empty_text = spec_.empty_message();
     selected_ = 0;
     scroll_ = 0;
     ++revision_;

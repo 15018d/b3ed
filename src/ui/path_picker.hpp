@@ -24,6 +24,7 @@ struct PathPickerOptions {
     std::filesystem::path start_dir = {};  // откуда начать (абсолютный)
     std::string suggested_name = {};        // «Сохранить как»: предлагаемое имя
     FileFilter filter = {};
+    std::function<void()> wake = {};
 };
 // NOLINTEND(readability-redundant-member-init)
 

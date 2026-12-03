@@ -7,6 +7,8 @@
 // проекта и встроенных диалогов, разбор набранного пути.
 
 #include <filesystem>
+#include <functional>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -41,7 +43,15 @@ struct DirEntry {
 
 // Содержимое каталога: без исключённых, каталоги первыми, затем natural_compare.
 // Недоступные элементы (нет прав, битая ссылка) пропускаются; недоступный каталог — ошибка.
-Result<std::vector<DirEntry>> list_directory(const std::filesystem::path& dir, const FileFilter& filter = {});
+// NOLINTBEGIN(readability-redundant-member-init)
+struct DirectoryReadOptions {
+    std::function<bool()> cancelled = {};
+    std::size_t max_entries = std::numeric_limits<std::size_t>::max();
+    std::size_t max_bytes = std::numeric_limits<std::size_t>::max();
+};
+// NOLINTEND(readability-redundant-member-init)
+Result<std::vector<DirEntry>> list_directory(
+    const std::filesystem::path& dir, const FileFilter& filter = FileFilter(), const DirectoryReadOptions& options = {});
 
 // Набранный во встроенном диалоге путь → каталог для показа и начало имени в нём.
 // "~" — домашний каталог, относительный путь — от base. "src/ma" → {base/src, "ma"}.

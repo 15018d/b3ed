@@ -3,6 +3,7 @@
 
 #include "lsp/client.hpp"
 
+#include <algorithm>
 #include <format>
 #include <utility>
 
@@ -31,6 +32,7 @@ public:
         process_ = std::move(*p);
         return {};
     }
+    void abort() override { if (process_) process_->kill(); }
     Status send(std::string_view bytes) override {
         if (!process_) return Error{0, "the server is not running"};
         return process_->write(bytes);
@@ -52,24 +54,37 @@ Client::Client(Options options, std::unique_ptr<Transport> transport)
     transport_->receive = [this](std::string_view data) {
         {
             const std::scoped_lock lock(mutex_);
-            reader_.feed(data);
-            for (;;) {
-                auto m = reader_.next();
-                if (!m) {
-                    log_ += m.error().message + "\n";
-                    reader_ = MessageReader{};  // поток испорчен — дальше с чистого листа
-                    break;
+            if (!accepting_ || !failure_.empty()) return;
+            const std::size_t used = incoming_bytes_ + reader_.buffered_bytes();
+            if (data.size() > options_.max_queue_bytes - std::min(used, options_.max_queue_bytes)) {
+                failure_ = "LSP incoming queue byte limit exceeded";
+            } else {
+                reader_.feed(data);
+                for (;;) {
+                    const std::size_t before = reader_.buffered_bytes();
+                    auto m = reader_.next();
+                    if (!m) {
+                        append_log(m.error().message);
+                        append_log("\n");
+                        reader_ = MessageReader{};
+                        break;
+                    }
+                    if (!*m) break;
+                    if (incoming_.size() >= options_.max_queue_messages) {
+                        failure_ = "LSP incoming queue message limit exceeded";
+                        break;
+                    }
+                    const auto bytes = before - reader_.buffered_bytes();
+                    incoming_bytes_ += bytes;
+                    incoming_.push_back({std::move(**m), bytes});
                 }
-                if (!*m) break;
-                incoming_.push_back(std::move(**m));
             }
         }
         if (options_.wake) options_.wake();
     };
     transport_->log = [this](std::string_view text) {
         const std::scoped_lock lock(mutex_);
-        log_ += text;
-        if (log_.size() > kMaxLog) log_.erase(0, log_.size() - kMaxLog);
+        append_log(text);
     };
     transport_->closed = [this](int code) {
         {
@@ -85,21 +100,35 @@ Client::Client(Options options, std::unique_ptr<Transport> transport)
 
 Client::~Client() {
     reply_lifetime_.reset();
-    if (state_ == State::kRunning) stop();
-    // Писатель дописывает shutdown/exit; дальше транспорт (процесс) уничтожается — с ним и сервер.
+    pending_.clear();  // не вызываем владельца, который уже может разрушаться
+    stop();
     {
         std::unique_lock lock(mutex_);
-        cv_.wait_for(lock, std::chrono::milliseconds(300), [this] { return outgoing_.empty() || closed_; });
+        cv_.wait_until(lock, shutdown_due_.value_or(Clock::now()), [this] {
+            return (outgoing_.empty() && !writing_) || closed_ || !failure_.empty();
+        });
     }
     writer_.request_stop();
     cv_.notify_all();
+    transport_->abort();  // разблокировать send() до join; сам транспорт ещё жив
     writer_ = {};
     transport_.reset();
 }
 
+void Client::append_log(std::string_view text) {
+    if (text.size() >= kMaxLog) {
+        log_.assign(text.substr(text.size() - kMaxLog));
+        return;
+    }
+    if (log_.size() + text.size() > kMaxLog) log_.erase(0, log_.size() + text.size() - kMaxLog);
+    log_.append(text);
+}
+
 Status Client::start() {
+    if (started_ || state_ == State::kStopped) return Error{0, "LSP client cannot be restarted"};
+    started_ = true;
     if (auto st = transport_->open(); !st) {
-        state_ = State::kStopped;
+        fail(st.error().message, false);
         return st;
     }
     json::Object params;
@@ -152,10 +181,11 @@ Status Client::start() {
     params.set("capabilities", parsed ? *parsed : json::Value(json::Object{}));
 
     const std::int64_t id = next_id_++;
-    pending_[id] = [this](const json::Value* result, const std::string& error) {
+    initialize_id_ = id;
+    Handler initialized = [this](const json::Value* result, const std::string& error) {
+        if (state_ == State::kStopped) return;
         if (!result) {
-            state_ = State::kStopped;
-            if (on_error) on_error(std::format("{}: initialize failed: {}", options_.name, error));
+            fail(std::format("{}: initialize failed: {}", options_.name, error));
             return;
         }
         if (const json::Value* caps = result->find("capabilities")) capabilities_ = *caps;
@@ -163,10 +193,15 @@ Status Client::start() {
         encoding_ = enc && enc->as_string() && *enc->as_string() == "utf-8" ? Encoding::kUtf8 : Encoding::kUtf16;
         state_ = State::kRunning;
         notify("initialized", json::Object{});
-        for (const json::Value& m : queued_) send_now(m);
-        queued_.clear();
-        if (on_ready) on_ready();
+        const auto queued = std::exchange(queued_, {});
+        queued_bytes_ = 0;
+        for (const auto& m : queued) {
+            if (state_ == State::kStopped) break;
+            send_now(m.message);
+        }
+        if (state_ == State::kRunning && on_ready) on_ready();
     };
+    pending_[id] = {std::move(initialized), Clock::now() + options_.initialize_timeout};
     json::Object msg;
     msg.set("jsonrpc", "2.0");
     msg.set("id", id);
@@ -176,23 +211,43 @@ Status Client::start() {
     return {};
 }
 
-void Client::request(std::string method, json::Value params, Handler handler) {
-    if (state_ == State::kStopped) {
-        if (handler) handler(nullptr, std::format("{} is not running", options_.name));
-        return;
+Client::RequestId Client::request(std::string method, json::Value params, Handler handler) {
+    if (state_ == State::kStopped || pending_.size() >= options_.max_pending) {
+        if (handler) handler(nullptr, std::format("{}: request rejected (stopped or too many pending requests)", options_.name));
+        return 0;
     }
-    const std::int64_t id = next_id_++;
-    pending_[id] = std::move(handler);
+    const RequestId id = next_id_++;
+    pending_[id] = {std::move(handler), Clock::now() + options_.request_timeout};
     json::Object msg;
     msg.set("jsonrpc", "2.0");
     msg.set("id", id);
     msg.set("method", std::move(method));
     msg.set("params", std::move(params));
+    queue(std::move(msg));
+    return state_ == State::kStopped ? 0 : id;
+}
+
+void Client::cancel(RequestId id) {
+    if (pending_.erase(id) == 0) return;
     if (state_ == State::kStarting) {
-        queued_.emplace_back(std::move(msg));
-        return;
+        std::erase_if(queued_, [&](const Queued& q) {
+            const auto* key = q.message.find("id");
+            if (!key || key->as_integer() != id) return false;
+            queued_bytes_ -= q.bytes;
+            return true;
+        });
+    } else if (state_ == State::kRunning) {
+        json::Object params;
+        params.set("id", id);
+        notify("$/cancelRequest", std::move(params));
     }
-    send_now(msg);
+}
+
+std::optional<Client::Clock::time_point> Client::next_deadline() const {
+    auto deadline = shutdown_due_;
+    for (const auto& [id, pending] : pending_)
+        if (!deadline || pending.deadline < *deadline) deadline = pending.deadline;
+    return deadline;
 }
 
 void Client::notify(std::string method, json::Value params) {
@@ -201,14 +256,26 @@ void Client::notify(std::string method, json::Value params) {
     msg.set("jsonrpc", "2.0");
     msg.set("method", std::move(method));
     msg.set("params", std::move(params));
+    queue(std::move(msg));
+}
+
+void Client::queue(json::Value message) {
     if (state_ == State::kStarting) {
-        queued_.emplace_back(std::move(msg));
+        const auto bytes = encode_message(message).size();
+        if (queued_.size() >= options_.max_queue_messages ||
+            bytes > options_.max_queue_bytes - std::min(queued_bytes_, options_.max_queue_bytes)) {
+            fail("LSP initialization queue limit exceeded");
+            return;
+        }
+        queued_bytes_ += bytes;
+        queued_.push_back({std::move(message), bytes});
         return;
     }
-    send_now(msg);
+    send_now(message);
 }
 
 void Client::reply(const json::Value& id, json::Value result) {
+    if (state_ == State::kStopped) return;
     json::Object msg;
     msg.set("jsonrpc", "2.0");
     msg.set("id", id);
@@ -217,11 +284,20 @@ void Client::reply(const json::Value& id, json::Value result) {
 }
 
 void Client::send_now(const json::Value& message) {
+    auto frame = encode_message(message);
     {
         const std::scoped_lock lock(mutex_);
-        outgoing_.push_back(encode_message(message));
+        if (!failure_.empty() || closed_) return;
+        if (outgoing_.size() >= options_.max_queue_messages ||
+            frame.size() > options_.max_queue_bytes - std::min(outgoing_bytes_, options_.max_queue_bytes)) {
+            failure_ = "LSP outgoing queue limit exceeded";
+        } else {
+            outgoing_bytes_ += frame.size();
+            outgoing_.push_back(std::move(frame));
+        }
     }
     cv_.notify_all();
+    if (options_.wake) options_.wake();
 }
 
 void Client::write_loop(const std::stop_token& stop) {
@@ -229,39 +305,113 @@ void Client::write_loop(const std::stop_token& stop) {
         std::string frame;
         {
             std::unique_lock lock(mutex_);
-            cv_.wait(lock, stop, [this] { return !outgoing_.empty() || closed_; });
-            if (outgoing_.empty() || closed_) return;
+            cv_.wait(lock, stop, [this] { return !outgoing_.empty() || closed_ || !failure_.empty(); });
+            if (stop.stop_requested() || outgoing_.empty() || closed_ || !failure_.empty()) return;
             frame = std::move(outgoing_.front());
             outgoing_.pop_front();
+            writing_ = true;
         }
-        if (const Status st = transport_->send(frame); !st) {
+        const Status status = transport_->send(frame);
+        {
             const std::scoped_lock lock(mutex_);
-            log_ += st.error().message + "\n";
+            outgoing_bytes_ -= frame.size();
+            writing_ = false;
+            if (!status) {
+                append_log(status.error().message);
+                append_log("\n");
+                if (failure_.empty()) failure_ = status.error().message;
+            }
         }
-        cv_.notify_all();  // деструктор ждёт, пока очередь опустеет
+        cv_.notify_all();
+        if (!status && options_.wake) options_.wake();
     }
 }
 
+void Client::finish_pending(const std::string& error) {
+    for (auto& [id, pending] : std::exchange(pending_, {}))
+        if (id != initialize_id_ && pending.handler) pending.handler(nullptr, error);
+}
+
+void Client::fail(const std::string& message, bool report) {
+    const bool expected = state_ == State::kStopped;
+    state_ = State::kStopped;
+    shutdown_due_.reset();
+    reply_lifetime_.reset();
+    queued_.clear();
+    queued_bytes_ = 0;
+    {
+        const std::scoped_lock lock(mutex_);
+        accepting_ = false;
+        incoming_.clear();
+        incoming_bytes_ = 0;
+        reader_ = MessageReader{};
+        for (const auto& frame : outgoing_) outgoing_bytes_ -= frame.size();
+        outgoing_.clear();
+        closed_ = true;
+    }
+    transport_->abort();
+    cv_.notify_all();
+    finish_pending(message);
+    if (report && !expected && on_error) on_error(message);
+}
+
 void Client::poll() {
-    std::deque<json::Value> batch;
+    if (state_ == State::kStopped && !shutdown_due_) return;
+    std::string failure;
+    {
+        const std::scoped_lock lock(mutex_);
+        failure = failure_;
+    }
+    if (!failure.empty()) {
+        fail(failure);
+        return;
+    }
+    const auto now = Clock::now();
+    if (shutdown_due_ && now >= *shutdown_due_) {
+        fail("LSP shutdown timed out", false);
+        return;
+    }
+    std::vector<RequestId> expired;
+    for (const auto& [id, pending] : pending_)
+        if (now >= pending.deadline) expired.push_back(id);
+    for (const auto id : expired) {
+        const auto it = pending_.find(id);
+        if (it == pending_.end()) continue;
+        if (id == initialize_id_) {
+            fail(std::format("{}: initialize timed out", options_.name));
+            return;
+        }
+        const auto handler = std::move(it->second.handler);
+        cancel(id);
+        if (handler) handler(nullptr, "LSP request timed out");
+    }
+    for (std::size_t i = 0; i < std::max<std::size_t>(1, options_.poll_batch); ++i) {
+        Incoming item;
+        {
+            const std::scoped_lock lock(mutex_);
+            if (incoming_.empty()) break;
+            item = std::move(incoming_.front());
+            incoming_.pop_front();
+            incoming_bytes_ -= item.bytes;
+        }
+        if (state_ != State::kStopped) handle(item.message);
+    }
+    bool more = false;
     bool closed = false;
     int code = 0;
     {
         const std::scoped_lock lock(mutex_);
-        batch.swap(incoming_);
-        closed = closed_ && !exited_;
+        more = !incoming_.empty() || !failure_.empty();
+        closed = closed_;
         code = closed_code_;
     }
-    for (const json::Value& m : batch) handle(m);
-    if (closed) {
-        exited_ = true;
-        const bool expected = state_ == State::kStopped;
-        state_ = State::kStopped;
-        // Ждущие ответа запросы — с ошибкой (обработчики не должны висеть вечно).
-        for (auto& [id, h] : std::exchange(pending_, {}))
-            if (h) h(nullptr, std::format("{} exited", options_.name));
-        if (!expected && on_error) on_error(std::format("{} exited unexpectedly (code {})", options_.name, code));
+    // Сервер мог завершиться сразу после ответа: сначала доставить уже полученное,
+    // сохраняя лимит работы одного poll, затем отклонить оставшиеся запросы.
+    if (closed && !more) {
+        fail(std::format("{} exited unexpectedly (code {})", options_.name, code));
+        return;
     }
+    if (more && options_.wake) options_.wake();
 }
 
 void Client::handle(const json::Value& message) {
@@ -309,7 +459,7 @@ void Client::handle(const json::Value& message) {
     if (!key) return;
     const auto it = pending_.find(*key);
     if (it == pending_.end()) return;
-    const Handler h = std::move(it->second);
+    const Handler h = std::move(it->second.handler);
     pending_.erase(it);
     if (!h) return;
     if (const json::Value* error = message.find("error")) {
@@ -323,22 +473,34 @@ void Client::handle(const json::Value& message) {
 }
 
 void Client::stop() {
-    if (state_ != State::kRunning) {
-        state_ = State::kStopped;
-        return;
-    }
-    const std::int64_t id = next_id_++;
-    pending_[id] = nullptr;
-    json::Object msg;
-    msg.set("jsonrpc", "2.0");
-    msg.set("id", id);
-    msg.set("method", "shutdown");
-    send_now(msg);
-    json::Object ex;
-    ex.set("jsonrpc", "2.0");
-    ex.set("method", "exit");
-    send_now(ex);
+    if (state_ == State::kStopped) return;
+    const bool ready = state_ == State::kRunning;
     state_ = State::kStopped;
+    reply_lifetime_.reset();
+    queued_.clear();
+    queued_bytes_ = 0;
+    shutdown_due_ = Clock::now() + std::chrono::milliseconds(300);
+    {
+        const std::scoped_lock lock(mutex_);
+        accepting_ = false;
+        incoming_.clear();
+        incoming_bytes_ = 0;
+        reader_ = MessageReader{};
+    }
+    if (ready) {
+        json::Object msg;
+        msg.set("jsonrpc", "2.0");
+        msg.set("id", next_id_++);
+        msg.set("method", "shutdown");
+        send_now(msg);
+        json::Object ex;
+        ex.set("jsonrpc", "2.0");
+        ex.set("method", "exit");
+        send_now(ex);
+    } else {
+        fail("LSP client stopped", false);
+    }
+    finish_pending("LSP client stopped");
 }
 
 bool Client::has_capability(std::string_view name) const {

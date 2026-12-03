@@ -127,6 +127,7 @@ void WrapMap::set_width(float width, const TextSnapshot& text) {
     const bool was_enabled = enabled();
     width_ = std::max(0.0F, width);
     cache_.clear();
+    cached_bytes_ = 0;
     if (!enabled()) {
         rows_.clear();
         prefix_.clear();
@@ -144,6 +145,7 @@ void WrapMap::set_width(float width, const TextSnapshot& text) {
 
 void WrapMap::reset(const TextSnapshot& text) {
     cache_.clear();
+    cached_bytes_ = 0;
     lines_ = text.line_count();
     if (!enabled()) return;
     rows_.clear();
@@ -326,9 +328,17 @@ const LineWrap& WrapMap::wrap(const TextSnapshot& text, std::size_t line) {
     scratch_ = text.substr(start, std::min(text.line_end(line) - start, kMaxLineBytes));
     auto it = cache_.find(scratch_);
     if (it == cache_.end()) {
-        if (cache_.size() >= kMaxCachedWraps) cache_.clear();
         const LineLayout& layout = measurer_->layout(scratch_);
-        it = cache_.emplace(scratch_, wrap_line(scratch_, layout, width_)).first;
+        auto wrapped = wrap_line(scratch_, layout, width_);
+        std::string key(scratch_);
+        const auto bytes = sizeof(std::pair<const std::string, LineWrap>) + key.capacity() + 1 +
+            (wrapped.starts.capacity() * sizeof(std::uint32_t)) + (wrapped.start_x.capacity() * sizeof(float));
+        if (cache_.size() >= kMaxCachedWraps || bytes > kMaxCacheBytes - cached_bytes_) {
+            cache_.clear();
+            cached_bytes_ = 0;
+        }
+        cached_bytes_ += bytes;
+        it = cache_.emplace(std::move(key), std::move(wrapped)).first;
     }
     const auto rows = static_cast<std::uint32_t>(it->second.rows());
     if (line < exact_.size() && exact_[line] != rows) {

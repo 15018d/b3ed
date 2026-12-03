@@ -24,8 +24,10 @@ public:
     // Строки длиннее раскладываются только до этого предела (LineLayout::truncated).
     static constexpr std::size_t kMaxLayoutBytes = std::size_t{64} * 1024;
 
+    static constexpr std::size_t kMaxCacheBytes = std::size_t{16} << 20U;
     explicit FontMeasurer(render::FontSet& fonts, int tab_width = 4) noexcept
         : fonts_(&fonts), tab_width_(tab_width) {}
+    std::size_t cached_bytes() const noexcept { return cached_bytes_; }
 
     // Сменить шрифты (масштаб экрана, настройки) — кеш сбрасывается.
     void set_fonts(render::FontSet& fonts);
@@ -46,6 +48,7 @@ public:
     int tab_width() const override { return tab_width_; }
 
 private:
+    void set_key(std::string_view line, int tab_width);
     void build(std::string_view line, int tab_width, LineLayout& out);
     // Раскладка куска без табов одним шрифтом; pen — позиция пера, base — смещение куска в строке.
     void shape_run(std::string_view line, std::size_t base, std::size_t end, render::FontSet::Index font,
@@ -57,6 +60,8 @@ private:
     // Кеш по содержимому строки: правка в одном месте не инвалидирует остальные
     // строки, а одинаковые строки ("}", "") раскладываются один раз.
     std::unordered_map<std::string, LineLayout> cache_;
+    std::size_t cached_bytes_ = 0;
+    LineLayout uncached_layout_;  // отдельна от paint_layout_: draw_text не портит ссылку
     std::vector<render::ShapedGlyph> shaped_;
     std::vector<std::uint32_t> cluster_starts_;
     std::vector<std::uint32_t> grapheme_starts_;

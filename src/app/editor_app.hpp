@@ -1012,6 +1012,19 @@ private:
         std::vector<TextChange> pending_changes;  // перенос ответа, пока сервер занят
         bool waiting = true;                      // ответ сервера ещё не пришёл
     };
+    struct PopupRequest {
+        lsp::Client* client = nullptr;
+        std::weak_ptr<bool> lifetime;
+        lsp::Client::RequestId id = 0;
+        void cancel() {
+            if (client && !lifetime.expired()) client->cancel(id);
+            id = 0;
+            client = nullptr;
+            lifetime.reset();
+        }
+    };
+    PopupRequest completion_request_;
+    PopupRequest signature_request_;
     std::optional<Completion> completion_;  // открыто (или ждём ответ — тогда список пуст)
     std::unique_ptr<ui::CompletionPopup> completion_popup_;
     std::uint64_t completion_generation_ = 0;  // ответы на устаревшие запросы — не показывать

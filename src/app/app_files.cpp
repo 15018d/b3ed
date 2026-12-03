@@ -178,7 +178,9 @@ void EditorApp::show_builtin_dialog(ui::PathPickerMode mode, const std::filesyst
         {.mode = mode,
          .start_dir = start,
          .suggested_name = suggested,
-         .filter = file_filter_from_settings(*settings_)},
+         .filter = file_filter_from_settings(*settings_),
+         .wake = [p = platform_] { p->wake(); },
+        },
         [this, mode, buffer_id, saving_started = std::move(saving_started)](std::filesystem::path path) {
             defer([this, mode, buffer_id, path = std::move(path), saving_started] {
                 dialog_result(mode, buffer_id, {path}, saving_started);

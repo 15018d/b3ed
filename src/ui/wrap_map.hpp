@@ -58,6 +58,9 @@ public:
     // Выше этого размера документа перенос выключается (как «large file optimizations»).
     static constexpr std::size_t kMaxWrappedDocument = std::size_t{64} << 20;
 
+    static constexpr std::size_t kMaxCacheBytes = std::size_t{8} << 20U;
+    std::size_t cached_bytes() const noexcept { return cached_bytes_; }
+
     explicit WrapMap(TextMeasurer& measurer) noexcept : measurer_(&measurer) {}
 
     // Ширина переноса в пикселях (0 — без переноса). Сбрасывает оценки.
@@ -76,6 +79,7 @@ public:
     std::size_t line_of_row(std::size_t row) const;  // строка, которой принадлежит ряд
 
     // Точное разбиение строки (раскладывает её через измеритель и уточняет число рядов).
+    // Ссылка действительна до следующего wrap/reset/set_width.
     const LineWrap& wrap(const TextSnapshot& text, std::size_t line);
 
 private:
@@ -91,6 +95,7 @@ private:
     mutable std::vector<std::size_t> prefix_;     // prefix_[i] — первый ряд строки i
     mutable bool prefix_dirty_ = true;
     std::unordered_map<std::string, LineWrap> cache_;  // по тексту строки (при текущей ширине)
+    std::size_t cached_bytes_ = 0;
     LineWrap single_;                                  // перенос выключен: один ряд
     std::string scratch_;
 };
