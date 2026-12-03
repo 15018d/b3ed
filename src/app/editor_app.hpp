@@ -189,7 +189,7 @@ private:
     ui::EditorWidget& open_view(Buffer& b, std::optional<std::size_t> index = std::nullopt,
                                 bool activate_now = true);
     void on_saved(const std::filesystem::path& path);
-    void open_file(const std::filesystem::path& path);
+    void open_file(const std::filesystem::path& path, std::function<void()> on_open = {});
     void poll_reads();
     void poll_open_files();
     void cancel_reads();
@@ -438,7 +438,8 @@ private:
     void refresh_menu_bar();
     void open_settings(std::string_view category = {});
     std::vector<ui::MenuRow> menu_rows(const ui::MenuItem& menu,
-                                       const ui::ContextProvider* contexts = nullptr) const;
+                                       const ui::ContextProvider* contexts = nullptr);
+    void append_plugin_menu(std::string_view menu, std::vector<ui::MenuRow>& rows);
     void place_menu_popup();
     void open_menu(std::size_t index, bool select_first);
     void step_menu(int delta);
@@ -705,6 +706,7 @@ private:
         NavigationRequest guard;
         std::shared_ptr<FileReader::Ticket> ticket;
         bool initial = false;
+        std::function<void()> on_open;
     };
     struct ReadingBuffer {
         std::filesystem::path path;
@@ -884,6 +886,7 @@ private:
     std::unique_ptr<ui::SettingsDialog> settings_dialog_;
     ui::Widget* focus_before_settings_ = nullptr;
     std::unique_ptr<ui::MenuPopup> popup_;
+    std::vector<std::function<void()>> menu_actions_;  // снимок действий видимых строк
     std::optional<std::size_t> menu_open_;
     std::vector<ui::MenuItem> context_menus_;  // меню "context.*" (правая кнопка)
     std::optional<std::size_t> context_menu_;  // открытое контекстное меню

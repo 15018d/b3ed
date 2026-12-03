@@ -13,11 +13,30 @@
     ],
     "requires_features": [
         "ui.document_views",
+        "ui.menus",
         "editor.completions",
         "editor.selection_text",
         "tasks",
         "ui.quick_pick"
     ],
+    "contributes": {
+        "menus": [
+            {
+                "menu": "context.sidebar",
+                "command": "preview",
+                "caption": "Open Preview",
+                "when": {
+                    "kind": "file",
+                    "extensions": [
+                        "md",
+                        "markdown",
+                        "mdown"
+                    ]
+                },
+                "open_document": true
+            }
+        ]
+    },
     "events": [
         "document_changed",
         "document_closed",

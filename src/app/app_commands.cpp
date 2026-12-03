@@ -286,6 +286,7 @@ bool EditorApp::overlay_open() const {
 }
 
 void EditorApp::close_overlay(bool user_cancel) {
+    menu_actions_.clear();
     if (settings_dialog_->visible()) {
         if (focus_before_blur_ == settings_dialog_.get()) focus_before_blur_ = focus_before_settings_;
         settings_dialog_->close();
@@ -444,7 +445,7 @@ void EditorApp::load_menu() {
     if (!diags.empty())
         report_problem(diags.front() +
                        (diags.size() > 1 ? std::format(" (+{} more)", diags.size() - 1) : ""));
-    if (menu_open_) close_overlay();
+    if (menu_open_ || context_menu_) close_overlay();
     // Меню "context.*" — контекстные (правая кнопка), в полосе меню их нет.
     context_menus_.clear();
     std::erase_if(menus, [&](ui::MenuItem& m) {
@@ -467,9 +468,12 @@ void EditorApp::refresh_menu_bar() {
 
 // contexts — показать и условные сочетания, действующие сейчас (контекстное меню).
 std::vector<ui::MenuRow> EditorApp::menu_rows(const ui::MenuItem& menu,
-                                              const ui::ContextProvider* contexts) const {
+                                              const ui::ContextProvider* contexts) {
+    menu_actions_.clear();
     std::vector<ui::MenuRow> rows;
     for (const ui::MenuItem& item : menu.children) {
+        menu_actions_.emplace_back(
+            [this, command = item.command, args = item.args] { execute(command, args); });
         if (item.separator) {
             rows.push_back({.caption = {}, .shortcut = {}, .separator = true});
             continue;
@@ -485,6 +489,7 @@ std::vector<ui::MenuRow> EditorApp::menu_rows(const ui::MenuItem& menu,
              .checkbox = item.is_checkbox,
              .checked = item.is_checkbox && ui::conditions_hold(item.checkbox, &contexts_)});
     }
+    append_plugin_menu(menu.id, rows);
     return rows;
 }
 
@@ -502,7 +507,7 @@ void EditorApp::place_menu_popup() {
 
 void EditorApp::open_menu(std::size_t index, bool select_first) {
     if (index >= menus_.size()) return;
-    if (quick_->is_open() || settings_dialog_->visible()) close_overlay();
+    if (quick_->is_open() || settings_dialog_->visible() || context_menu_) close_overlay();
     if (!menu_open_) {
         focus_before_menu_ = host_->focus();
         host_->set_focus(nullptr);  // набор текста при открытом меню не попадает в редактор
@@ -537,22 +542,21 @@ void EditorApp::step_menu(int delta) {
 }
 
 void EditorApp::activate_menu_item() {
-    const ui::MenuItem* menu = nullptr;
-    if (menu_open_) menu = &menus_[*menu_open_];
-    if (context_menu_) menu = &context_menus_[*context_menu_];
     const auto selected = popup_->selected();
-    if (!menu || !selected || *selected >= menu->children.size()) return;
-    const ui::MenuItem item = menu->children[*selected];
+    if ((!menu_open_ && !context_menu_) || !selected || *selected >= menu_actions_.size()) return;
+    const auto action = menu_actions_[*selected];
     close_overlay();
-    execute(item.command, item.args);
+    if (action) action();
 }
 
 // Контекстное меню ("context.<имя>" из меню JSON) у точки окна.
 void EditorApp::open_context_menu(std::string_view id, float x, float y) {
     const auto it = std::ranges::find(context_menus_, id, &ui::MenuItem::id);
-    if (it == context_menus_.end() || it->children.empty()) return;
+    if (it == context_menus_.end()) return;
     if (overlay_open()) close_overlay();
-    popup_->set_rows(menu_rows(*it, &contexts_));  // пока фокус там, откуда меню вызвали
+    auto rows = menu_rows(*it, &contexts_);  // пока фокус там, откуда меню вызвали
+    if (rows.empty()) return;
+    popup_->set_rows(std::move(rows));
     focus_before_menu_ = host_->focus();
     host_->set_focus(nullptr);
     context_menu_ = static_cast<std::size_t>(it - context_menus_.begin());

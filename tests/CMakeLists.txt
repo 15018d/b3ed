@@ -45,6 +45,7 @@ add_executable(b3ed_tests
   plugins/panels_test.cpp
   plugins/forms_test.cpp
   plugins/markdown_test.cpp
+  plugins/menus_test.cpp
   plugins/decorations_test.cpp
   plugins/tasks_test.cpp
   plugins/file_io_test.cpp

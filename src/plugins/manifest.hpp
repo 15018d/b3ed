@@ -17,6 +17,16 @@ struct Command {
     std::string name;
     std::string title;
 };
+// Декларативные действия меню: локальная команда и фильтр выбранного ресурса.
+struct MenuContribution {
+    std::string menu;
+    std::string command;
+    std::string caption;
+    json::Object args;
+    std::optional<bool> directory;
+    std::optional<std::vector<std::string>> extensions;
+    bool open_document = false;
+};
 enum class ResourceKind : std::uint8_t { ColorTheme, IconTheme, LanguagePackage };
 struct Contribution {
     ResourceKind kind;
@@ -41,6 +51,7 @@ struct Manifest {
     std::vector<std::string> dependencies;
     std::vector<std::string> requires_features;
     std::vector<Contribution> contributions;
+    std::vector<MenuContribution> menus;
     std::vector<config::SettingSpec> settings;
     std::optional<std::vector<std::string>> activation_languages;
     std::optional<std::vector<std::string>> activation_extensions;
@@ -63,4 +74,8 @@ Result<std::string> read_resource(const std::filesystem::path& root, std::string
 Catalog discover(const std::filesystem::path& root, const std::vector<std::string>& disabled, bool include_builtin = false);
 bool matches_activation(const Manifest& manifest, std::string_view language, std::string_view path);
 std::string command_id(const Manifest& manifest, std::string_view local);
+Result<std::vector<MenuContribution>> parse_menus(const json::Value& value,
+                                                  const std::vector<Command>& commands);
+bool matches_menu(const MenuContribution& item, std::string_view menu, std::string_view path,
+                  bool directory);
 }  // namespace b3ed::plugins

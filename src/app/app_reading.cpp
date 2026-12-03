@@ -49,7 +49,7 @@ void EditorApp::poll_disk_comparison() {
 
 
 // Открыть файл (уже открытый — переключиться на его вкладку).
-void EditorApp::open_file(const std::filesystem::path& path) {
+void EditorApp::open_file(const std::filesystem::path& path, std::function<void()> on_open) {
     std::vector<Buffer*> saving_buffers;
     if (!workspace_.find(path))
         for (const auto& [id, saving] : saving_)
@@ -61,12 +61,13 @@ void EditorApp::open_file(const std::filesystem::path& path) {
     if (guard.guard)
         if (const auto* source = workspace_.find(guard.guard->buffer))
             guard.source_version = source->document().version();
-    if (defer_saves(saving_buffers, "open:" + fs::to_utf8(path), [this, path, guard] {
-            if (navigation_current(guard)) open_file(path);
+    if (defer_saves(saving_buffers, "open:" + fs::to_utf8(path), [this, path, guard, on_open] {
+            if (navigation_current(guard)) open_file(path, on_open);
         }))
         return;
     if (auto* existing = workspace_.find(path)) {
         if (!activate_existing_view(*existing)) open_view(*existing);
+        if (on_open) on_open();
         return;
     }
     std::error_code error;
@@ -80,13 +81,20 @@ void EditorApp::open_file(const std::filesystem::path& path) {
         if (same_file(pending.path, destination)) {
             pending.guard = std::move(guard);
             pending.initial = false;
+            pending.on_open = std::move(on_open);
             return;
         }
     if (opening_.size() >= 128) {
         report_problem("Too many pending file opens");
         return;
     }
-    opening_.push_back({destination, std::move(guard), file_reader_->submit(destination)});
+    opening_.push_back({
+        destination,
+        std::move(guard),
+        file_reader_->submit(destination),
+        false,
+        std::move(on_open),
+    });
     set_status(std::format("Opening {}…", fs::to_utf8(destination.filename())), false);
 }
 
@@ -179,6 +187,7 @@ void EditorApp::poll_open_files() {
         else
             set_status({}, false);
         force_redraw_ = true;
+        if (pending.on_open) pending.on_open();
     }
     finish_initial_files();
 }

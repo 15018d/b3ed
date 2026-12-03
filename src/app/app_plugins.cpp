@@ -45,6 +45,7 @@ plugins::Context EditorApp::plugin_context(Buffer* buffer) {
 }
 void EditorApp::reload_plugins() {
     if (!plugins_) return;
+    if (menu_open_ || context_menu_) close_overlay();
     cancel_plugin_pick("reload", false);
     clear_plugin_panels();
     plugin_decorations_.clear();

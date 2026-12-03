@@ -416,6 +416,22 @@ def run(suite):
     check('wayland_find_results_multiline', find_results)
 
 
+    def markdown_tree_preview():
+        c = case('markdown-tree-preview', '# Native\n\n**Preview**.\n')
+        markdown = c.file.with_suffix('.md')
+        c.file.rename(markdown)
+        c.file = markdown
+        c.start(folder=True)
+        suite.keys('ctrl+o', 'ctrl+a', 'text:' + str(markdown), 'Return', 'sleep:0.4',
+                   'ctrl+shift+e', 'shift+F10', 'Up', 'Return', 'sleep:0.5',
+                   'click:1300,650,1', 'ctrl+a', 'ctrl+c')
+        copied = suite.read_clipboard()
+        assert copied == 'Native\n\nPreview.\n\n', (copied, c.log.read_text())
+        assert markdown.read_text() == '# Native\n\n**Preview**.\n'
+        c.quit()
+    check('wayland_markdown_tree_preview', markdown_tree_preview)
+
+
 def main():
     # Отдельная шина D-Bus также изолирует KWin и его input-method от рабочего стола.
     if 'B3ED_E2E_WAYLAND_WORK' not in os.environ:

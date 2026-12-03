@@ -20,7 +20,13 @@
 ---@alias B3ed.Settings table<string, string|number|boolean|table|userdata>
 ---@alias B3ed.Args table<string, any>
 
+---@class B3ed.MenuTarget
+---@field source 'sidebar'|'editor' Источник действия меню.
+---@field path string Путь ресурса, выбранного при открытии меню.
+---@field is_directory boolean
+
 ---@class B3ed.Context
+---@field target? B3ed.MenuTarget Цель действия меню; отличается от текущего документа без open_document.
 ---@field settings B3ed.Settings Настройки, объявленные плагином.
 ---@field editor_settings B3ed.Settings Настройки редактора для текущего языка.
 ---@field buffer? integer Идентификатор буфера, если есть документ.

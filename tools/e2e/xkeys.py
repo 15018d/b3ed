@@ -7,6 +7,7 @@
   <сочетание>     нажать сочетание: ctrl+s, ctrl+alt+Down, shift+Tab, Return, F5
   sleep:<сек>     пауза
   move:x,y       переместить указатель относительно окна с фокусом
+  click:x,y,button щёлкнуть кнопкой 1 (левой), 2 (средней) или 3 (правой)
   drag:x1,y1,x2,y2  протянуть левой кнопкой мыши из (x1, y1) в (x2, y2) — пиксели
                   относительно окна с фокусом ввода (окна редактора)
 
@@ -159,6 +160,16 @@ for step in sys.argv[1:]:
         x, y = (int(value) for value in step[5:].split(","))
         ox, oy = window_origin()
         move(ox + x, oy + y)
+    elif step.startswith("click:"):
+        x, y, button = (int(value) for value in step[6:].split(","))
+        if button not in (1, 2, 3):
+            sys.exit("xkeys: button must be 1, 2 or 3")
+        ox, oy = window_origin()
+        move(ox + x, oy + y)
+        xtst.XTestFakeButtonEvent(display, button, 1, 0)
+        xtst.XTestFakeButtonEvent(display, button, 0, 0)
+        x11.XFlush(display)
+        time.sleep(STEP_DELAY)
     elif step.startswith("text:"):
         for c in step[5:]:
             type_char(c)

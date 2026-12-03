@@ -136,7 +136,14 @@ Result<Manifest> parse_manifest(std::string_view text) {
     if (const auto* resources = root->find("contributes")) {
         if (!resources->as_object()) return Error{0, "Plugin contributes must be an object"};
         for (const auto& [key, unused] : *resources->as_object())
-            if (key != "color_themes" && key != "icon_themes" && key != "language_packages" && key != "settings") return Error{0, "Unknown plugin contribution: " + key};
+            if (key != "color_themes" && key != "icon_themes" && key != "language_packages" &&
+                key != "settings" && key != "menus")
+                return Error{0, "Unknown plugin contribution: " + key};
+        if (const auto* declarations = resources->find("menus")) {
+            auto menus = parse_menus(*declarations, result.commands);
+            if (!menus) return menus.error();
+            result.menus = std::move(*menus);
+        }
         if (const auto* declarations = resources->find("settings")) {
             auto settings = parse_settings(*declarations);
             if (!settings) return settings.error();

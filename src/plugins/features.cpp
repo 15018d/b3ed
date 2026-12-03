@@ -29,6 +29,7 @@ constexpr auto kFeatures = std::to_array<Feature>({
     {"tasks.sleep", "Nonblocking timer waits within task work"},
     {"ui.document_views", "Owned structured document previews with source navigation"},
     {"ui.forms", "Owned native forms with fields and declared command actions"},
+    {"ui.menus", "Declarative menu actions with resource targets and document opening"},
     {"ui.panels", "Owned readonly text output panels"},
     {"ui.quick_pick", "Asynchronous filtered selection with a callback"},
 });
