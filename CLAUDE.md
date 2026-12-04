@@ -81,7 +81,8 @@ Ninja по умолчанию использует все ядра; ограни
 (Linux; нужен новый каталог проверки). Инструкции — [tools/checks](tools/checks/README.md).
 
 Снимок окна: `b3ed файл --exec type:текст --screenshot out.png`.
-`B3ED_LOG=debug` показывает этапы запуска. Состав CI — [.forgejo/workflows/ci.yml](.forgejo/workflows/ci.yml).
+`B3ED_LOG=debug` показывает этапы запуска. Состав CI — [.github/workflows/ci.yml](.github/workflows/ci.yml),
+задачи и артефакты — [docs/CI.md](docs/CI.md).
 
 ## Соглашения
 

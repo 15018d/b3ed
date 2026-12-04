@@ -1,0 +1,4 @@
+# actionlint 1.7.12 ещё не включает Ubuntu 26.04 в список известных образов GitHub.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04

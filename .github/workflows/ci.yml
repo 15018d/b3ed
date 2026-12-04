@@ -1,0 +1,309 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: '4'
+  CTEST_OUTPUT_ON_FAILURE: '1'
+  CCACHE_DIR: ${{ github.workspace }}/.cache/ccache
+  CCACHE_BASEDIR: ${{ github.workspace }}
+  CCACHE_MAXSIZE: 400M
+  GUI_PACKAGES: >-
+    pkg-config python3 libssl-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev
+    libxfixes-dev libxi-dev libxss-dev libxkbcommon-dev libwayland-dev wayland-protocols
+    libdecor-0-dev libegl-dev libgl-dev libfontconfig-dev libdbus-1-dev libibus-1.0-dev
+    fonts-dejavu-core
+
+jobs:
+  linux:
+    name: Linux / ${{ matrix.compiler }} / ASan + UBSan
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - compiler: GCC
+            packages: g++
+            cc: gcc
+            cxx: g++
+          - compiler: Clang
+            packages: clang
+            cc: clang
+            cxx: clang++
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build ccache ${{ matrix.packages }} $GUI_PACKAGES \
+            xvfb xauth libgl1-mesa-dri libxtst6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/ccache
+          key: ccache-linux-26-${{ matrix.compiler }}-asan-${{ github.sha }}
+          restore-keys: ccache-linux-26-${{ matrix.compiler }}-asan-
+      - name: Configure
+        run: cmake --preset debug -DB3ED_WERROR=ON -DB3ED_LINK_JOBS=1
+      - name: Build
+        run: cmake --build --preset debug
+      - name: Unit tests
+        run: |
+          mkdir -p build/ci-logs
+          ctest --preset debug --timeout 300 --output-junit "$PWD/build/ci-logs/tests.xml"
+      - name: End-to-end tests (X11)
+        if: matrix.compiler == 'GCC'
+        env:
+          B3ED_E2E_STARTUP: '4'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: tools/e2e/run.sh build/debug/src/app/b3ed 2>&1 | tee build/ci-logs/x11.log
+      - name: Test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tests-linux-${{ matrix.compiler }}
+          path: |
+            build/ci-logs/
+            build/debug/Testing/Temporary/
+          retention-days: 7
+
+  linux-release:
+    name: Linux / GCC 13 / Release, offline and install
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CC: gcc-13
+      CXX: g++-13
+      LIBGL_ALWAYS_SOFTWARE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build g++-13 $GUI_PACKAGES \
+            desktop-file-utils xvfb xauth libgl1-mesa-dri
+      - name: Clean offline build, unit tests and installation checks
+        run: |
+          mkdir -p build/ci-logs
+          python3 tools/checks/offline_build.py --work-dir build/offline-check --jobs 4 \
+            2>&1 | tee build/ci-logs/offline.log
+      - name: Package installed editor
+        run: |
+          cmake --install build/offline-check/build --strip --prefix "$PWD/build/package/b3ed-linux-x86_64"
+          tar -C build/package -czf build/b3ed-linux-x86_64.tar.gz b3ed-linux-x86_64
+      - name: Linux build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: b3ed-linux-x86_64
+          path: build/b3ed-linux-x86_64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tests-linux-release
+          path: |
+            build/ci-logs/
+            build/offline-check/build/Testing/Temporary/
+          retention-days: 7
+
+  windows:
+    name: Windows x64 / MSYS2 UCRT64 / Release
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-python
+      - name: Configure
+        run: cmake --preset windows-release -DB3ED_WERROR=ON -DB3ED_LINK_JOBS=1
+      - name: Build
+        run: cmake --build --preset windows-release
+      - name: Unit and native platform tests
+        run: |
+          mkdir -p build/ci-logs
+          ctest --preset windows-release --timeout 300 --output-junit "$PWD/build/ci-logs/tests.xml"
+      - name: Install
+        run: cmake --install build/windows-release --strip --prefix "$PWD/build/package/b3ed-windows-x86_64"
+      - name: Check standalone executable and package
+        shell: pwsh
+        run: |
+          $savedPath = $env:PATH
+          try {
+            $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+            & .\build\package\b3ed-windows-x86_64\bin\b3ed.exe --version
+            if ($LASTEXITCODE -ne 0) { throw 'Installed editor failed without MSYS2 on PATH' }
+          } finally {
+            $env:PATH = $savedPath
+          }
+          Compress-Archive -Path build/package/b3ed-windows-x86_64 -DestinationPath build/b3ed-windows-x86_64.zip
+      - name: Windows build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: b3ed-windows-x86_64
+          path: build/b3ed-windows-x86_64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tests-windows
+          path: |
+            build/ci-logs/
+            build/windows-release/Testing/Temporary/
+          retention-days: 7
+
+  wayland:
+    name: Linux / native Wayland
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install dependencies and compositor
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build g++ ccache $GUI_PACKAGES \
+            kwin-wayland dbus-daemon dbus-bin xkb-data libegl-mesa0 libgl1-mesa-dri
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/ccache
+          key: ccache-wayland-26-${{ github.sha }}
+          restore-keys: ccache-wayland-26-
+      - name: Build editor
+        run: |
+          cmake --preset debug -DB3ED_WERROR=ON -DB3ED_LINK_JOBS=1
+          cmake --build --preset debug --target b3ed
+      - name: End-to-end tests (native Wayland)
+        env:
+          B3ED_E2E_PIN_MESA: '1'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          mkdir -p build/ci-logs
+          python3 tools/e2e/wayland.py build/debug/src/app/b3ed 2>&1 | tee build/ci-logs/wayland.log
+      - name: Test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tests-wayland
+          path: build/ci-logs/
+          retention-days: 7
+
+  clang-tidy:
+    name: Linux / clang-tidy
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends cmake ninja-build clang clang-tidy $GUI_PACKAGES
+      - name: Configure
+        run: cmake --preset debug
+      - name: Analyze project sources
+        # Фильтр абсолютного пути исключает исходники сторонних библиотек в _deps.
+        # Накопленные замечания сохраняются в отчёте; ошибки разбора останавливают задачу.
+        run: |
+          mkdir -p build/ci-logs
+          run-clang-tidy -p build/debug -j 4 -quiet "^$PWD/src/" \
+            2>&1 | tee build/ci-logs/clang-tidy.log
+      - name: Analysis report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clang-tidy
+          path: build/ci-logs/
+          retention-days: 7
+
+  tsan:
+    name: Linux / ThreadSanitizer
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends cmake ninja-build clang ccache $GUI_PACKAGES
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/ccache
+          key: ccache-tsan-26-${{ github.sha }}
+          restore-keys: ccache-tsan-26-
+      - name: Configure
+        run: |
+          cmake --preset debug -B build/tsan -DB3ED_SANITIZE=OFF -DB3ED_TSAN=ON \
+            -DB3ED_WERROR=ON -DB3ED_LINK_JOBS=1
+      - name: Build
+        run: cmake --build build/tsan
+      - name: Unit tests
+        env:
+          TSAN_OPTIONS: suppressions=${{ github.workspace }}/tools/sanitizers/tsan.supp
+        run: |
+          mkdir -p build/ci-logs
+          ctest --test-dir build/tsan --timeout 300 --output-junit "$PWD/build/ci-logs/tests.xml"
+      - name: Test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tests-tsan
+          path: |
+            build/ci-logs/
+            build/tsan/Testing/Temporary/
+          retention-days: 7

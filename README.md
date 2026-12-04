@@ -1,5 +1,7 @@
 # b3ed
 
+[![CI](https://github.com/15018d/b3ed/actions/workflows/ci.yml/badge.svg)](https://github.com/15018d/b3ed/actions/workflows/ci.yml)
+
 <img src="resources/app/b3ed.svg" width="96" height="96" alt="Значок b3ed">
 
 **b3ed** (*be free editor*) — свободный редактор кода на C++20 для Linux
@@ -57,5 +59,10 @@ Windows собирается MinGW-w64 UCRT64 из MSYS2; системные ш�
 - [Планы и текущее состояние](docs/ROADMAP.md).
 - [Разработка и проверки](CLAUDE.md), [архитектура](docs/ARCHITECTURE.md).
 - [Сторонние компоненты](docs/THIRD_PARTY.md).
+- [Участие в разработке](CONTRIBUTING.md), [проверки CI и готовые сборки](docs/CI.md).
+
+Ошибки и предложения — в [GitHub Issues](https://github.com/15018d/b3ed/issues).
+Архивы Linux x64 и Windows x64 доступны в разделе **Artifacts** успешного
+запуска [GitHub Actions](https://github.com/15018d/b3ed/actions/workflows/ci.yml).
 
 Лицензия: [GPL-3.0-or-later](LICENSE).

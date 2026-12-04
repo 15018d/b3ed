@@ -1,0 +1,22 @@
+name: Предложение
+description: Предложить улучшение редактора или инструментов разработки.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Задача
+      description: Что вы хотите сделать и что сейчас мешает? Приведите пример рабочего сценария.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Предлагаемое поведение
+      description: Как должно работать улучшение с точки зрения пользователя?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Альтернативы
+      description: Какие другие решения или обходные пути вы рассматривали?
