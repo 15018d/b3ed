@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory(prefix="b3ed-markdown-") as temporary:
         if name != "markdown_installation":
             install_plugin(cfg, "markdown")
         settings = {"hot_exit": False, "caret_blink": False, "git": False, "lsp": False,
-                    "auto_complete": False, "font_size": 15, "file_dialogs": "builtin"}
+                    "auto_complete": False, "smart_indent": True, "font_size": 15, "file_dialogs": "builtin"}
         if name == "markdown_auto_completion":
             settings["auto_complete"] = True
         (cfg / "settings.json").write_text(json.dumps(settings))

@@ -120,20 +120,20 @@ const SettingsSchema& builtin_schema() {
         });
 
         s.add({.key = "auto_match_enabled", .title = "Match brackets and quotes", .category = "editing",
-               .default_value = true,
+               .default_value = false,
                .description = "Automatically close (), [] and {} when typing; wrap selections, skip generated\n"
                               "closing brackets and delete empty generated pairs with Backspace.\n"
                               "In XML, typing > also closes a start tag when its closing tag is absent.",
                .per_language = true,
         });
         s.add({.key = "smart_indent", .title = "Language-aware indentation", .category = "editing",
-               .default_value = true,
+               .default_value = false,
                .description = "Use the language package's indentation rules for Enter and typed closing brackets or XML tags.\n"
                               "Requires auto_indent; literal inserts and paste keep their text.",
                .per_language = true,
         });
         s.add({.key = "indent_brackets", .title = "Indent brackets", .category = "editing",
-               .default_value = true,
+               .default_value = false,
                .description = "Enter between adjacent matching brackets or XML tags inserts an indented line\n"
                               "and puts the closing bracket on its own line. Requires auto_indent.",
                .per_language = true,
@@ -157,7 +157,7 @@ const SettingsSchema& builtin_schema() {
                               "unavailable) or \"builtin\" (keyboard-driven path picker inside the window).",
                .choices = {"native", "builtin"}});
         s.add({.key = "git", .title = "Git integration", .category = "git",
-               .default_value = true,
+               .default_value = false,
                .description = "Use the installed git command: changed lines in the gutter, blame of the current line in\n"
                               "the status bar, file status colors in the side bar. Read-only: b3ed never changes the repository."});
         s.add({.key = "git_diff_base", .title = "Compare Git changes against", .category = "git",
@@ -172,10 +172,10 @@ const SettingsSchema& builtin_schema() {
                .description = "Language servers for diagnostics, go to definition and hover.\n"
                               "Requires installed servers in PATH: clangd (C/C++), jdtls (Java), pyright, gopls, ..."});
         s.add({.key = "auto_complete", .title = "Automatic completions", .category = "tools",
-               .default_value = true,
+               .default_value = false,
                .description = "Show completions from the language server while typing (Ctrl+Space always shows them)."});
         s.add({.key = "signature_help", .title = "Automatic parameter hints", .category = "tools",
-               .default_value = true,
+               .default_value = false,
                .description = "Show parameter hints after typing \"(\" or \",\" in a call (Ctrl+Shift+Space shows them)."});
         s.add({.key = "lsp_servers",
                .default_value = json::Object{},
@@ -194,7 +194,7 @@ const SettingsSchema& builtin_schema() {
 
         // ---- подсветка синтаксиса
         s.add({.key = "syntax_highlighting", .title = "Syntax highlighting", .category = "tools",
-               .default_value = true,
+               .default_value = false,
                .description = "Highlight syntax (tree-sitter grammars, parsed in the background)."});
         s.add({.key = "file_associations",
                .default_value = json::Object{},

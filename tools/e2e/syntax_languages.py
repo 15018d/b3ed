@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory(prefix="b3ed-syntax-languages-") as temporary:
             "type": "#EE2211", "tag": "#EE2211", "property": "#1122EE"}}
         (cfg / "themes/probe.json").write_text(json.dumps(theme))
         (cfg / "settings.json").write_text(json.dumps({"plugins": False, "lsp": False, "git": False,
-            "hot_exit": False, "caret_blink": False, "font_size": 22, "color_theme": "themes/probe.json"}))
+            "hot_exit": False, "caret_blink": False, "syntax_highlighting": True, "font_size": 22, "color_theme": "themes/probe.json"}))
         path = work / name
         source = "# Comment\nBUILD_TARGET: dependency\n\t$(CC) $< -o $@\n"
         if name.endswith(".md"):

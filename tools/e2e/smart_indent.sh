@@ -28,6 +28,7 @@ CFG="$XDG_CONFIG_HOME/b3ed"
 mkdir -p "$CFG/plugins/indent_demo" "$WORK/project/.b3ed"
 cat > "$CFG/settings.json" <<'JSON'
 {"hot_exit":false,"caret_blink":false,"git":false,"lsp":false,"auto_complete":false,
+ "smart_indent":true,"auto_match_enabled":true,"indent_brackets":true,"syntax_highlighting":true,
  "detect_indentation":false,"file_dialogs":"builtin"}
 JSON
 cat > "$CFG/keybindings.json" <<'JSON'

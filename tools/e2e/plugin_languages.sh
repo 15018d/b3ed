@@ -41,7 +41,7 @@ source={'schema_version':1,'id':'demo.language','name':'Demo Language','language
 (cfg/'plugins/language_demo/language/package.json').write_text(json.dumps(source))
 (work/'original-language.json').write_text(json.dumps(source))
 (cfg/'settings.json').write_text(json.dumps({'lsp':True,'color_theme':'themes/demo.json','caret_blink':False,'git':False,
- 'hot_exit':False,'auto_complete':False,'detect_indentation':False,'translate_tabs_to_spaces':True,
+ 'hot_exit':False,'auto_complete':False,'syntax_highlighting':True,'detect_indentation':False,'translate_tabs_to_spaces':True,
  'file_dialogs':'builtin','[demo]':{'tab_size':2},'lsp_servers':{'pyright':False,
  'vscode-json-language-server':False,'other-server':{'command':[sys.executable,sys.argv[3],str(work/'other.jsonl')],'languages':['json']}}}))
 for name in ('a.demo','Demofile','notes.txt'):(work/'project'/name).write_text('custom_name = 42\n')

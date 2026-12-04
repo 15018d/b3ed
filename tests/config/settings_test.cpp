@@ -175,6 +175,21 @@ TEST_CASE("settings: generated default file documents and roundtrips the schema"
     REQUIRE(json::parse(builtin_schema().default_settings_text()));
 }
 
+TEST_CASE("settings: clean installation keeps automatic language and Git features disabled") {
+    Settings settings(builtin_schema());
+    for (const auto* key : {"syntax_highlighting", "git", "lsp", "auto_complete", "signature_help",
+                            "auto_match_enabled", "indent_brackets", "smart_indent"}) {
+        CAPTURE(key);
+        CHECK_FALSE(settings.get_bool(key));
+        REQUIRE(settings.set(Layer::kUser, key, true));
+        CHECK(settings.get_bool(key));
+    }
+    CHECK(settings.get_bool("auto_indent"));
+    CHECK(settings.get_bool("hot_exit"));
+    CHECK(settings.get_bool("remember_open_files"));
+    CHECK(settings.get_bool("plugins"));
+}
+
 TEST_CASE("settings: per-language sections") {
     SettingsSchema schema;
     schema.add({.key = "tab_size", .default_value = 4, .description = "Tab width.", .min = 1, .max = 16, .per_language = true});

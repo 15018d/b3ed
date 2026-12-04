@@ -29,7 +29,8 @@ with tempfile.TemporaryDirectory(prefix="b3ed-c-editing-") as temporary:
     config.mkdir(parents=True)
     (config / "settings.json").write_text(json.dumps({
         "hot_exit": False, "caret_blink": False, "lsp": False, "git": False, "plugins": False,
-        "tab_size": 8, "auto_complete": False, "file_dialogs": "builtin"}))
+        "tab_size": 8, "auto_complete": False, "file_dialogs": "builtin",
+        "smart_indent": True, "auto_match_enabled": True, "indent_brackets": True}))
     project = root / "project"
     (project / ".b3ed").mkdir(parents=True)
     (project / ".b3ed/settings.json").write_text('{"[c]":{"tab_size":2}}')

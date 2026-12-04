@@ -28,7 +28,7 @@ CFG="$XDG_CONFIG_HOME/b3ed"
 mkdir -p "$CFG" "$WORK/project/.b3ed"
 cat > "$CFG/settings.json" <<'JSON'
 {"hot_exit":false,"caret_blink":false,"git":false,"lsp":false,"auto_complete":false,
- "detect_indentation":false,"file_dialogs":"builtin"}
+ "auto_match_enabled":true,"indent_brackets":true,"detect_indentation":false,"file_dialogs":"builtin"}
 JSON
 cat > "$CFG/keybindings.json" <<'JSON'
 [{"keys":["f4"],"command":"app.set_syntax"},

@@ -634,7 +634,7 @@ void EditorController::indent() {
     const std::string unit = options_.indent.unit();
     const ScopedFlag own(own_edit_);
     const auto lines = touched_lines();
-    const bool markdown_list = options_.indent_syntax == IndentSyntax::Markdown && std::ranges::all_of(lines, [&](std::size_t line) {
+    const bool markdown_list = options_.smart_indent && options_.indent_syntax == IndentSyntax::Markdown && std::ranges::all_of(lines, [&](std::size_t line) {
         const auto start = t.line_start(line); const auto size = t.line_end(line) - start;
         return size <= 16384 && markdown_prefix(t.substr(start, size)) && markdown_prose_at(t, line);
     });

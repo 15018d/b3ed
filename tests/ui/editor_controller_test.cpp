@@ -1259,6 +1259,20 @@ TEST_CASE("controller: Markdown indentation and checkboxes preserve selections a
     f.doc->set_read_only(true); f.ed->execute(C::ToggleMarkdownTask); CHECK(f.text() == "- first\n- [ ] second");
 }
 
+TEST_CASE("controller: disabling Markdown smart indentation keeps Tab at the caret") {
+    const EditorOptions options{.indent = {.width = 4}, .smart_indent = false,
+                                .indent_syntax = IndentSyntax::Markdown};
+    Fixture f("- item", options);
+    f.caret(6);
+    f.ed->execute(C::Indent);
+    CHECK(f.text() == "- item  ");
+    f.ed->execute(C::Undo);
+    CHECK(f.text() == "- item");
+    CHECK(f.head() == 6);
+    f.ed->execute(C::Newline);
+    CHECK(f.text() == "- item\n");
+}
+
 TEST_CASE("controller: Java smart typing, text blocks and atomic undo") {
     const EditorOptions options{.indent_brackets = true, .indent_syntax = IndentSyntax::Java};
     Fixture f("  class Main {  }", options); f.caret(14); f.ed->execute(C::Newline);

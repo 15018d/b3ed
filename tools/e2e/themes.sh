@@ -28,7 +28,7 @@ printf "unset PROMPT_COMMAND\nPS1=''\nstty -echo\n" > "$WORK/bashrc"
 python3 - "$CFG/settings.json" "$WORK/bashrc" <<'PY'
 import json, shutil, sys
 with open(sys.argv[1], 'w') as f:
-    json.dump({'color_theme': 'dark', 'caret_blink': False, 'lsp': False, 'hot_exit': False,
+    json.dump({'color_theme': 'dark', 'caret_blink': False, 'syntax_highlighting': True, 'lsp': False, 'hot_exit': False,
                'file_dialogs': 'builtin', 'terminal_shell': [shutil.which('bash'), '--noprofile', '--rcfile', sys.argv[2], '-i']}, f)
 PY
 cat > "$CFG/keybindings.json" <<'JSON'

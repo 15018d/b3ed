@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory(prefix="b3ed-chrome-") as directory:
     config.mkdir(parents=True)
     (config / "settings.json").write_text(json.dumps({
         "hot_exit": False, "plugins": False, "caret_blink": False, "git": False, "lsp": False,
-        "auto_complete": False, "color_theme": "dark",
+        "auto_complete": False, "syntax_highlighting": True, "color_theme": "dark",
     }))
     environment = dict(os.environ, XDG_CONFIG_HOME=str(work / "config"),
                        XDG_STATE_HOME=str(work / "state"), XDG_DATA_HOME=str(work / "data"))
