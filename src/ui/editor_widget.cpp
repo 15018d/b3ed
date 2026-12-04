@@ -127,6 +127,9 @@ bool EditorWidget::on_text_editing(const platform::TextEditingEvent& e) {
 
 void EditorWidget::on_focus_changed(bool focused) {
     if (focused) restart_blink();
+    // Потеря фокуса отменяет незавершённую композицию; SDL не на всех backend
+    // присылает пустой preedit. Иначе он продолжит блокировать автосохранение.
+    else if (!controller_.preedit().empty()) controller_.set_preedit({}, 0);
     request_redraw();
 }
 

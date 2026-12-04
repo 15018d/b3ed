@@ -35,7 +35,6 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
     watcher_ = std::make_unique<platform::FileWatcher>([p = platform_] { p->wake(); });
     index_ = std::make_unique<FileIndex>([p = platform_] { p->wake(); });
     search_ = std::make_unique<ProjectSearch>([p = platform_] { p->wake(); });
-    syntax_ = std::make_unique<syntax::SyntaxService>([p = platform_] { p->wake(); });
     git_ = std::make_unique<git::GitService>([p = platform_] { p->wake(); });
     plugins_ = std::make_unique<plugins::Service>([p = platform_] { p->wake(); });
     language_loader_ = std::make_unique<plugins::LanguageService>([p = platform_] { p->wake(); });

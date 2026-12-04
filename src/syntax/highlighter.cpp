@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <utility>
 #include "packages/registry.hpp"
+#include "core/log.hpp"
 
 namespace b3ed::syntax {
 namespace {
@@ -82,7 +83,9 @@ struct SyntaxService::Job {
 // ----------------------------------------------------------- SyntaxService
 
 SyntaxService::SyntaxService(std::function<void()> notify)
-    : notify_(std::move(notify)), worker_([this](const std::stop_token& stop) { run(stop); }) {}
+    : notify_(std::move(notify)), worker_([this](const std::stop_token& stop) { run(stop); }) {
+    B3ED_DEBUG("syntax: parser worker started");
+}
 
 SyntaxService::~SyntaxService() {
     worker_.request_stop();

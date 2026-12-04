@@ -17,7 +17,7 @@ GUI — [cmake/DependenciesGui.cmake](../cmake/DependenciesGui.cmake) (толь�
 | Компонент | Версия | Лицензия | Где используется | Как зафиксирован |
 |---|---|---|---|---|
 | [PCRE2](https://github.com/PCRE2Project/pcre2) (с [sljit](https://github.com/zherczeg/sljit)) | 10.45 | BSD-3-Clause WITH PCRE2-exception | `b3ed_core`: регулярные выражения | архив релиза + SHA-256; подпись GPG проверена |
-| [SDL3](https://github.com/libsdl-org/SDL) | 3.4.18 | Zlib | `b3ed_window`: окно, ввод, OpenGL-контекст | архив + SHA-256; подпись GPG проверена |
+| [SDL3](https://github.com/libsdl-org/SDL) | 3.4.18 + локальный Wayland-патч | Zlib | `b3ed_window`: окно, ввод, OpenGL-контекст | архив + SHA-256; подпись GPG проверена, исправленная копия при конфигурации |
 | [FreeType](https://freetype.org) | 2.15.0 | FTL (BSD-подобная) / GPLv2 | `b3ed_render`: растеризация глифов | архив + SHA-256; подпись GPG проверена |
 | [HarfBuzz](https://github.com/harfbuzz/harfbuzz) | 14.6.0 | MIT | `b3ed_render`: шейпинг текста | архив + SHA-256 (релизы не подписываются) |
 | [tree-sitter](https://github.com/tree-sitter/tree-sitter) (рантайм) | 0.25.10 + локальный ref_count-патч | MIT | `b3ed_syntax`: разбор для подсветки | архив тега + SHA-256, исправленная копия при конфигурации |
@@ -94,6 +94,21 @@ tree-sitter, Lua (`docs/LUA-LICENSE.txt`), libvterm (`docs/LIBVTERM-LICENSE.txt`
 атомарная загрузка счётчика, копирование остальных полей, новый счётчик равен 1.
 API/ABI сохраняются, исходник FetchContent не меняется. Изменение ожидаемых участков
 останавливает конфигурацию для пересмотра патча. Проверки — тесты подсветки под TSan.
+
+## SDL: освобождение Wayland frame callback
+
+В SDL 3.4.18 обработка отказа композитора от серверного оформления переключает
+окно на libdecor и повторно вызывает `Wayland_ShowWindow` во время первого показа.
+Повторная регистрация `surface_frame_callback` перезаписывает существующий указатель.
+Два callback продолжают запрашивать кадры; при закрытии окна освобождается только один.
+Сбой воспроизведён и подтверждён трассировкой под ASan/LSan в Ubuntu 26.04 с виртуальным
+KWin без плагина оформления: утечка 96 байт из `wl_surface_frame` / `surface_frame_done`.
+
+[PatchSDL.cmake](../cmake/PatchSDL.cmake) освобождает прежний callback перед
+регистрацией нового в `Wayland_ShowWindow`. Собирается отдельная копия исходника;
+архив с проверяемым
+SHA-256 и распакованный оригинал сохраняются. Изменение ожидаемого участка останавливает
+конфигурацию для пересмотра патча. Проверка — полный Wayland e2e с включённым LSan.
 
 ## libvterm: ограничения парсера
 

@@ -9,6 +9,7 @@ if [[ -z "${B3ED_E2E_IN_XVFB:-}" ]]; then
 fi
 unset WAYLAND_DISPLAY
 export SDL_VIDEO_DRIVER=x11
+export B3ED_LOG=debug
 B3ED=${1:-build/debug/src/app/b3ed}
 HERE=$(cd "$(dirname "$0")" && pwd)
 WORK=$(mktemp -d)
@@ -66,11 +67,24 @@ while p.read_text()!=sys.argv[2]:
  time.sleep(.02)
 PY
 }
-"$B3ED" --no-session "$WORK/project" "$WORK/project/main.cpp" > "$WORK/editor.log" 2>&1 &
+"$B3ED" --no-session "$WORK/project" "$WORK/project/plain.txt" > "$WORK/editor.log" 2>&1 &
 LIVE_PID=$!
 sleep "${B3ED_E2E_STARTUP:-3}"
+if grep -q 'syntax: parser worker started' "$WORK/editor.log"; then
+    echo 'FAIL plain document started a parser worker'; exit 1
+fi
+keys ctrl+End ctrl+r text:CHECK ctrl+s
+check_file plain.txt $'plain\nCHECK'
+keys ctrl+z ctrl+s
+check_file plain.txt $'plain\n'
+if grep -q 'syntax: parser worker started' "$WORK/editor.log"; then
+    echo 'FAIL plain editing started a parser worker'; exit 1
+fi
+echo 'ok   plain_editing_without_parser_worker'
+open_file main.cpp
 keys ctrl+Home ctrl+r text:trgt sleep:0.5 Return text:HERE ctrl+s
 check_file main.cpp $'namespace demo {\nclass Box { public: void HEREtarget() {} };\n}\n'
+grep -q 'syntax: parser worker started' "$WORK/editor.log"
 keys ctrl+z ctrl+s alt+Left text:START ctrl+s
 check_file main.cpp $'STARTnamespace demo {\nclass Box { public: void target() {} };\n}\n'
 keys ctrl+z ctrl+s alt+Right text:HERE ctrl+s
@@ -137,4 +151,5 @@ echo 'ok   symbols_cancelled_parse_does_not_reopen_panel'
 keys ctrl+q
 wait "$LIVE_PID"
 LIVE_PID=''
+[[ $(grep -c 'syntax: parser worker started' "$WORK/editor.log") -eq 1 ]]
 if grep -Eq 'Sanitizer|runtime error:' "$WORK/editor.log"; then cat "$WORK/editor.log"; exit 1; fi

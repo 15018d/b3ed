@@ -24,6 +24,7 @@ b3ed_declare_dependency(SDL3 SDL3-3.4.18.tar.gz
   9c75cf16330322c217dedd2e0609f1124f1b54b8633e763467b4684d0f4334a3
   SYSTEM)
 FetchContent_MakeAvailable(SDL3)
+include(${CMAKE_CURRENT_LIST_DIR}/PatchSDL.cmake)
 
 # ---------------------------------------------------------------- FreeType (FTL / GPLv2)
 # Только растеризация: сжатые шрифты (zlib/bzip2/brotli) и PNG-глифы пока не нужны.

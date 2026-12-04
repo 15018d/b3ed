@@ -29,7 +29,7 @@ void EditorApp::open_goto_symbol() {
     picker->buffer = buffer->id();
     picker->origin = *origin;
     picker->parser =
-        std::make_unique<syntax::Highlighter>(*syntax_, language, buffer->document_ptr(), true);
+        std::make_unique<syntax::Highlighter>(syntax_service(), language, buffer->document_ptr(), true);
     ui::QuickPanelSpec spec;
     spec.name = "goto_symbol";
     spec.placeholder = "Go to symbol in " + buffer->name();

@@ -50,9 +50,12 @@ int run_gui(const GuiOptions& options) {
                 warm_languages.push_back(*id);
         }
     }
-    const std::jthread prewarm([warm_languages] {
-        for (const std::string_view id : warm_languages) (void)syntax::Languages::builtin().get(id);
-    });
+    std::jthread prewarm;
+    if (!warm_languages.empty()) {
+        prewarm = std::jthread([warm_languages] {
+            for (const std::string_view id : warm_languages) (void)syntax::Languages::builtin().get(id);
+        });
+    }
 
     auto platform = platform::Platform::init();
     if (!platform) {

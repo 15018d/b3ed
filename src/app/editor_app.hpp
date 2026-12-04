@@ -355,6 +355,7 @@ private:
     void open_set_syntax();
     void open_set_line_ending();
     void reload_interface_font();
+    syntax::SyntaxService& syntax_service();
     const syntax::Languages& syntax_languages() const;
     std::shared_ptr<const syntax::Language> compiled_language(std::string_view id) const;
     void poll_language_catalog();

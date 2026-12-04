@@ -19,6 +19,10 @@ void EditorApp::open_settings(std::string_view category) {
     reload_themes();
 }
 
+syntax::SyntaxService& EditorApp::syntax_service() {
+    if (!syntax_) syntax_ = std::make_unique<syntax::SyntaxService>([p = platform_] { p->wake(); });
+    return *syntax_;
+}
 const syntax::Languages& EditorApp::syntax_languages() const {
     return language_catalog_ ? *language_catalog_->languages : syntax::Languages::builtin();
 }
@@ -110,7 +114,7 @@ void EditorApp::attach_syntax(Buffer& b) {
         if (id) {
             if (const auto& lang = compiled;
                 lang && lang->query()) {
-                auto h = std::make_unique<syntax::Highlighter>(*syntax_, lang, b.document_ptr());
+                auto h = std::make_unique<syntax::Highlighter>(syntax_service(), lang, b.document_ptr());
                 // Обычный файл — сразу в цвете, огромный не ждём; при восстановлении сессии
                 // ждём только видимые вкладки (restore_session).
                 if (syntax_wait_) (void)h->wait_ready(std::chrono::milliseconds(30));

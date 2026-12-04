@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import select
 import shlex
+import shutil
 import signal
 import socket
 import subprocess
@@ -128,8 +129,17 @@ class Suite:
         return process
 
     def start(self):
+        # У системного KWin может быть cap_sys_nice: виртуальному композитору
+        # привилегия не нужна, а ограниченная среда может запретить такой exec.
+        # Копируем только байты, без capabilities и другой метаинформации.
+        installed = shutil.which('kwin_wayland')
+        if not installed:
+            raise RuntimeError('kwin_wayland is not installed')
+        compositor = self.work / 'kwin_wayland'
+        shutil.copyfile(installed, compositor)
+        compositor.chmod(0o700)
         self.compositor = self.launch([
-            'kwin_wayland', '--virtual', '--width', '1600', '--height', '1000',
+            str(compositor), '--virtual', '--width', '1600', '--height', '1000',
             '--scale', str(self.scale),
             '--socket', 'b3ed-e2e', '--no-lockscreen', '--no-global-shortcuts', '--no-kactivities',
             '--inputmethod', shlex.join([str(self.client), 'ime', str(self.ime_socket)]),

@@ -31,7 +31,7 @@ Python-сценарии — `python3 tools/e2e/<имя>.py [бинарник]`.
 | Файлы и восстановление | `path_picker_refresh.py` (создание и переименование при открытом встроенном диалоге без изменения запроса), `recovery.sh`, `session_restore.py` (задержка метаданных, резервного текста и исходника, ранний ввод, конфликты, выход и ошибки), `history.sh`, `auto_save.py` (накопленный ввод и таймер без новых событий), `async_read.py` (медленное открытие и Reload, поздний ввод, отмена, ошибки, Undo, аргументы CLI), `async_save.py` (медленная запись, новые правки, конфликты, ошибки, Save As/All, отмена и закрытие) |
 | Применение настроек | `settings.py`, `settings_dialog.py`: категории, явные переключатели Off/On (мышь и клавиатура), общий поиск и Modified, пустые результаты/сброс, списки значений с поиском/отменой/мышью, шрифты и темы, проверка ввода, языковые переопределения, переход к файлу проекта, раскрытие Details и независимые виды в сплитах |
 | LSP | `lsp_feedback.py` (различимые причины недоступности сервера), `completion.sh`, `completion_colors.py`, `navigation.sh`, `rename.sh`, `formatting.sh`, `code_actions.sh`; `real_lsp.py` — отдельный прогон C/C++ с clangd и Java с JDT LS |
-| Символы документа без LSP | `symbols.sh`: Ctrl+R, Unicode, история, отмена, несохранённые и внешние правки |
+| Символы документа без LSP | `symbols.sh`: обычный текст без потока разбора, ленивый запуск парсера по Ctrl+R, Unicode, история, отмена, несохранённые и внешние правки |
 | Терминал и оформление | `terminal.sh`, `themes.sh`, `whitespace.py` (метки, выделения, языки, перенос и прокрутка), `file_icons.sh`, `icon_fonts.sh`, `font_fallback.py` (подстановка отсутствующих символов в надписях меню) |
 | Плагины и ресурсы | `plugins.sh`, `plugin_resources.sh`, `plugin_languages.sh`, `plugin_settings.sh` |
 | UI плагинов | `plugin_ui.sh`, `plugin_panels.sh`, `plugin_forms.py`, `plugin_decorations.sh` |
@@ -101,6 +101,10 @@ wayland-protocols с `staging/ext-data-control/ext-data-control-v1.xml`.
 Для масштаба 200% нужен `kscreen-doctor`. KWin должен предоставлять
 `org_kde_kwin_fake_input` ≥ 4, `ext_data_control_manager_v1` и доверенный `zwp_input_method_v1`.
 Тест ничего не скачивает и не устанавливает.
+
+Виртуальный KWin запускается из временной копии исполняемого файла без системных
+capabilities. Для теста ему не нужен `cap_sys_nice`; исходный бинарник и настройки
+рабочего стола остаются доступны системе обычным способом.
 
 [wayland_client.c](../tools/e2e/wayland_client.c) собирается во временный каталог
 с `-Wall -Wextra -Werror`, протоколы генерируются из системных XML. Клиент посылает
