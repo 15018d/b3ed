@@ -3,6 +3,9 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <array>
+#include <barrier>
 #include <chrono>
 #include <string>
 #include <thread>
@@ -106,4 +109,30 @@ TEST_CASE("git: service against a real repository") {
     CHECK(has("src/a.txt", FileStatus::kModified));
     CHECK(has("new.txt", FileStatus::kUntracked));
     CHECK(has("build/", FileStatus::kIgnored));
+
+    // Одновременные первые запросы запускают одного работника и не теряют задания.
+    GitService concurrent([] {});
+    constexpr std::array<std::uint64_t, 4> ids{10, 11, 12, 13};
+    std::barrier start(static_cast<std::ptrdiff_t>(ids.size() + 1));
+    std::vector<std::jthread> submitters;
+    for (const auto id : ids) submitters.emplace_back([&, id] {
+        start.arrive_and_wait();
+        concurrent.request_base(id, root / "src" / "a.txt", DiffBase::kIndex);
+    });
+    start.arrive_and_wait();
+    submitters.clear();
+    std::vector<GitService::BaseResult> bases;
+    for (int i = 0; i < 300 && bases.size() < ids.size(); ++i) {
+        auto ready = concurrent.take();
+        REQUIRE(ready.error.empty());
+        for (auto& base : ready.bases) bases.push_back(std::move(base));
+        if (bases.size() < ids.size()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    REQUIRE(bases.size() == ids.size());
+    for (const auto id : ids) {
+        CHECK(std::ranges::count(bases, id, &GitService::BaseResult::buffer) == 1);
+        const auto base = std::ranges::find(bases, id, &GitService::BaseResult::buffer);
+        REQUIRE(base != bases.end());
+        CHECK(base->text == std::optional<std::string>("one\ntwo\n"));
+    }
 }

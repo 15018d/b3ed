@@ -79,6 +79,7 @@ public:
         std::string error;  // git не установлен и т. п. (сообщается один раз)
     };
 
+    // Поток создаётся при первом запросе; одновременные первые запросы допустимы.
     explicit GitService(std::function<void()> wake);
     GitService(const GitService&) = delete;
     GitService& operator=(const GitService&) = delete;

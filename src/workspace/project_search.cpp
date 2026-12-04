@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "core/document.hpp"
+#include "core/log.hpp"
 #include "core/utf8.hpp"
 #include "platform/content_digest.hpp"
 #include "platform/fs.hpp"
@@ -301,7 +302,7 @@ Result<std::vector<LineHit>> ProjectSearch::search_text(const Finder& finder,
 }
 
 ProjectSearch::ProjectSearch(std::function<void()> notify)
-    : notify_(std::move(notify)), worker_([this](const std::stop_token& stop) { work(stop); }) {}
+    : notify_(std::move(notify)) {}
 
 ProjectSearch::~ProjectSearch() {
     cancel();
@@ -342,6 +343,10 @@ void ProjectSearch::start(Finder finder, SearchScope scope,
                          cancellation_.get_token(), generation_, replacement_preview);
     }
     running_ = true;
+    if (!worker_.joinable()) {
+        worker_ = std::jthread([this](const std::stop_token& stop) { work(stop); });
+        B3ED_DEBUG("project search: worker started");
+    }
     cv_.notify_one();
 }
 

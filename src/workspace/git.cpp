@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "core/document.hpp"
+#include "core/log.hpp"
 #include "platform/fs.hpp"
 #include "platform/process.hpp"
 
@@ -146,7 +147,7 @@ std::string relative_time(std::int64_t then, std::int64_t now) {
 // ------------------------------------------------------------------ GitService
 
 GitService::GitService(std::function<void()> wake)
-    : wake_(std::move(wake)), thread_([this](const std::stop_token& st) { run(st); }) {}
+    : wake_(std::move(wake)) {}
 
 GitService::~GitService() {
     thread_.request_stop();
@@ -165,6 +166,10 @@ void GitService::push(Request r) {
         };
         std::erase_if(queue_, same);
         queue_.push_back(std::move(r));
+        if (!thread_.joinable()) {
+            thread_ = std::jthread([this](const std::stop_token& stop) { run(stop); });
+            B3ED_DEBUG("git: worker started");
+        }
     }
     cv_.notify_one();
 }

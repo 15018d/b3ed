@@ -43,7 +43,7 @@ std::optional<std::filesystem::path> EditorApp::project_settings_file() const {
     return project_->root_path() / ".b3ed" / "settings.json";
 }
 
-// Папка проекта в окне: настройки проекта (до дерева — его фильтр из них), дерево, индекс.
+// Папка проекта в окне: настройки проекта (до дерева — его фильтр из них), дерево.
 void EditorApp::set_project(const std::filesystem::path& path) {
     if (const auto status = fs::check_path_support(path); !status) {
         report_problem(status.error().message);
@@ -58,8 +58,9 @@ void EditorApp::set_project(const std::filesystem::path& path) {
     project_settings_mtime_ = fs::modification_time(settings_file);
     report_settings_load(settings_->load_file(config::Layer::kProject, settings_file));
     project_ = std::make_unique<ProjectTree>(path, file_filter_from_settings(*settings_));
-    index_->rebuild(project_->root_path(), file_filter_from_settings(*settings_));
-    index_dirty_ = false;
+    // Старый обход отменяется сразу; новый нужен только при открытии Ctrl+P.
+    index_->rebuild({}, {});
+    index_dirty_ = true;
     sidebar_key_ = {};
     git_request_status();
     layout_->set_sidebar_visible(true);

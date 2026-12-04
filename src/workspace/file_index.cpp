@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "core/log.hpp"
 #include "platform/fs.hpp"
 #include "workspace/ignore_files.hpp"
 
@@ -76,8 +77,7 @@ std::vector<std::string> FileIndex::scan(const std::filesystem::path& root, cons
 
 FileIndex::FileIndex(std::function<void()> notify, Scan scanner)
     : notify_(std::move(notify)),
-      scan_(scanner ? std::move(scanner) : FileIndex::scan),
-      worker_([this](const std::stop_token& stop) { work(stop); }) {}
+      scan_(scanner ? std::move(scanner) : FileIndex::scan) {}
 FileIndex::~FileIndex() {
     cancel();
     worker_.request_stop();
@@ -104,6 +104,10 @@ void FileIndex::rebuild(const std::filesystem::path& root, const FileFilter& fil
     {
         const std::scoped_lock lock(mutex_);
         pending_ = Job{root, filter, generation_, cancelled_};
+    }
+    if (!worker_.joinable()) {
+        worker_ = std::jthread([this](const std::stop_token& stop) { work(stop); });
+        B3ED_DEBUG("file index: worker started");
     }
     cv_.notify_one();
 }
