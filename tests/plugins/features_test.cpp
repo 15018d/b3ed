@@ -15,6 +15,7 @@
 #include "plugins/effects.hpp"
 #include "platform/fs.hpp"
 #include "tests/temp_dir.hpp"
+#include "tests/source_path.hpp"
 using namespace b3ed;
 using namespace b3ed::plugins;
 using namespace std::chrono_literals;
@@ -127,7 +128,7 @@ TEST_CASE("plugin features: manually constructed runtimes reject requirements be
 }
 
 TEST_CASE("plugin features: all shipped examples declare supported requirements") {
-    const auto examples = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "examples/plugins";
+    const auto examples = test::source_path("examples/plugins");
     for (const auto& entry : std::filesystem::directory_iterator(examples)) {
         if (!entry.is_directory()) continue;
         const auto text = read_resource(entry.path(), "plugin.json"); REQUIRE(text);

@@ -3,10 +3,11 @@
 #pragma once
 // Официальные плагины в тестах читаются с диска тем же путём, что пользовательские.
 #include "plugins/manifest.hpp"
+#include "tests/source_path.hpp"
 
 namespace b3ed::test {
 inline std::filesystem::path plugin_package_path(std::string_view id) {
-    return std::filesystem::path(__FILE__).parent_path().parent_path() / "resources/plugins" / id;
+    return source_path("resources/plugins") / fs::from_utf8(id);
 }
 inline Result<plugins::Manifest> plugin_package(std::string_view id) {
     const auto root = plugin_package_path(id);

@@ -10,6 +10,7 @@
 #include <vector>
 #include "core/grapheme.hpp"
 #include "core/utf8.hpp"
+#include "tests/source_path.hpp"
 
 using namespace b3ed;
 namespace {
@@ -53,7 +54,7 @@ void check_navigation(std::string_view text, const std::vector<std::size_t>& exp
 }
 }  // namespace
 TEST_CASE("grapheme: official Unicode 18 extended cluster conformance in strings and fragmented snapshots") {
-    const auto path = std::filesystem::path(__FILE__).parent_path().parent_path() / "data/unicode/GraphemeBreakTest-18.0.0.txt";
+    const auto path = test::source_path("tests/data/unicode/GraphemeBreakTest-18.0.0.txt");
     std::ifstream input(path); REQUIRE(input);
     std::string line; int cases = 0;
     while (std::getline(input, line)) {

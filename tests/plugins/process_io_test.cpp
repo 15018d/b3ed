@@ -13,6 +13,7 @@
 #include "plugins/effects.hpp"
 #include "platform/fs.hpp"
 #include "tests/temp_dir.hpp"
+#include "tests/source_path.hpp"
 #include "tests/process_state.hpp"
 
 using namespace b3ed;
@@ -316,8 +317,7 @@ TEST_CASE("plugin process IO: lifecycle cancellation kills descendants and disca
 
 TEST_CASE("plugin process IO: shipped Process Report example runs its configured program on a snapshot") {
     Loader loader;
-    const auto root = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path();
-    std::filesystem::copy(root / "examples/plugins/process_report", loader.dir.path() / "process_report", std::filesystem::copy_options::recursive);
+    std::filesystem::copy(test::source_path("examples/plugins/process_report"), loader.dir.path() / "process_report", std::filesystem::copy_options::recursive);
     loader.reload();
     auto original = context(); original.metadata.as_object()->set("path", fs::to_utf8(loader.dir.path() / "source.txt"));
 #ifdef _WIN32

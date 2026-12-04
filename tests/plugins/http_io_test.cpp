@@ -5,6 +5,8 @@
 #include <atomic>
 #include <condition_variable>
 #include <fstream>
+#include <mutex>
+#include <optional>
 #include <thread>
 #include "plugins/http_io.hpp"
 #include "plugins/effects.hpp"
@@ -12,6 +14,7 @@
 #include "plugins/service.hpp"
 #include "platform/fs.hpp"
 #include "tests/temp_dir.hpp"
+#include "tests/source_path.hpp"
 #ifdef _WIN32
 #include "platform/windows.hpp"
 #endif
@@ -122,15 +125,26 @@ struct Server {
     test::TempDir dir;
     std::mutex mutex;
     std::string output;
+    std::string errors;
+    std::optional<int> exit_code;
     json::Value endpoints;
     std::unique_ptr<platform::Process> process;
     Server() {
-        const auto root = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path();
-        auto started = platform::Process::start({.argv = {"python3", fs::to_utf8(root / "tools/e2e/http_server.py"), fs::to_utf8(dir.path())}},
-            [this](std::string_view bytes) { const std::scoped_lock lock(mutex); output += bytes; }, nullptr, nullptr);
-        REQUIRE(started); process = std::move(*started);
-        REQUIRE(wait_until([&] { const std::scoped_lock lock(mutex); return output.find('\n') != std::string::npos; }));
-        const auto parsed = json::parse(output); REQUIRE(parsed); endpoints = *parsed;
+        const auto script = test::source_path("tools/e2e/http_server.py");
+        REQUIRE_MESSAGE(std::filesystem::is_regular_file(script), fs::to_utf8(script));
+        auto started = platform::Process::start({.argv = {"python3", fs::to_utf8(script), fs::to_utf8(dir.path())}},
+            [this](std::string_view bytes) { const std::scoped_lock lock(mutex); output += bytes; },
+            [this](std::string_view bytes) { const std::scoped_lock lock(mutex); errors += bytes; },
+            [this](int code) { const std::scoped_lock lock(mutex); exit_code = code; });
+        REQUIRE_MESSAGE(started, (started ? "" : started.error().message)); process = std::move(*started);
+        const bool ready = wait_until([&] {
+            const std::scoped_lock lock(mutex);
+            return output.find('\n') != std::string::npos || exit_code.has_value();
+        });
+        const std::scoped_lock lock(mutex);
+        REQUIRE_MESSAGE((ready && output.find('\n') != std::string::npos),
+                        "HTTP fixture startup failed; exit=", exit_code.value_or(-1), "; stderr: ", errors);
+        const auto parsed = json::parse(output); REQUIRE_MESSAGE(parsed, output); endpoints = *parsed;
     }
     std::string url(std::string_view path = "/", std::string_view kind = "http") const {
         const auto* value = endpoints.find(kind); REQUIRE(value); REQUIRE(value->as_string()); return *value->as_string() + std::string(path);
@@ -291,8 +305,7 @@ TEST_CASE("plugin HTTP: cancelling a TLS handshake closes the helper without joi
 }
 TEST_CASE("plugin HTTP: shipped HTTP Preview example fetches a resource into its owned panel") {
     Server server; Loader loader;
-    const auto root = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path();
-    std::filesystem::copy(root / "examples/plugins/http_preview", loader.dir.path() / "http_preview", std::filesystem::copy_options::recursive);
+    std::filesystem::copy(test::source_path("examples/plugins/http_preview"), loader.dir.path() / "http_preview", std::filesystem::copy_options::recursive);
     loader.reload(); json::Object args; args.set("url", server.url("/error"));
     REQUIRE(loader.service->command("http_preview", "fetch", context(), std::move(args)));
     REQUIRE(loader.wait([](const auto& update) {

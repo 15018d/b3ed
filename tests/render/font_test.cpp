@@ -2,6 +2,7 @@
 // Copyright (C) 2026 The b3ed Authors
 
 #include "render/text/font.hpp"
+#include "tests/source_path.hpp"
 
 #include <doctest/doctest.h>
 
@@ -74,7 +75,7 @@ TEST_CASE("font: metrics, shaping and rasterization") {
 
 TEST_CASE("font: errors") {
     CHECK_FALSE(Font::load("/nonexistent/font.ttf", 0, 12));
-    CHECK_FALSE(Font::load(__FILE__, 0, 12));  // не шрифт
+    CHECK_FALSE(Font::load(b3ed::test::source_path("tests/render/font_test.cpp"), 0, 12));  // не шрифт
 }
 
 TEST_CASE("font: resized faces preserve glyphs and outlive their source face") {

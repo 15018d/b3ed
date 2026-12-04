@@ -8,6 +8,7 @@
 #include "plugins/file_write.hpp"
 #include "plugins/runtime.hpp"
 #include "tests/temp_dir.hpp"
+#include "tests/source_path.hpp"
 
 using namespace b3ed;
 using namespace b3ed::plugins;
@@ -22,7 +23,7 @@ struct NotesVM {
     std::string path;
 
     NotesVM() : path(fs::to_utf8(dir.path() / "note.txt")) {
-        const auto root = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "examples/plugins/notes";
+        const auto root = test::source_path("examples/plugins/notes");
         const auto source = fs::read_file(root / "plugin.json"); REQUIRE(source);
         auto manifest = parse_manifest(*source); REQUIRE(manifest); manifest->root = root;
         runtime = std::make_unique<Runtime>(std::move(*manifest));

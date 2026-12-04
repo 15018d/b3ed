@@ -86,6 +86,10 @@ b3ed_set_warnings(b3ed_tests)
 b3ed_link_sanitizer_support(b3ed_tests)
 add_test(NAME b3ed_tests COMMAND b3ed_tests)
 target_include_directories(b3ed_tests PRIVATE ${PROJECT_SOURCE_DIR})
+target_compile_definitions(b3ed_tests PRIVATE B3ED_TEST_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+# Проверяем независимость fixture от __FILE__ даже без ccache с base_dir.
+# Диагностические имена остаются относительными; данные ищутся через source_path.
+target_compile_options(b3ed_tests PRIVATE "-fmacro-prefix-map=${PROJECT_SOURCE_DIR}/=../../")
 b3ed_embed_text(b3ed_tests "${PROJECT_SOURCE_DIR}/tools/lua/b3ed.lua" "lua_api_definitions")
 if(WIN32)
   # Эти сценарии проверяют POSIX shell, права Unix и LD_PRELOAD. Эквиваленты
