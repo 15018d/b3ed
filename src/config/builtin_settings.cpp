@@ -28,7 +28,7 @@ const SettingsSchema& builtin_schema() {
                               "Custom themes in themes/*.json appear in Settings > Color Theme. User settings only.",
                .user_only = true});
         s.add({.key = "icon_theme", .title = "File icon theme", .category = "appearance", .default_value = "builtin",
-               .description = "Project tree file icons: builtin, none, plugin:<id>/<theme>, or a JSON path relative to your settings directory.\n"
+               .description = "File icons: builtin, none, plugin:<id>/<theme>, or a JSON path relative to your settings directory.\n"
                               "Custom themes in icon_themes/*.json appear in Settings > File Icon Theme. User settings only.",
                .user_only = true});
         s.add({.key = "icon_theme_overrides", .default_value = json::Object{},
@@ -38,7 +38,7 @@ const SettingsSchema& builtin_schema() {
         // ---- шрифт и отображение
         s.add({.key = "font_face", .title = "Font family", .category = "appearance",
                .default_value = "monospace",
-               .description = "Editor and terminal font family[:bold|italic] or path to a font file."});
+               .description = "Editor font family[:bold|italic] or path to a font file."});
         s.add({.key = "font_size", .title = "Font size", .category = "appearance",
                .default_value = 15.0,
                .description = "Font size in logical pixels (multiplied by the display scale).",
@@ -82,6 +82,7 @@ const SettingsSchema& builtin_schema() {
                .description = "Blink the caret (it stops blinking after 30 s of inactivity)."});
 
         // ---- терминал: программы — только из пользовательских настроек
+#if B3ED_WITH_TOOLS
         s.add({.key = "terminal_shell", .default_value = json::Array{},
                .description = "Terminal shell argv. Empty: $SHELL or /bin/sh on Linux; %COMSPEC% on Windows.\n"
                               "Only user settings may configure programs; applies to the next terminal session.",
@@ -92,6 +93,7 @@ const SettingsSchema& builtin_schema() {
         s.add({.key = "terminal_height", .title = "Terminal panel height", .category = "terminal", .default_value = 260,
                .description = "Initial terminal panel height in logical pixels. Drag its top border to resize.",
                .min = 80, .max = 1000});
+#endif
 
         // ---- отступы
         s.add({.key = "tab_size", .title = "Tab width", .category = "editing",
@@ -119,6 +121,7 @@ const SettingsSchema& builtin_schema() {
                .per_language = true,
         });
 
+#if B3ED_WITH_TOOLS
         s.add({.key = "auto_match_enabled", .title = "Match brackets and quotes", .category = "editing",
                .default_value = false,
                .description = "Automatically close (), [] and {} when typing; wrap selections, skip generated\n"
@@ -138,6 +141,7 @@ const SettingsSchema& builtin_schema() {
                               "and puts the closing bracket on its own line. Requires auto_indent.",
                .per_language = true,
         });
+#endif
 
         // ---- файлы
         s.add({.key = "auto_save", .title = "Auto Save", .category = "files",
@@ -156,6 +160,7 @@ const SettingsSchema& builtin_schema() {
                .description = "Open/Save dialogs: \"native\" (system dialog; falls back to the built-in one when\n"
                               "unavailable) or \"builtin\" (keyboard-driven path picker inside the window).",
                .choices = {"native", "builtin"}});
+#if B3ED_WITH_TOOLS
         s.add({.key = "git", .title = "Git integration", .category = "git",
                .default_value = false,
                .description = "Use the installed git command: changed lines in the gutter, blame of the current line in\n"
@@ -171,9 +176,11 @@ const SettingsSchema& builtin_schema() {
                .default_value = false,
                .description = "Language servers for diagnostics, go to definition and hover.\n"
                               "Requires installed servers in PATH: clangd (C/C++), jdtls (Java), pyright, gopls, ..."});
+#endif
         s.add({.key = "auto_complete", .title = "Automatic completions", .category = "tools",
                .default_value = false,
-               .description = "Show completions from the language server while typing (Ctrl+Space always shows them)."});
+               .description = "Show completions from installed providers while typing (Ctrl+Space always shows them)."});
+#if B3ED_WITH_TOOLS
         s.add({.key = "signature_help", .title = "Automatic parameter hints", .category = "tools",
                .default_value = false,
                .description = "Show parameter hints after typing \"(\" or \",\" in a call (Ctrl+Shift+Space shows them)."});
@@ -183,16 +190,18 @@ const SettingsSchema& builtin_schema() {
                               "[\"clangd\", \"--background-index\"] }, \"pyright\": false, \"zls\": { \"command\": [\"zls\"],\n"
                               "\"languages\": [\"zig\"], \"root_markers\": [\"build.zig\"] } }. User settings only.",
                .user_only = true});
+#endif
         s.add({.key = "hot_exit", .title = "Keep unsaved changes on exit", .category = "files",
                .default_value = true,
                .description = "Keep unsaved changes (including untitled files) across restarts: quitting does not\n"
                               "ask about them, they are restored in the next session."});
         s.add({.key = "remember_open_files", .title = "Restore open files and layout", .category = "files",
                .default_value = true,
-               .description = "Restore the open folder, files, splits, cursors and scroll positions at startup.\n"
+               .description = "Restore files, splits, cursors and scroll positions at startup.\n"
                               "Files with unsaved changes are restored with hot_exit even when this is off."});
 
         // ---- подсветка синтаксиса
+#if B3ED_WITH_TOOLS
         s.add({.key = "syntax_highlighting", .title = "Syntax highlighting", .category = "tools",
                .default_value = false,
                .description = "Highlight syntax (tree-sitter grammars, parsed in the background)."});
@@ -200,8 +209,10 @@ const SettingsSchema& builtin_schema() {
                .default_value = json::Object{},
                .description = "File name patterns to languages, e.g. { \"*.h\": \"cpp\", \"*.conf\": \"bash\" }.\n"
                               "Language ids are declared by language packages (Code > Set Syntax); \"plain\" — no highlighting.",});
+#endif
 
         // ---- проект и интерфейс
+#if B3ED_WITH_TOOLS
         s.add({
             .key = "respect_gitignore",
             .title = "Respect .gitignore",
@@ -212,6 +223,7 @@ const SettingsSchema& builtin_schema() {
                 "Explicit file paths in Where are still searched. Does not hide files in the "
                 "side bar.",
         });
+#endif
         s.add({.key = "folder_exclude_patterns",
                .default_value = json::Array{".git", ".svn", ".hg", "CVS", ".Trash", ".Trash-*"},
                .description = "Folders hidden in the side bar and the built-in dialogs ('*' and '?' wildcards)."});
@@ -232,6 +244,7 @@ const SettingsSchema& builtin_schema() {
                .description = "Show the Layout section in the top menu bar. Commands remain available in the command palette.",
                .user_only = true,
         });
+#if B3ED_WITH_TOOLS
         s.add({.key = "menu_project", .title = "Show Project menu", .category = "menu",
                .default_value = false,
                .description = "Show folder, side bar and project search commands in the top menu bar.\n"
@@ -258,6 +271,7 @@ const SettingsSchema& builtin_schema() {
                .description = "Initial width of the side bar in logical pixels (drag its edge to resize).",
                .min = 80,
                .max = 2000});
+#endif
         return s;
     }();
     return schema;

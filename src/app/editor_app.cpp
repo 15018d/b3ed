@@ -33,28 +33,36 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
     file_reader_ = std::make_unique<FileReader>([p = platform_] { p->wake(); });
     file_saver_ = std::make_unique<FileSaver>([p = platform_] { p->wake(); });
     watcher_ = std::make_unique<platform::FileWatcher>([p = platform_] { p->wake(); });
+#if B3ED_WITH_TOOLS
     index_ = std::make_unique<FileIndex>([p = platform_] { p->wake(); });
     search_ = std::make_unique<ProjectSearch>([p = platform_] { p->wake(); });
     git_ = std::make_unique<git::GitService>([p = platform_] { p->wake(); });
+#endif
     plugins_ = std::make_unique<plugins::Service>([p = platform_] { p->wake(); });
+#if B3ED_WITH_TOOLS
     language_loader_ = std::make_unique<plugins::LanguageService>([p = platform_] { p->wake(); });
     lsp_reload_specs();
+#endif
     layout_->find_panel().on_query_changed = [this] { update_find(true); };
     layout_->find_panel().on_toggle_selection = [this] { toggle_find_selection(); };
     settings_changed_ = settings_->on_change().connect(
         [this](const std::vector<std::string>& keys) { apply_settings(keys); });
     if (options_.settings_file) settings_mtime_ = fs::modification_time(*options_.settings_file);
     configure_auto_save();
+#if B3ED_WITH_TOOLS
     layout_->set_terminal_height(static_cast<float>(settings_->get_number("terminal_height")) * window_->display_scale());
     layout_->terminal().set_caret_blink(settings_->get_bool("caret_blink"));
+#endif
     layout_->output_panel().on_hide = [this] { if (layout_->output_panel().form()) close_plugin_panel(); else hide_plugin_panel(); };
     layout_->output_panel().on_select = [this] { select_plugin_panel(); };
     layout_->document_panel().on_hide = [this] { hide_plugin_panel(true); };
     layout_->document_panel().on_select = [this] { select_plugin_panel(); };
     layout_->set_menu_bar_visible(settings_->get_bool("menu_bar"));
+#if B3ED_WITH_TOOLS
     layout_->set_sidebar_width(static_cast<float>(settings_->get_int("sidebar_width")) *
                                window_->display_scale());
 
+#endif
     const auto st = ui::register_editor_commands(registry_, [this] { return active_editor(); }, [this] {
         auto* view = group_->active(); return view ? &view->controller() : nullptr;
     });
@@ -76,8 +84,12 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
     for (const auto& path : options_.files) {
         std::error_code ec;
         if (std::filesystem::is_directory(path, ec)) {
+#if B3ED_WITH_TOOLS
             if (!project_ || !std::filesystem::equivalent(project_->root_path(), path, ec))
                 set_project(path);
+#else
+            set_status("Cannot open a folder as a text file", true);
+#endif
         } else {
             initial_active_path_ = path;
             open_file(path);
@@ -134,16 +146,22 @@ void EditorApp::handle(const platform::Event& ev) {
     using namespace platform;
     // Описание символа (hover) закрывается от любого нажатия — до кеймапа и виджетов (не от
     // отпускания: иначе его закрыло бы отпускание клавиш, которыми его вызвали).
+#if B3ED_WITH_TOOLS
     if (hover_open_) {
         const auto* key = std::get_if<KeyEvent>(&ev);
         if ((key && key->down) || std::holds_alternative<TextInputEvent>(ev)) close_hover();
     }
+#endif
     // Набор — повод для автодополнения (после пачки событий).
     if (const auto* t = std::get_if<TextInputEvent>(&ev)) typed_ += t->text;
     // Щелчок мимо всплывающих окон у каретки — закрыть их (щелчок идёт дальше, в редактор).
     if (const auto* m = std::get_if<MouseButtonEvent>(&ev); m && m->down) {
         const auto inside = [&](const ui::Widget* p) { return p && host_->has_popup(*p) && p->contains(m->x, m->y); };
+#if B3ED_WITH_TOOLS
         if (!inside(hover_.get()) && !inside(completion_popup_.get()) && !inside(signature_popup_.get())) close_popups();
+#else
+        if (!inside(completion_popup_.get())) close_popups();
+#endif
     }
     if (std::holds_alternative<KeyEvent>(ev) || std::holds_alternative<TextInputEvent>(ev) ||
         std::holds_alternative<MouseButtonEvent>(ev))
@@ -182,7 +200,15 @@ void EditorApp::handle(const platform::Event& ev) {
         close_overlay();
         const std::filesystem::path path = fs::from_utf8(d->path);
         std::error_code ec;
-        std::filesystem::is_directory(path, ec) ? open_folder(path) : open_file(path);
+        if (std::filesystem::is_directory(path, ec)) {
+#if B3ED_WITH_TOOLS
+            open_folder(path);
+#else
+            show_error("Cannot open a folder as a text file");
+#endif
+        } else {
+            open_file(path);
+        }
     } else if (const auto* r = std::get_if<FileDialogEvent>(&ev)) {
         on_file_dialog(*r);
     }
@@ -197,10 +223,14 @@ void EditorApp::on_window_focus(bool gained) {
         reload_config(false);
         if (settings_dialog_->visible()) settings_dialog_->refresh();
         // Страховка (и единственный способ без наблюдателя): что поменялось, пока нас не было.
+#if B3ED_WITH_TOOLS
         if (project_) project_->refresh();
+#endif
         index_dirty_ = true;
         for (const auto& b : workspace_.buffers()) check_external_change(*b);
+#if B3ED_WITH_TOOLS
         git_refresh();  // коммит, checkout, git add в терминале
+#endif
     } else {
         host_->cancel_mouse();
         cancel_tab_drag();
@@ -244,10 +274,12 @@ void EditorApp::on_key(const platform::KeyEvent& k) {
             execute(m.binding->command, m.binding->args);
             break;
         case ui::Keymap::Match::Kind::kNone:
+#if B3ED_WITH_TOOLS
             if (host_->focus() == &layout_->terminal() && !overlay_open()) {
                 layout_->terminal().key(k);
                 break;
             }
+#endif
             if (m.cancelled_sequence)
                 set_status(std::format("{} {} is not a command", ui::display_keys(pending),
                                        ui::display_keys(ui::format_chord({k.key, k.ch, k.mods}))),
@@ -286,6 +318,7 @@ void EditorApp::after_events() {
     process_file_changes();
     quick_->poll();
     run_plugin_form_action();
+#if B3ED_WITH_TOOLS
     // Пока Ctrl+P открыта, изменения папки и правил сразу обновляют её результаты.
     if (project_ && index_dirty_ && quick_->is_open() && quick_->name() == "goto_file") {
         index_->rebuild(project_->root_path(), file_filter_from_settings(*settings_));
@@ -298,21 +331,27 @@ void EditorApp::after_events() {
         quick_->set_empty_text("No matching files");
         quick_->refresh();
     }
+#endif
     if (std::exchange(pending_overlay_accept_, false)) overlay_accept();  // выбор мышью
     settings_dialog_->dispatch_pending();
+#if B3ED_WITH_TOOLS
     if (std::exchange(pending_goto_result_, false)) goto_result();  // двойной щелчок в результатах
+#endif
     if (auto drop = std::exchange(pending_tab_drop_, std::nullopt))
         drop_tab(*drop->view, drop->target);
+#if B3ED_WITH_TOOLS
     if (auto at = std::exchange(pending_context_menu_, std::nullopt))
         open_context_menu("context.sidebar", at->first, at->second);
     if (auto drop = std::exchange(pending_tree_drop_, std::nullopt))
         drop_tree_row(drop->first, drop->second);
+#endif
     if (session_) {
         if (auto error = session_->take_error()) set_status("Session not saved: " + *error, true);
     }
     poll_themes();
     update_color_theme_preview();
     poll_plugins();
+#if B3ED_WITH_TOOLS
     poll_language_catalog();
     terminal_poll();
     drain_project_search();
@@ -321,15 +360,22 @@ void EditorApp::after_events() {
     git_update(Clock::now());
     formatting_poll();
     lsp_poll();
+#endif
     navigation_poll();
+#if B3ED_WITH_TOOLS
     symbols_poll();
     workspace_edit_poll();
+#endif
     poll_disk_actions();
+#if B3ED_WITH_TOOLS
     code_actions_poll();
     lsp_flush();
+#endif
     completion_after_events();
+#if B3ED_WITH_TOOLS
     for (auto& [id, h] : highlighters_)
         (void)h->poll();  // готовый разбор → перерисовка через ревизию
+#endif
     if (layout_->find_panel().visible())
         update_find(false);  // правки, другая вкладка — подсветка заново
     poll_find();
@@ -344,7 +390,6 @@ void EditorApp::after_events() {
     // Таймеры — после каждой пачки событий: пока мышь двигается (автопрокрутка),
     // таймаут ожидания может вообще не наступать.
     on_timers();
-
     // ● изменённых, имена после сохранения; акцент — у группы с фокусом (сравнение — внутри).
     for (ui::EditorGroup* g : split_->groups()) {
         g->refresh_tabs();
@@ -356,7 +401,9 @@ void EditorApp::after_events() {
         else if (buffer && buffer->auto_save().conflict()) notice = Notice::Changed;
         g->set_disk_notice(notice);
     }
+#if B3ED_WITH_TOOLS
     update_sidebar();
+#endif
     update_watches();
     update_title();
     poll_plugin_changes();
@@ -366,11 +413,13 @@ void EditorApp::after_events() {
         window_->set_text_input_area(static_cast<int>(c.x), static_cast<int>(c.y),
                                      static_cast<int>(c.w), static_cast<int>(c.h));
     }
+#if B3ED_WITH_TOOLS
     if (host_->focus() == &layout_->terminal()) {
         const auto caret = layout_->terminal().caret_rect();
         window_->set_text_input_area(static_cast<int>(caret.x), static_cast<int>(caret.y),
                                      static_cast<int>(caret.w), static_cast<int>(caret.h));
     }
+#endif
     window_->set_mouse_cursor(host_->mouse_cursor());
     // Выделенный текст становится «первичным выделением» (поведение X11).
     if (!active) return;
@@ -389,12 +438,18 @@ std::optional<std::chrono::milliseconds> EditorApp::next_timeout() const {
     const auto earliest = [&](std::optional<Clock::time_point> t) {
         if (t && (!at || *t < *at)) at = t;
     };
+#if B3ED_WITH_TOOLS
     for (const auto& server : lsp_servers_) earliest(server->client->next_deadline());
+#endif
     earliest(workspace_.next_auto_save());
     if (!session_restorer_) earliest(session_due_);
+#if B3ED_WITH_TOOLS
     earliest(git_diff_due_);
+#endif
     if (!status_.empty()) earliest(status_time_ + (status_error_ ? kErrorStatusTtl : kStatusTtl));
+#if B3ED_WITH_TOOLS
     earliest(git_blame_due_);
+#endif
     if (!at) return std::nullopt;  // спим до события
     const auto now = Clock::now();
     if (*at <= now) return 0ms;
@@ -465,6 +520,7 @@ void EditorApp::update_status_bar() {
     const bool editor_error = active && !active->last_error().empty();
     // Нет сообщения — диагностика языкового сервера под кареткой.
     std::string message = for_status_bar(editor_error ? active->last_error() : status_);
+#if B3ED_WITH_TOOLS
     bool diag_error = false;
     if (message.empty()) {
         if (const LspDiagnostic* d = lsp_diagnostic_at_caret()) {
@@ -472,6 +528,9 @@ void EditorApp::update_status_bar() {
             diag_error = d->severity == 0;
         }
     }
+#else
+    const bool diag_error = false;
+#endif
     const bool error = editor_error || (status_.empty() ? diag_error : status_error_);
     if (!view) {
         layout_->status_bar().set("", message, {}, error);
@@ -499,6 +558,7 @@ void EditorApp::update_status_bar() {
                 : std::format("   ({} bytes selected)", p.length());
     std::vector<ui::StatusBar::Field> fields;
     const auto* buffer = buffer_of(view);
+#if B3ED_WITH_TOOLS
     std::string language = "Plain Text";
     if (const Buffer* b = buffer_of(view)) {
         if (const auto it = highlighters_.find(b->id()); it != highlighters_.end())
@@ -514,6 +574,7 @@ void EditorApp::update_status_bar() {
     }
     if (const auto counts = lsp_status_counts(); !counts.empty()) fields.push_back({counts});
     if (!blame.empty()) fields.push_back({std::move(blame)});
+#endif
     if (buffer && buffer->auto_save().enabled())
         fields.push_back({buffer->auto_save().conflict() ? "Auto Save paused" : "Auto Save"});
     if (c.word_wrap_active()) fields.push_back({"Wrap"});
@@ -523,7 +584,9 @@ void EditorApp::update_status_bar() {
     using StatusAction = ui::StatusBar::Action;
     fields.push_back({std::string(to_string(doc.line_ending())),
                       buffer && !doc.read_only() ? StatusAction::kLineEnding : StatusAction::kNone});
+#if B3ED_WITH_TOOLS
     fields.push_back({std::move(language), buffer ? StatusAction::kSyntax : StatusAction::kNone});
+#endif
     layout_->status_bar().set(std::move(left), std::move(message), std::move(fields), error);
 }
 

@@ -151,6 +151,10 @@ Result<Manifest> parse_manifest(std::string_view text) {
         for (const auto& [key, kind] : {std::pair{"color_themes", ResourceKind::ColorTheme},
                                       std::pair{"icon_themes", ResourceKind::IconTheme},
                                       std::pair{"language_packages", ResourceKind::LanguagePackage},}) {
+#if !B3ED_WITH_TOOLS
+            if (kind == ResourceKind::LanguagePackage && resources->find(key))
+                return Error{0, "Language package resources require a build with native tools"};
+#endif
             const auto status = contributions(*resources, key, kind, result.contributions);
             if (!status) return status.error();
         }

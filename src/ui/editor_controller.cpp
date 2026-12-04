@@ -2,7 +2,9 @@
 // Copyright (C) 2026 The b3ed Authors
 
 #include "ui/editor_controller.hpp"
+#if B3ED_WITH_TOOLS
 #include "core/markdown_edit.hpp"
+#endif
 #include "core/comments.hpp"
 #include "core/grapheme.hpp"
 
@@ -42,13 +44,17 @@ EditorController::EditorController(std::shared_ptr<Document> doc, TextMeasurer& 
                                    EditorOptions options)
     : doc_(std::move(doc)), measurer_(&measurer), clipboard_(&clipboard), options_(options), wrap_(measurer) {
     wrap_.reset(doc_->text());
+#if B3ED_WITH_TOOLS
     syntax_indent_.reset(options.indent_syntax);
+#endif
     doc_changed_ = doc_->on_change().connect([this](const DocumentChange& c) {
         keyboard_column_.reset();
         // Карту переноса обновляем при ЛЮБОЙ правке (и своей тоже)...
         wrap_.on_change(c.before, c.after, c.changes);
+#if B3ED_WITH_TOOLS
         syntax_indent_.invalidate(c.changes);
         xml_edit_.invalidate(c.changes);
+#endif
         if (!snippet_.applying()) {
             if (own_edit_ && c.cause != ChangeCause::Edit) snippet_.restore(doc_->history().current_state());
             else snippet_.cancel();
@@ -122,10 +128,12 @@ void EditorController::set_selections(SelectionSet sels) {
 void EditorController::set_options(const EditorOptions& options) {
     const bool wrap_changed = options.word_wrap != options_.word_wrap;
     const bool tab_changed = options.indent.width != options_.indent.width;
+#if B3ED_WITH_TOOLS
     if (options.indent_syntax != options_.indent_syntax) {
         syntax_indent_.reset(options.indent_syntax);
         xml_edit_.reset();
     }
+#endif
     options_ = options;
     if (tab_changed) {
         // Таб рисуется шириной отступа вида: раскладка и перенос — заново.
@@ -310,6 +318,7 @@ void EditorController::after_edit() {
 
 void EditorController::type(std::string_view text) {
     if (!text.empty() && snippet_edit(SnippetEdit::Insert, std::span(&text, 1))) return;
+#if B3ED_WITH_TOOLS
     syntax_indent_.begin_input();
     xml_edit_.begin_input();
     const bool smart = options_.auto_indent && options_.smart_indent && options_.indent_syntax != IndentSyntax::None;
@@ -330,6 +339,7 @@ void EditorController::type(std::string_view text) {
             return;
         }
     }
+#endif
     insert_literal(text, editing::kTypingGroup);
 }
 
@@ -350,6 +360,7 @@ void EditorController::insert_literal(std::string_view text, UndoGroup group) {
     commit(editing::insert_text(*doc_, sels_, text, group));
 }
 
+#if B3ED_WITH_TOOLS
 bool EditorController::type_bracket(char c) {
     const char close = closing_bracket(c);
     if (close == '\0' && c != ')' && c != ']' && c != '}') return false;
@@ -431,6 +442,7 @@ bool EditorController::single_selection_on_line(std::size_t index) const {
         (index + 1 == sels_.size() || text.line_of_offset(sels_[index + 1].start()) > line);
 }
 
+#endif
 void EditorController::set_preedit(std::string text, int cursor) {
     preedit_ = std::move(text);
     preedit_cursor_ = cursor;
@@ -555,8 +567,10 @@ void EditorController::newline() {
         const std::vector<std::string_view> views(texts.begin(), texts.end());
         if (snippet_edit(SnippetEdit::Insert, views)) return;
     }
+#if B3ED_WITH_TOOLS
     syntax_indent_.begin_input();
     xml_edit_.begin_input();
+#endif
     const TextSnapshot& t = doc_->text();
     std::vector<std::string> texts;
     texts.reserve(sels_.size());
@@ -567,14 +581,19 @@ void EditorController::newline() {
     ends.reserve(sels_.size());
     std::size_t removed = 0;
     std::size_t inserted = 0;
+#if B3ED_WITH_TOOLS
     for (std::size_t i = 0; i < sels_.size(); ++i) {
         const auto& s = sels_[i];
+#else
+    for (const Selection& s : sels_) {
+#endif
         std::string text = "\n";
         if (options_.auto_indent) {
             const TextRange ws = leading_whitespace_to(t, s.start());
             // Отступ — не дальше позиции курсора (Enter внутри отступа не удваивает его).
             text += t.substr(ws.start, std::min(ws.end, s.start()) - ws.start);
         }
+#if B3ED_WITH_TOOLS
         auto begin = s.start();
         auto end = s.end();
         if (options_.auto_indent && options_.smart_indent && options_.indent_syntax == IndentSyntax::Markdown && s.empty() && single_selection_on_line(i)) {
@@ -606,6 +625,11 @@ void EditorController::newline() {
         } else {
             after.push_back(Selection::caret(caret));
         }
+#else
+        const auto begin = s.start();
+        const auto end = s.end();
+        after.push_back(Selection::caret(begin - removed + inserted + text.size()));
+#endif
         removed += end - begin;
         inserted += text.size();
         starts.push_back(begin);
@@ -634,10 +658,14 @@ void EditorController::indent() {
     const std::string unit = options_.indent.unit();
     const ScopedFlag own(own_edit_);
     const auto lines = touched_lines();
+#if B3ED_WITH_TOOLS
     const bool markdown_list = options_.smart_indent && options_.indent_syntax == IndentSyntax::Markdown && std::ranges::all_of(lines, [&](std::size_t line) {
         const auto start = t.line_start(line); const auto size = t.line_end(line) - start;
         return size <= 16384 && markdown_prefix(t.substr(start, size)) && markdown_prose_at(t, line);
     });
+#else
+    const bool markdown_list = false;
+#endif
     if (multiline || markdown_list) {
         std::vector<TextReplacement> plan;
         for (const std::size_t line : touched_lines()) {
@@ -677,6 +705,7 @@ void EditorController::outdent() {
     commit(apply_replacements(*doc_, sels_, plan));
 }
 
+#if B3ED_WITH_TOOLS
 void EditorController::toggle_markdown_task() {
     const auto& text = doc_->text();
     std::vector<TextReplacement> edits;
@@ -698,6 +727,8 @@ void EditorController::toggle_markdown_task() {
     const ScopedFlag own(own_edit_);
     commit(apply_replacements(*doc_, sels_, edits));
 }
+
+#endif
 
 void EditorController::delete_lines() {
     const TextSnapshot& t = doc_->text();
@@ -894,12 +925,15 @@ bool EditorController::execute(EditorCommand cmd) {
             touch();
             return true;
         }
-
         case C::DeleteBackward: {
             if (snippet_edit(SnippetEdit::Backspace)) return true;
             const ScopedFlag own(own_edit_);
             const int width = options_.smart_backspace ? std::max(1, options_.indent.width) : 0;
+#if B3ED_WITH_TOOLS
             return commit(editing::delete_backward(*doc_, sels_, width, options_.auto_match_enabled));
+#else
+            return commit(editing::delete_backward(*doc_, sels_, width));
+#endif
         }
         case C::DeleteForward: { if (snippet_edit(SnippetEdit::Delete)) return true; const ScopedFlag own(own_edit_); return commit(editing::delete_forward(*doc_, sels_)); }
         case C::DeleteWordBackward: { if (snippet_edit(SnippetEdit::WordBackspace)) return true; const ScopedFlag own(own_edit_); return commit(editing::delete_word_backward(*doc_, sels_)); }
@@ -910,13 +944,14 @@ bool EditorController::execute(EditorCommand cmd) {
         case C::SnippetPreviousChoice: return snippet_choose(true);
         case C::SnippetCancel: { const bool active = snippet_.active(); snippet_.cancel(); touch(); return active; }
         case C::DeleteLine: delete_lines(); return true;
+#if B3ED_WITH_TOOLS
         case C::ToggleLineComment: return toggle_comment();
-        case C::DuplicateLine: duplicate_lines(); return true;
         case C::ToggleMarkdownTask: toggle_markdown_task(); return true;
+#endif
+        case C::DuplicateLine: duplicate_lines(); return true;
         case C::Newline: newline(); return true;
         case C::Indent: indent(); return true;
         case C::Outdent: outdent(); return true;
-
         case C::Undo: case C::Redo: {
             const ScopedFlag own(own_edit_);
             const bool done = cmd == C::Undo ? editing::undo(*doc_, sels_) : editing::redo(*doc_, sels_);

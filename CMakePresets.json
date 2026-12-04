@@ -5,7 +5,10 @@
       "name": "base",
       "hidden": true,
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build/${presetName}"
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "B3ED_WITH_TOOLS": "OFF"
+      }
     },
     {
       "name": "debug",
@@ -39,6 +42,13 @@
         "B3ED_SANITIZE": "OFF",
         "B3ED_TSAN": "OFF"
       }
+    },
+    {
+      "name": "tools-debug",
+      "inherits": "debug",
+      "cacheVariables": {
+        "B3ED_WITH_TOOLS": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -57,6 +67,10 @@
     {
       "name": "windows-release",
       "configurePreset": "windows-release"
+    },
+    {
+      "name": "tools-debug",
+      "configurePreset": "tools-debug"
     }
   ],
   "testPresets": [
@@ -77,6 +91,13 @@
     {
       "name": "windows-release",
       "configurePreset": "windows-release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "tools-debug",
+      "configurePreset": "tools-debug",
       "output": {
         "outputOnFailure": true
       }

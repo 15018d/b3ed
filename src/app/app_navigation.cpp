@@ -149,6 +149,7 @@ void EditorApp::navigation_poll() {
 
 void EditorApp::finish_navigation(NavigationRequest request, Buffer& buffer) {
     auto& point = request.target;
+#if B3ED_WITH_TOOLS
     if (request.location) {
         const auto range =
             lsp::location_range(buffer.document().text(), *request.location, request.encoding);
@@ -158,6 +159,12 @@ void EditorApp::finish_navigation(NavigationRequest request, Buffer& buffer) {
         navigation_history_.rebind(point.buffer, buffer.id(), buffer.document().text());
         point.restore_positions(buffer.document().text());
     }
+#else
+    if (point.buffer != buffer.id()) {
+        navigation_history_.rebind(point.buffer, buffer.id(), buffer.document().text());
+        point.restore_positions(buffer.document().text());
+    }
+#endif
     ui::EditorWidget* view = nullptr;
     for (const auto& [candidate, token] : navigation_views_)
         if (token == point.view && buffer_of(candidate) == &buffer) view = candidate;
@@ -169,7 +176,9 @@ void EditorApp::finish_navigation(NavigationRequest request, Buffer& buffer) {
     }
     if (!view) return;
     view->controller().set_selections(point.selections);
+#if B3ED_WITH_TOOLS
     if (!request.location)
+#endif
         view->controller().scroll_to(point.scroll_column * measurer_.cell_width(),
                                      point.scroll_row * measurer_.line_height());
     view->controller().reveal_primary();

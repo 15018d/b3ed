@@ -1,5 +1,16 @@
 # Проверки GUI
 
+Набор `tools/e2e/run.sh` автоматически выбирает `base.sh` для стандартной сборки
+и полный набор для `tools-debug`. Состав базы дополнительно проверяет
+`python3 tools/checks/minimal_build.py build/release`.
+
+Стандартная сборка (`B3ED_WITH_TOOLS=OFF`) — текстовый редактор и общий хост плагинов.
+Встроенные языковые инструменты, LSP, Git, терминал и проектные службы ниже
+описывают отдельную конфигурацию разработки `tools-debug`. В стандартной
+поставке их код, зависимости, команды и настройки отсутствуют. Ctrl+P выбирает
+открытые документы; пути к папкам не принимаются как файлы.
+
+
 Автоматизация X11/Wayland ниже относится к Linux. Проверки Windows — [WINDOWS.md](WINDOWS.md).
 
 ## X11
@@ -49,10 +60,12 @@ Python-сценарии — `python3 tools/e2e/<имя>.py [бинарник]`.
 В одном сценарии фоновая задача плагина правит документ после первого снимка,
 а восстановление должно вернуть текст с обеими правками.
 
-Проверка с установленными языковыми серверами (не скачивает зависимости):
+Проверкам встроенных языковых и проектных инструментов нужна конфигурация
+`cmake --preset tools-debug` и `cmake --build --preset tools-debug`.
+Проверка с установленными языковыми серверами не скачивает зависимости:
 
 ```bash
-JAVA_HOME=/path/to/jdk-25 python3 tools/e2e/real_lsp.py build/debug/src/app/b3ed \
+JAVA_HOME=/path/to/jdk-25 python3 tools/e2e/real_lsp.py build/tools-debug/src/app/b3ed \
     --clangd /path/to/clangd --jdtls /path/to/jdtls
 ```
 
@@ -67,7 +80,7 @@ JAVA_HOME=/path/to/jdk-25 python3 tools/e2e/real_lsp.py build/debug/src/app/b3ed
 Отдельный прогон повседневной работы с C требует установленных clangd, Clang и GCC:
 
 ```bash
-python3 tools/e2e/c_workflow.py build/debug/src/app/b3ed
+python3 tools/e2e/c_workflow.py build/tools-debug/src/app/b3ed
 ```
 
 Он создаёт проект с несколькими `.c`/`.h`, сгенерированным заголовком и базой

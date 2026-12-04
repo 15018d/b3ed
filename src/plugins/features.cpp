@@ -23,7 +23,9 @@ constexpr auto kFeatures = std::to_array<Feature>({
     {"process.run", "Cancellable external processes with bounded input and output"},
     {"resources.color_themes", "Declarative color theme contributions"},
     {"resources.icon_themes", "Declarative file icon and font contributions"},
+#if B3ED_WITH_TOOLS
     {"resources.language_packages", "Declarative languages using builtin grammars"},
+#endif
     {"settings.scoped", "Declared application, window and resource settings"},
     {"tasks", "Owned cooperative tasks with source snapshots and cancellation"},
     {"tasks.sleep", "Nonblocking timer waits within task work"},

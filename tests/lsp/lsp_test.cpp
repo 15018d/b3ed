@@ -23,6 +23,7 @@
 
 using namespace b3ed;
 using namespace b3ed::lsp;
+using namespace b3ed::completion;
 
 TEST_CASE("lsp: message framing survives any split") {
     json::Object a;
@@ -405,27 +406,7 @@ TEST_CASE("lsp: failed initialize and a crashing server are reported") {
     CHECK(client.state() == Client::State::kStopped);
 }
 
-TEST_CASE("lsp: snippets expand to text and a placeholder to select") {
-    auto s = expand_snippet("square(${1:int x})");
-    CHECK(s.text == "square(int x)");
-    REQUIRE(s.placeholder);
-    CHECK(s.text.substr(s.placeholder->first, s.placeholder->second - s.placeholder->first) ==
-          "int x");
 
-    s = expand_snippet("for (${1:i} = 0; $1 < ${2:n}; ++$1) {\n\t$0\n}");
-    CHECK(s.text == "for (i = 0; i < n; ++i) {\n\t\n}");  // повтор позиции сохраняет её значение
-    CHECK(s.placeholder == std::pair<std::size_t, std::size_t>{5, 6});
-
-    s = expand_snippet("f(${1:a, ${2:b}})$0");
-    CHECK(s.text == "f(a, b)");
-    CHECK(s.placeholder == std::pair<std::size_t, std::size_t>{2, 6});
-
-    s = expand_snippet("${1|one,two|} \\$x ${TM_FILENAME:file} $HOME");
-    CHECK(s.text == "one $x file HOME");
-    CHECK(expand_snippet("foo()$0").placeholder ==
-          std::nullopt);  // $0 в конце — просто каретка в конце
-    CHECK(expand_snippet("price $ 5").text == "price $ 5");
-}
 
 TEST_CASE("lsp: completion items and ranking") {
     const PieceTree text("#include <x>\nint main() { squ }\n");
@@ -500,14 +481,7 @@ TEST_CASE("lsp: signature parameter offsets are UTF-16, with per-signature overr
     CHECK_FALSE(parse_signature_help(*reply).parameter);
 }
 
-TEST_CASE("lsp: malformed snippet nesting and large tab stops are bounded") {
-    CHECK(expand_snippet("${999999999999999999999:value}").text == "value");
-    std::string nested;
-    for (int i = 0; i < 10000; ++i) nested += "${1:";
-    nested += "value";
-    nested.append(10000, '}');
-    CHECK(expand_snippet(nested).text.empty());
-}
+
 
 TEST_CASE("lsp: malformed edits are ignored and insert-replace uses the insert range") {
     const PieceTree text("squTAIL");

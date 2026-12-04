@@ -16,28 +16,36 @@ void EditorApp::process_file_changes() {
             overflow = true;
             continue;
         }
+#if B3ED_WITH_TOOLS
         if (c.dir.filename() == ".git") {  // git add, коммит, checkout — исходники для отметок другие
             git_refresh();
             continue;
         }
+#endif
         if (!fs::AtomicFile::is_temporary_name(c.name)) {
             dirs.insert(c.dir);
+#if B3ED_WITH_TOOLS
             if (const auto file = project_settings_file(); file && c.dir == file->parent_path())
                 reload_config(false);
             if (c.kind != platform::FileChange::Kind::kModified || c.name == ".gitignore")
                 index_dirty_ = true;
+#endif
         }
         if (Buffer* b = workspace_.find(c.dir / fs::from_utf8(c.name))) check_external_change(*b);
     }
     if (overflow) {  // событий было слишком много — перечитать всё
+#if B3ED_WITH_TOOLS
         index_dirty_ = true;
         if (project_) project_->refresh();
+#endif
         for (const auto& b : workspace_.buffers()) check_external_change(*b);
         return;
     }
+#if B3ED_WITH_TOOLS
     if (project_)
         for (const auto& d : dirs) project_->refresh_directory(d);
     if (!dirs.empty()) git_request_status();  // цвета дерева
+#endif
 }
 
 // Файл изменён снаружи: без несохранённых правок — перечитать (как Sublime/VS Code);
@@ -111,12 +119,18 @@ void EditorApp::update_watches() {
     std::vector<std::filesystem::path> dirs;
     for (const auto& b : workspace_.buffers())
         if (b->path()) dirs.push_back(b->path()->parent_path());
-    for (auto& d : git_watch_dirs()) dirs.push_back(std::move(d));  // .git: индекс, HEAD
+#if B3ED_WITH_TOOLS
+    for (auto& d : git_watch_dirs()) dirs.push_back(std::move(d));
     WatchKey key{project_.get(), project_ ? project_->revision() : 0, dirs};
+#else
+    WatchKey key{nullptr, 0, dirs};
+#endif
     if (key == watch_key_) return;
     watch_key_ = std::move(key);
+#if B3ED_WITH_TOOLS
     if (project_)
         for (auto& d : project_->loaded_directories()) dirs.push_back(std::move(d));
+#endif
     std::ranges::sort(dirs);
     dirs.erase(std::ranges::unique(dirs).begin(), dirs.end());
     for (const auto& w : watcher_->watched())
@@ -127,7 +141,9 @@ void EditorApp::update_watches() {
 // ---- файловые диалоги: системный (по настройке) или встроенный
 std::filesystem::path EditorApp::dialog_start_dir() const {
     if (const Buffer* b = active_buffer(); b && b->path()) return b->path()->parent_path();
+#if B3ED_WITH_TOOLS
     if (project_) return project_->root_path();
+#endif
     std::error_code ec;
     auto cwd = std::filesystem::current_path(ec);
     return ec ? fs::home_dir().value_or("/") : cwd;
@@ -215,7 +231,11 @@ void EditorApp::dialog_result(ui::PathPickerMode mode, std::uint64_t buffer_id,
             for (const auto& p : paths) open_file(p);
             break;
         case ui::PathPickerMode::kOpenFolder:
+#if B3ED_WITH_TOOLS
             open_folder(paths.front());
+#else
+            show_error("Cannot open a folder as a text file");
+#endif
             break;
         case ui::PathPickerMode::kSaveFile: {
             Buffer* b = workspace_.find(buffer_id);

@@ -23,6 +23,8 @@ if not os.environ.get("B3ED_E2E_IN_XVFB"):
 os.environ.pop("WAYLAND_DISPLAY", None)
 os.environ["SDL_VIDEO_DRIVER"] = "x11"
 binary = Path(sys.argv[1] if len(sys.argv) > 1 else "build/debug/src/app/b3ed").resolve()
+native_tools = '"syntax_highlighting"' in subprocess.check_output(
+    [str(binary), "--print-default-settings"], text=True)
 
 
 def keys(*steps):
@@ -121,7 +123,8 @@ with tempfile.TemporaryDirectory(prefix="b3ed-async-save-") as temporary:
         until(lambda: target.name in title())
 
     with (root / "editor.log").open("w") as log:
-        editor = subprocess.Popen([str(binary), "--no-session", str(project), str(source)], env=environment,
+        arguments = [str(project), str(source)] if native_tools else [str(source)]
+        editor = subprocess.Popen([str(binary), "--no-session", *arguments], env=environment,
                                   stdout=log, stderr=subprocess.STDOUT)
         try:
             time.sleep(float(os.environ.get("B3ED_E2E_STARTUP", "3")))
@@ -165,18 +168,19 @@ with tempfile.TemporaryDirectory(prefix="b3ed-async-save-") as temporary:
                                                 "hash", "0", "44", "240", "160"], text=True).strip()
 
             mode("after_delay")
-            expected_tree = tree_image()
+            expected_tree = tree_image() if native_tools else None
             arm()
             keys("text:E")
             until(entered.exists)
             assert list(project.glob(".source.txt.b3ed-*")), "The temporary file must exist during this check"
-            # Настоящий файл заставляет дерево обновиться, пока автосохранение удерживает временный.
-            neighbor = project / "neighbor.txt"
-            neighbor.touch()
-            until(lambda: tree_image() != expected_tree, "A new file did not appear in the project tree")
-            neighbor.unlink()
-            until(lambda: tree_image() == expected_tree, "Auto Save moved the project tree rows")
-            print("ok   async_save_temp_file_keeps_tree_stable", flush=True)
+            if native_tools:
+                # Настоящий файл заставляет дерево обновиться, пока автосохранение удерживает временный.
+                neighbor = project / "neighbor.txt"
+                neighbor.touch()
+                until(lambda: tree_image() != expected_tree, "A new file did not appear in the project tree")
+                neighbor.unlink()
+                until(lambda: tree_image() == expected_tree, "Auto Save moved the project tree rows")
+                print("ok   async_save_temp_file_keeps_tree_stable", flush=True)
             source.write_text("foreign")
             release()
             time.sleep(.3)

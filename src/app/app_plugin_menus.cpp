@@ -7,8 +7,17 @@ namespace b3ed::app {
 void EditorApp::append_plugin_menu(std::string_view menu, std::vector<ui::MenuRow>& rows) {
     if (!plugin_catalog_) return;
     std::string path;
+#if B3ED_WITH_TOOLS
     bool directory = false;
+#else
+    const bool directory = false;
+#endif
     json::Object target;
+    if (const auto* buffer = active_buffer(); buffer && buffer->path()) {
+        path = fs::to_utf8(*buffer->path());
+        target.set("source", "editor");
+    }
+#if B3ED_WITH_TOOLS
     if (menu == "context.sidebar") {
         const auto selected = layout_->sidebar().selected();
         const auto* node = selected ? sidebar_node(*selected) : nullptr;
@@ -16,10 +25,8 @@ void EditorApp::append_plugin_menu(std::string_view menu, std::vector<ui::MenuRo
         path = fs::to_utf8(node->path);
         directory = node->is_dir;
         target.set("source", "sidebar");
-    } else if (const auto* buffer = active_buffer(); buffer && buffer->path()) {
-        path = fs::to_utf8(*buffer->path());
-        target.set("source", "editor");
     }
+#endif
     if (!path.empty()) {
         target.set("path", path);
         target.set("is_directory", directory);

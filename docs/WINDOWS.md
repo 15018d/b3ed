@@ -4,6 +4,10 @@
 без WSL и MSYS runtime. Инструменты сборки: MinGW-w64 UCRT64 из MSYS2;
 MSVC и 32-битная Windows пока не поддерживаются. Нужен драйвер с OpenGL 3.3.
 
+Стандартные пресеты собирают текстовый редактор без встроенных языковых,
+проектных инструментов и терминала. Для разработки этих подсистем можно явно
+задать `-DB3ED_WITH_TOOLS=ON`; их перенос в устанавливаемые плагины ещё предстоит.
+
 ## Сборка и установка
 
 Установите [MSYS2](https://www.msys2.org/), обновите пакеты (`pacman -Syu`;
@@ -15,7 +19,7 @@ MSVC и 32-битная Windows пока не поддерживаются. Ну
 cmake --preset windows-release -DB3ED_WERROR=ON
 cmake --build --preset windows-release -j 8
 ctest --preset windows-release
-./build/windows-release/src/app/b3ed.exe .
+./build/windows-release/src/app/b3ed.exe README.md
 cmake --install build/windows-release --prefix C:/b3ed
 ```
 
@@ -55,14 +59,14 @@ cmake --install build/windows-release --prefix C:/b3ed
   Аргументы экранируются по правилам CRT. `.cmd`/`.bat` запускаются только через
   явно выбранную оболочку, например `cmd.exe /d /c ...`.
   Каталоги в явно переданном `PATH` могут быть заключены в кавычки.
-- Терминал: [ConPTY](https://learn.microsoft.com/en-us/windows/console/creating-a-pseudoconsole-session),
+- Терминал (`B3ED_WITH_TOOLS=ON`): [ConPTY](https://learn.microsoft.com/en-us/windows/console/creating-a-pseudoconsole-session),
   по умолчанию `%COMSPEC%` (`cmd.exe`). `terminal_shell` может задавать, например,
   `["pwsh.exe", "-NoLogo"]`. Терминал передаёт UTF-8/VT.
 - Системные шрифты: DirectWrite (`monospace` → Consolas); семейства, `:bold`,
   `:italic` и пути к файлам поддерживаются. Полный синтаксис fontconfig относится к Linux.
 - HTTPS плагинов использует Schannel и системное хранилище доверия; SHA-256 — CNG.
   OpenSSL и fontconfig на Windows не нужны. Корзина — `IFileOperation`.
-- LSP URI с NUL или некорректным UTF-8 отвергаются до преобразования в путь;
+- LSP URI (`B3ED_WITH_TOOLS=ON`) с NUL или некорректным UTF-8 отвергаются до преобразования в путь;
   схема `file` и имя `localhost` распознаются независимо от регистра.
 
 ## Проверки
@@ -71,19 +75,21 @@ cmake --install build/windows-release --prefix C:/b3ed
 с Unix shell, Unix-правами и LD_PRELOAD заменены тестами `platform/windows_test.cpp`:
 Unicode и пустые аргументы, кавычки/backslash, cwd/env, бинарные каналы, квоты,
 отмена, таймауты, завершение потомков, файловые снимки, атомарная публикация,
-межпроцессная блокировка и URI с буквой диска/UNC. Для HTTP-тестов нужен Python 3.
+межпроцессная блокировка. URI с буквой диска/UNC и ConPTY проверяются только с
+`B3ED_WITH_TOOLS=ON`. Для HTTP-тестов нужен Python 3.
 ConPTY и проверка доверия Schannel требуют настоящую Windows и явно пропускаются
 в Wine. Ссылочные сценарии явно пропускаются, если среда не позволяет создать symlink.
 В [GitHub Actions](CI.md) включены нативная сборка MSYS2 UCRT64 и весь CTest на
-Windows Server 2025, включая ConPTY. Проверяется запуск установленного редактора
+Windows Server 2025 для стандартной сборки без нативных инструментов. Проверяется запуск установленного редактора
 из PowerShell без MSYS2 в PATH, сохраняется ZIP с бинарником и лицензиями.
 Linux проверяется GCC/Clang, ASan/UBSan, TSan и GUI-прогонами X11/Wayland.
 
 Кросс-сборка и Wine полезны для проверки PE-бинарников, но не заменяют нативный
 прогон. Перед выпуском нужны `ctest` на Windows 10/11 и ручные проверки:
-открытие/сохранение Unicode-путей, Git/LSP, восстановление сессии, IME, DPI и
-несколько мониторов, интерактивный терминал/resize/закрытие с дочерними процессами,
-корзина и запуск перенесённой установки из обычного PowerShell.
+открытие/сохранение Unicode-путей, восстановление сессии, IME, DPI и
+несколько мониторов, корзина и запуск перенесённой установки из обычного PowerShell.
+Для конфигурации с инструментами дополнительно проверяются Git/LSP и интерактивный
+терминал/resize/закрытие с дочерними процессами.
 
 Кросс-сборка x64 на Linux (с MinGW-w64):
 

@@ -17,8 +17,7 @@ TEST_CASE("editor settings: initial configuration and identical reloads") {
     REQUIRE(settings.set_layer_text(Layer::kUser,
         R"({"word_wrap":true,"draw_white_space":"selection","detect_indentation":false,
              "tab_size":8,"translate_tabs_to_spaces":false,"auto_indent":false,
-             "smart_backspace":false,"scroll_margin":8,"scroll_past_end":false,
-             "auto_match_enabled":true,"indent_brackets":true,"smart_indent":false})", "user"));
+             "smart_backspace":false,"scroll_margin":8,"scroll_past_end":false})", "user"));
     const Document doc("abc");
     EditorSettings applied;
     EditorOptions options;
@@ -30,9 +29,14 @@ TEST_CASE("editor settings: initial configuration and identical reloads") {
     CHECK_FALSE(options.smart_backspace);
     CHECK(options.scroll_margin_lines == 8);
     CHECK_FALSE(options.scroll_beyond_last_line);
+#if B3ED_WITH_TOOLS
+    REQUIRE(settings.set(Layer::kUser, "auto_match_enabled", true));
+    REQUIRE(settings.set(Layer::kUser, "indent_brackets", true));
+    CHECK(applied.apply(options, doc.text(), settings, "plain"));
     CHECK(options.auto_match_enabled);
     CHECK(options.indent_brackets);
     CHECK_FALSE(options.smart_indent);
+#endif
     CHECK_FALSE(applied.apply(options, doc.text(), settings, "plain"));
 }
 
@@ -44,9 +48,11 @@ TEST_CASE("editor settings: unrelated changes preserve view overrides and langua
     (void)applied.apply(options, doc.text(), settings, "plain");
     options.word_wrap = true;
     options.draw_white_space = WhitespaceMode::All;
+#if B3ED_WITH_TOOLS
     options.indent_syntax = IndentSyntax::Cpp;
     options.line_comment = "//";
     options.block_comment = {"/*", "*/"};
+#endif
     const auto expected = options;
     REQUIRE(settings.set(Layer::kUser, "auto_save", "after_delay"));
     CHECK_FALSE(applied.apply(options, doc.text(), settings, "plain"));
@@ -56,9 +62,11 @@ TEST_CASE("editor settings: unrelated changes preserve view overrides and langua
     CHECK(options.scroll_margin_lines == 7);
     CHECK(options.word_wrap);
     CHECK(options.draw_white_space == WhitespaceMode::All);
+#if B3ED_WITH_TOOLS
     CHECK(options.line_comment == "//");
     CHECK(options.block_comment == BlockComment{"/*", "*/"});
     CHECK(options.indent_syntax == IndentSyntax::Cpp);
+#endif
     CHECK_FALSE(EditorSettings::affected(std::vector<std::string>{"auto_save", "color_theme", "font_size"}));
     CHECK(EditorSettings::affected(std::vector<std::string>{"caret_blink", "word_wrap"}));
 }

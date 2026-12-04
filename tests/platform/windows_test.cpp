@@ -7,8 +7,10 @@
 #include "platform/file_watcher.hpp"
 #include "platform/fs.hpp"
 #include "platform/owned_process.hpp"
+#if B3ED_WITH_TOOLS
 #include "terminal/session.hpp"
 #include "lsp/protocol.hpp"
+#endif
 #include "workspace/file_filter.hpp"
 #include "plugins/file_io.hpp"
 #include "workspace/workspace.hpp"
@@ -33,7 +35,9 @@ ProcessOptions child_options(std::string mode) {
     return {.argv = {fs::to_utf8(*executable), "--windows-child", std::move(mode)}};
 }
 void emit(std::string_view bytes, FILE* stream = stdout) { std::fwrite(bytes.data(), 1, bytes.size(), stream); std::fflush(stream); }
+#if B3ED_WITH_TOOLS
 bool wine() { return GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr; }
+#endif
 }
 // Вызывается до doctest; аргументы уже переведены из UTF-16 в UTF-8.
 int run_windows_test_child(int argc, char** argv) {
@@ -169,6 +173,7 @@ TEST_CASE("Windows processes: cancelling a parent terminates descendants") {
     CHECK(WaitForSingleObject(descendant.get(), 5000) == WAIT_OBJECT_0);
     std::unique_lock lock(mutex); CHECK(changed.wait_for(lock, 5s, [&] { return done; }));
 }
+#if B3ED_WITH_TOOLS
 TEST_CASE("Windows LSP: drive paths and UNC paths roundtrip as file URIs") {
     const auto local = fs::from_utf8("C:/каталог/a b.cpp");
     const auto uri = lsp::uri_from_path(local);
@@ -204,6 +209,7 @@ TEST_CASE("Windows terminal: ConPTY produces a VT frame and exits") {
     REQUIRE(session.finished()); CHECK(session.snapshot()->error.empty());
     CHECK(session.snapshot()->exit_code == 0);
 }
+#endif
 
 TEST_CASE("Windows paths: picker accepts native separators and Unicode") {
     const auto query = split_path_query("C:\\каталог\\prefix", fs::from_utf8("D:/work"));

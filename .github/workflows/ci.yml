@@ -33,7 +33,7 @@ env:
 
 jobs:
   linux:
-    name: Linux / ${{ matrix.compiler }} / ASan + UBSan
+    name: Linux / ${{ matrix.compiler }} / ${{ matrix.profile }} / ASan + UBSan
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     strategy:
@@ -41,13 +41,23 @@ jobs:
       matrix:
         include:
           - compiler: GCC
+            profile: base
+            tools: OFF
             packages: g++
             cc: gcc
             cxx: g++
           - compiler: Clang
+            profile: base
+            tools: OFF
             packages: clang
             cc: clang
             cxx: clang++
+          - compiler: GCC
+            profile: tools
+            tools: ON
+            packages: g++
+            cc: gcc
+            cxx: g++
     env:
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
@@ -64,16 +74,19 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/ccache
-          key: ccache-linux-26-${{ matrix.compiler }}-asan-${{ github.sha }}
-          restore-keys: ccache-linux-26-${{ matrix.compiler }}-asan-
+          key: ccache-linux-26-${{ matrix.compiler }}-${{ matrix.profile }}-asan-${{ github.sha }}
+          restore-keys: ccache-linux-26-${{ matrix.compiler }}-${{ matrix.profile }}-asan-
       - name: Configure
-        run: cmake --preset debug -DB3ED_WERROR=ON -DB3ED_LINK_JOBS=1
+        run: cmake --preset debug -DB3ED_WITH_TOOLS=${{ matrix.tools }} -DB3ED_WERROR=ON -DB3ED_LINK_JOBS=1
       - name: Build
         run: cmake --build --preset debug
       - name: Unit tests
         run: |
           mkdir -p build/ci-logs
           ctest --preset debug --timeout 300 --output-junit "$PWD/build/ci-logs/tests.xml"
+      - name: Standard build contents
+        if: matrix.profile == 'base'
+        run: python3 tools/checks/minimal_build.py build/debug
       - name: End-to-end tests (X11)
         if: matrix.compiler == 'GCC'
         env:
@@ -84,7 +97,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: tests-linux-${{ matrix.compiler }}
+          name: tests-linux-${{ matrix.compiler }}-${{ matrix.profile }}
           path: |
             build/ci-logs/
             build/debug/Testing/Temporary/
@@ -174,6 +187,8 @@ jobs:
         run: |
           mkdir -p build/ci-logs
           ctest --preset windows-release --timeout 300 --output-junit "$PWD/build/ci-logs/tests.xml"
+      - name: Standard build contents
+        run: python3 tools/checks/minimal_build.py build/windows-release
       - name: Install
         run: cmake --install build/windows-release --strip --prefix "$PWD/build/package/b3ed-windows-x86_64"
       - name: Check standalone executable and package

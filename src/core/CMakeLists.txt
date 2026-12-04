@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 add_library(b3ed_core STATIC
+  completion.cpp
   assert.cpp
   auto_pairs.cpp
   case_fold.cpp
-  comments.cpp
   line_diff.cpp
   document.cpp
   find.cpp
@@ -14,10 +14,7 @@ add_library(b3ed_core STATIC
   fuzzy.cpp
   grapheme.cpp
   history.cpp
-  markdown_edit.cpp
   indent.cpp
-  syntax_indent.cpp
-  xml_edit.cpp
   json.cpp
   line_endings.cpp
   log.cpp
@@ -38,3 +35,7 @@ target_include_directories(b3ed_core PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(b3ed_core PRIVATE pcre2-8-static)
 target_compile_definitions(b3ed_core PUBLIC B3ED_VERSION="${PROJECT_VERSION}")
 b3ed_set_warnings(b3ed_core)
+
+if(B3ED_WITH_TOOLS)
+  target_sources(b3ed_core PRIVATE comments.cpp markdown_edit.cpp syntax_indent.cpp xml_edit.cpp)
+endif()

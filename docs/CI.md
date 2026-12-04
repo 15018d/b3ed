@@ -1,5 +1,12 @@
 # GitHub Actions
 
+Обычные задания и выпускаемые пакеты используют стандартную сборку без нативных
+инструментов. Linux GCC дополнительно проверяет `B3ED_WITH_TOOLS=ON`; этот
+вариант не публикуется как стандартный пакет. `minimal_build.py` проверяет граф
+исходников/зависимостей, настройки, клавиши и отказ открытия папки до GUI.
+`run.sh` выбирает отдельный базовый или полный набор GUI по составу бинарника.
+
+
 Основной репозиторий — [15018d/b3ed](https://github.com/15018d/b3ed).
 [CI](https://github.com/15018d/b3ed/actions/workflows/ci.yml) запускается при push
 в `main` и для pull request в `main`. Вкладка **Actions → CI → Run workflow**
@@ -13,7 +20,7 @@
 | Linux / GCC / ASan + UBSan | Debug, предупреждения как ошибки, общий набор CTest и полный GUI-прогон X11 под Xvfb/Mesa |
 | Linux / Clang / ASan + UBSan | Debug вторым компилятором и общий набор CTest |
 | Linux / GCC 13 / Release, offline and install | Минимальный GCC на Ubuntu 24.04, чистая конфигурация/сборка без сети и кешей, тесты, установка, лицензии, desktop-файл, запуск перенесённой установки |
-| Windows x64 / MSYS2 UCRT64 / Release | Сборка и общий набор CTest на Windows Server 2025, включая Win32/ConPTY, установка и запуск из PowerShell без MSYS2 в PATH |
+| Windows x64 / MSYS2 UCRT64 / Release | Стандартная сборка и CTest на Windows Server 2025, Win32 API, проверка состава, установка и запуск из PowerShell без MSYS2 в PATH |
 | Linux / native Wayland | Debug с ASan/UBSan, виртуальный KWin без Xwayland, клавиатура, clipboard/PRIMARY, IME и восстановление |
 | Linux / clang-tidy | Статический анализ `src/` и отчёт с замечаниями; сторонние библиотеки исключены |
 | Linux / ThreadSanitizer | Отдельная сборка Clang с TSan и общий набор CTest |

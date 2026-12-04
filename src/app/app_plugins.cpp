@@ -143,7 +143,9 @@ void EditorApp::poll_plugins() {
         if (update.catalog) {
             plugin_catalog_ = update.catalog;
             plugin_startup_pending_ = true;
+#if B3ED_WITH_TOOLS
             language_loader_->submit(plugin_catalog_, language_catalog_);
+#endif
             reload_themes();
             for (const auto& diagnostic : plugin_catalog_->diagnostics) plugin_log(diagnostic, true);
             for (const auto& plugin : plugin_catalog_->plugins) {
@@ -158,6 +160,11 @@ void EditorApp::poll_plugins() {
                 }
             }
             if (quick_->is_open() && quick_->name() == "command_palette") quick_->refresh();
+#if !B3ED_WITH_TOOLS
+            plugin_startup_pending_ = false;
+            plugin_event("startup", active_buffer());
+            for (const auto& buffer : workspace_.buffers()) plugin_event("document_opened", buffer.get());
+#endif
             plugin_log("Loaded " + std::to_string(plugin_catalog_->plugins.size()) + " plugin manifests");
             force_redraw_ = true;
             continue;

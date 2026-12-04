@@ -10,15 +10,18 @@
 
 namespace b3ed::ui {
 namespace {
-constexpr std::array<std::string_view, 12> kKeys{
+constexpr std::string_view kKeys[]{
     "tab_size", "translate_tabs_to_spaces", "detect_indentation", "auto_indent",
     "smart_backspace", "scroll_margin", "scroll_past_end", "word_wrap",
-    "draw_white_space", "auto_match_enabled", "indent_brackets", "smart_indent",
+    "draw_white_space",
+#if B3ED_WITH_TOOLS
+    "auto_match_enabled", "indent_brackets", "smart_indent",
+#endif
 };
 }
 
 bool EditorSettings::affected(std::span<const std::string> keys) {
-    return std::ranges::any_of(keys, [](const auto& key) { return std::ranges::find(kKeys, key) != kKeys.end(); });
+    return std::ranges::any_of(keys, [](const auto& key) { return std::ranges::find(kKeys, key) != std::end(kKeys); });
 }
 
 bool EditorSettings::apply(EditorOptions& options, const TextSnapshot& text,
@@ -45,9 +48,11 @@ bool EditorSettings::apply(EditorOptions& options, const TextSnapshot& text,
         if (value == "selection") options.draw_white_space = WhitespaceMode::Selection;
         if (value == "all") options.draw_white_space = WhitespaceMode::All;
     }
+#if B3ED_WITH_TOOLS
     if (changed("auto_match_enabled")) options.auto_match_enabled = settings.get_bool("auto_match_enabled", language);
     if (changed("indent_brackets")) options.indent_brackets = settings.get_bool("indent_brackets", language);
     if (changed("smart_indent")) options.smart_indent = settings.get_bool("smart_indent", language);
+#endif
     for (const auto key : kKeys) values_.set(std::string(key), settings.get(key, language));
     language_ = language;
     return options != before;

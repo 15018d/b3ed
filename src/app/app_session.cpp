@@ -28,8 +28,10 @@ void EditorApp::start_session(const std::optional<std::filesystem::path>& folder
     }
     attach_session(*state, folder, std::move(*lock));
     restore_session();
+#if B3ED_WITH_TOOLS
     std::error_code ec;
     if (folder && !project_ && std::filesystem::is_directory(*folder, ec)) set_project(*folder);
+#endif
 }
 
 Result<fs::FileLock> EditorApp::lock_session(const std::filesystem::path& state,
@@ -58,6 +60,7 @@ void EditorApp::attach_session(const std::filesystem::path& state,
 
 // Открыли другую папку (или закрыли папку): текущее уходит в свою сессию (с несохранённым —
 // hot exit), окно восстанавливает сессию новой папки, как его оставили.
+#if B3ED_WITH_TOOLS
 void EditorApp::switch_session(const std::optional<std::filesystem::path>& folder) {
     if (wait_for_session_restore([this, folder] { switch_session(folder); })) return;
     if (!session_) {
@@ -113,6 +116,8 @@ void EditorApp::switch_session(const std::optional<std::filesystem::path>& folde
 }
 
 // Автосохранение при уходе (выход, другая папка): файл на диске — как видел пользователь.
+#endif
+
 void EditorApp::save_before_leaving() {
     for (const auto& b : workspace_.buffers()) {
         (void)b->check_disk_deletion();  // не зависим от доставки события перед выходом
@@ -148,9 +153,11 @@ Session EditorApp::capture_session(bool keep_unsaved) const {
                 s.search_history.locations.remember(draft.where);
         }
     }
+#if B3ED_WITH_TOOLS
     if (remember && project_) s.folder = project_->root_path();
     s.sidebar_visible = remember && layout_->sidebar_visible();
     s.sidebar_width = layout_->sidebar_width() / window_->display_scale();
+#endif
     std::unordered_map<const Buffer*, std::size_t> index;
     for (const auto& b : workspace_.buffers()) {
         const bool unsaved = hot && b->is_modified();
@@ -277,6 +284,7 @@ void EditorApp::apply_session_restore(RestoredSession restored, bool merge) {
     auto& warnings = restored.warnings;
     if (!merge) {
         find_.history = s.search_history;
+#if B3ED_WITH_TOOLS
         if (s.folder) {
             std::error_code ec;
             if (std::filesystem::is_directory(*s.folder, ec)) set_project(*s.folder);
@@ -285,6 +293,7 @@ void EditorApp::apply_session_restore(RestoredSession restored, bool merge) {
             layout_->set_sidebar_width(static_cast<float>(s.sidebar_width) *
                                        window_->display_scale());
         layout_->set_sidebar_visible(s.sidebar_visible);
+#endif
     }
     std::vector<Buffer*> buffers;
     buffers.reserve(restored.buffers.size());
@@ -427,7 +436,9 @@ void EditorApp::update_title() {
     const Buffer* b = active_buffer();
     std::string title;
     if (b) title = std::format("{}{} — ", b->is_modified() ? "● " : "", b->name());
+#if B3ED_WITH_TOOLS
     if (project_) title += project_->root().name + " — ";
+#endif
     title += "b3ed";
     if (title != title_) {
         title_ = std::move(title);

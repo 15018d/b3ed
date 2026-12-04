@@ -19,6 +19,7 @@ void EditorApp::open_settings(std::string_view category) {
     reload_themes();
 }
 
+#if B3ED_WITH_TOOLS
 syntax::SyntaxService& EditorApp::syntax_service() {
     if (!syntax_) syntax_ = std::make_unique<syntax::SyntaxService>([p = platform_] { p->wake(); });
     return *syntax_;
@@ -187,6 +188,7 @@ void EditorApp::open_set_syntax() {
     show_quick_panel(std::move(spec));
 }
 
+#endif
 void EditorApp::open_set_line_ending() {
     const auto* buffer = active_buffer();
     if (!buffer || buffer->document().read_only()) return;
@@ -240,17 +242,22 @@ void EditorApp::apply_settings(const std::vector<std::string>& keys) {
         if (quick_->is_open()) quick_->refresh();
         if (settings_dialog_->visible()) settings_dialog_->refresh();
     }
+#if B3ED_WITH_TOOLS
     if (changed("terminal_height")) layout_->set_terminal_height(static_cast<float>(settings_->get_number("terminal_height")) * window_->display_scale());
     if (changed("caret_blink")) layout_->terminal().set_caret_blink(settings_->get_bool("caret_blink"));
+#endif
     if (changed("text_contrast"))
         renderer_->set_text_contrast(static_cast<float>(settings_->get_number("text_contrast")));
     if (changed("auto_save") || changed("auto_save_delay")) configure_auto_save();
+#if B3ED_WITH_TOOLS
     if (changed("git") || changed("git_diff_base")) git_refresh();
     if (changed("lsp") || changed("lsp_servers")) lsp_restart();
     if (changed("syntax_highlighting") || changed("file_associations"))
         for (const auto& b : workspace_.buffers()) attach_syntax(*b);
+#endif
     if (changed("menu_bar")) layout_->set_menu_bar_visible(settings_->get_bool("menu_bar"));
     if (std::ranges::any_of(keys, [](const auto& key) { return key.starts_with("menu_"); })) refresh_menu_bar();
+#if B3ED_WITH_TOOLS
     if (changed("sidebar_width"))
         layout_->set_sidebar_width(static_cast<float>(settings_->get_int("sidebar_width")) *
                                    window_->display_scale());
@@ -259,6 +266,7 @@ void EditorApp::apply_settings(const std::vector<std::string>& keys) {
         index_dirty_ = true;
     }
     if (changed("respect_gitignore")) index_dirty_ = true;
+#endif
     const bool editor_changed = ui::EditorSettings::affected(keys);
     if (changed("caret_blink") || editor_changed) {
         for (ui::EditorWidget* e : all_views()) {
@@ -375,6 +383,7 @@ void EditorApp::reload_config(bool force) {
             load_menu();
         }
     }
+#if B3ED_WITH_TOOLS
     if (const auto file = project_settings_file()) {
         const auto mtime = fs::modification_time(*file);
         if (force || mtime != project_settings_mtime_) {
@@ -382,6 +391,7 @@ void EditorApp::reload_config(bool force) {
             report_settings_load(settings_->load_file(config::Layer::kProject, *file));
         }
     }
+#endif
 }
 
 void EditorApp::report_problem(const std::string& message) {

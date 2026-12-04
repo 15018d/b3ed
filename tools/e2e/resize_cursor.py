@@ -19,6 +19,8 @@ if not os.environ.get("B3ED_E2E_IN_XVFB"):
 os.environ.pop("WAYLAND_DISPLAY", None)
 os.environ["SDL_VIDEO_DRIVER"] = "x11"
 binary = Path(sys.argv[1] if len(sys.argv) > 1 else "build/debug/src/app/b3ed").resolve()
+native_tools = '"syntax_highlighting"' in subprocess.check_output(
+    [str(binary), "--print-default-settings"], text=True)
 
 
 def keys(*steps):
@@ -118,53 +120,56 @@ try:
                            XDG_STATE_HOME=str(work / "state"), XDG_DATA_HOME=str(work / "data"))
         log_path = work / "editor.log"
         with log_path.open("w") as log:
-            editor = subprocess.Popen([str(binary), "--no-session", str(project), str(source)],
+            arguments = [str(project), str(source)] if native_tools else [str(source)]
+            editor = subprocess.Popen([str(binary), "--no-session", *arguments],
                                       env=environment, stdout=log, stderr=subprocess.STDOUT)
             try:
                 time.sleep(float(os.environ.get("B3ED_E2E_STARTUP", "3")))
                 move(600, 400)
                 arrow = cursor()
-                move(261, 300)
-                horizontal = cursor()
-                assert horizontal != arrow, "Sidebar boundary kept the default pointer"
-                button(True)
-                move(360, 300)
-                expect(horizontal)
-                button(False)
-                keys("ctrl+b")
-                expect(arrow)
-                keys("ctrl+b")
-                expect(horizontal)
-                print("ok   resize_cursor_sidebar_drag_and_layout_change", flush=True)
+                if native_tools:
+                    move(261, 300)
+                    horizontal = cursor()
+                    assert horizontal != arrow, "Sidebar boundary kept the default pointer"
+                    button(True)
+                    move(360, 300)
+                    expect(horizontal)
+                    button(False)
+                    keys("ctrl+b")
+                    expect(arrow)
+                    keys("ctrl+b")
+                    expect(horizontal)
+                    print("ok   resize_cursor_sidebar_drag_and_layout_change", flush=True)
 
-                button(True)
-                move(400, 300)
-                keys("ctrl+shift+p", "Escape")
-                move(500, 300)
-                button(False)
-                expect(arrow)
-                move(401, 300)
-                expect(horizontal)
-                button(True)
-                move(360, 300)
-                button(False)
-                print("ok   resize_cursor_overlay_cancels_active_resize", flush=True)
+                    button(True)
+                    move(400, 300)
+                    keys("ctrl+shift+p", "Escape")
+                    move(500, 300)
+                    button(False)
+                    expect(arrow)
+                    move(401, 300)
+                    expect(horizontal)
+                    button(True)
+                    move(360, 300)
+                    button(False)
+                    print("ok   resize_cursor_overlay_cancels_active_resize", flush=True)
 
-                move(361, 650)
-                keys("ctrl+shift+p")
-                expect(arrow)
-                keys("Escape")
-                expect(horizontal)
-                move(1300, 850)
-                move(600, 650)
-                expect(arrow)
-                move(361, 650)
-                expect(horizontal)
-                print("ok   resize_cursor_overlay_and_window_leave", flush=True)
+                    move(361, 650)
+                    keys("ctrl+shift+p")
+                    expect(arrow)
+                    keys("Escape")
+                    expect(horizontal)
+                    move(1300, 850)
+                    move(600, 650)
+                    expect(arrow)
+                    move(361, 650)
+                    expect(horizontal)
+                    print("ok   resize_cursor_overlay_and_window_leave", flush=True)
 
                 keys("F6")
-                move(781, 300)
-                expect(horizontal)
+                move(781 if native_tools else 600, 300)
+                horizontal = cursor()
+                assert horizontal != arrow, "Column boundary kept the default pointer"
                 keys("F7")
                 vertical = None
                 for y in range(300, 500, 2):
@@ -182,15 +187,19 @@ try:
                 expect(arrow)
                 print("ok   resize_cursor_nested_splits_and_captured_direction", flush=True)
 
-                keys("F8", "F9")
-                terminal_y = find_vertical(1000, vertical, 450, 650)
-                button(True)
-                move(1000, terminal_y + 60)
-                expect(vertical)
-                button(False)
-                move(1000, 300)
-                expect(arrow)
-                keys("F9", "F10", "sleep:0.6")
+                keys("F8")
+                if native_tools:
+                    keys("F9")
+                    terminal_y = find_vertical(1000, vertical, 450, 650)
+                    button(True)
+                    move(1000, terminal_y + 60)
+                    expect(vertical)
+                    button(False)
+                    move(1000, 300)
+                    expect(arrow)
+                    keys("F9")
+                    print("ok   resize_cursor_terminal", flush=True)
+                keys("F10", "sleep:0.6")
                 preview_x = None
                 for x in range(450, 950, 2):
                     move(x, 400)
@@ -198,7 +207,7 @@ try:
                         preview_x = x
                         break
                 assert preview_x is not None, "Preview boundary did not switch to a column cursor"
-                print("ok   resize_cursor_terminal_and_markdown_preview", flush=True)
+                print("ok   resize_cursor_markdown_preview", flush=True)
                 keys("ctrl+q")
                 assert editor.wait(timeout=10) == 0, log_path.read_text()
                 output = log_path.read_text()

@@ -25,6 +25,9 @@ fi
 
 B3ED=${1:-build/debug/src/app/b3ed}
 HERE=$(cd "$(dirname "$0")" && pwd)
+if ! "$B3ED" --print-default-settings | grep -F '"syntax_highlighting"' >/dev/null; then
+    exec bash "$HERE/base.sh" "$B3ED"
+fi
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 # Герметичность: личные настройки и сессия разработчика (~/.config/b3ed, ~/.local/state/b3ed)

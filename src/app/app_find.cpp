@@ -32,9 +32,11 @@ void EditorApp::show_find(ui::FindMode mode) {
         }
         find_.anchor = s.start();
     }
+#if B3ED_WITH_TOOLS
     if (ui::project_find(mode) && panel.text(ui::FindPanel::Field::kWhere).empty() &&
         !project_)
         panel.set_status("No folder open: searching open files", false);
+#endif
     panel.show(mode);
     layout_->set_find_panel_visible(true);
     ui::EditorWidget& field = panel.field(ui::FindPanel::Field::kFind);
@@ -68,10 +70,12 @@ void EditorApp::update_find(bool move_selection) {
     if (!panel.visible() || ui::project_find(panel.mode()) || !target) {
         find_.cancel();
         if (target) target->set_highlights({});
+#if B3ED_WITH_TOOLS
         if (ui::project_find(panel.mode())) {
             panel.set_status(
                 project_ ? std::format("in {}", project_->root().name) : "in open files", false);
         }
+#endif
         return;
     }
     const auto query = panel.query();
@@ -352,25 +356,31 @@ void EditorApp::register_find_commands() {
     add_command("find.clear_history", [this] { clear_find_history(); });
     add_command("find.show", [this] { show_find(ui::FindMode::kFind); });
     add_command("find.show_replace", [this] { show_find(ui::FindMode::kReplace); });
+#if B3ED_WITH_TOOLS
     add_command("find.show_replace_in_files", [this] { show_find(ui::FindMode::kReplaceInFiles); });
     add_command("find.toggle_replacement", [this] { toggle_preview_item(); });
     add_command("find.apply_replacements", [this] { apply_preview(); });
     add_command("find.show_in_files", [this] { show_find(ui::FindMode::kFindInFiles); });
+#endif
     add_command("find.next", [this] { request_find_action(DocumentSearch::Mode::kNext); });
     add_command("find.previous", [this] { request_find_action(DocumentSearch::Mode::kPrevious); });
     add_command("find.all", [this] { find_all(); });
     add_command("find.replace_next", [this] { request_find_action(DocumentSearch::Mode::kReplaceNext); });
     add_command("find.replace_all", [this] { request_find_action(DocumentSearch::Mode::kReplaceAll); });
+#if B3ED_WITH_TOOLS
     add_command("find.run_in_files", [this] { run_find_in_files(); });
+#endif
     add_command("find.toggle_regex", [this] { layout_->find_panel().toggle_regex(); });
     add_command("find.toggle_case", [this] { layout_->find_panel().toggle_case(); });
     add_command("find.toggle_whole_word", [this] { layout_->find_panel().toggle_whole_word(); });
     add_command("find.next_field", [this] { step_find_field(1); });
     add_command("find.previous_field", [this] { step_find_field(-1); });
     add_command("find.close", [this] { close_find(); });
+#if B3ED_WITH_TOOLS
     add_command("find.goto_result", [this] { goto_result(); });
     add_command("find.next_result", [this] { step_result(1); });
     add_command("find.previous_result", [this] { step_result(-1); });
+#endif
 }
 
 void EditorApp::step_find_field(int direction) {
@@ -383,6 +393,7 @@ void EditorApp::step_find_field(int direction) {
     host_->set_focus(&next);
 }
 
+#if B3ED_WITH_TOOLS
 Buffer& EditorApp::results_buffer() {
     if (Buffer* b = workspace_.find(results_buffer_id_)) return *b;
     Buffer& b = workspace_.new_untitled();
@@ -601,6 +612,7 @@ void EditorApp::open_result(const ResultTarget& t) {
 }
 
 // "src/main.cpp:42" → {"src/main.cpp", 42}; без числа после ':' — строка не задана.
+#endif
 std::pair<std::string_view, std::optional<std::size_t>> EditorApp::split_line_suffix(
     std::string_view q) {
     const std::size_t colon = q.rfind(':');
@@ -614,6 +626,7 @@ std::pair<std::string_view, std::optional<std::size_t>> EditorApp::split_line_su
 }
 
 // Путь для показа: относительно папки проекта, иначе полный.
+#if B3ED_WITH_TOOLS
 std::string EditorApp::display_dir(const std::filesystem::path& file) const {
     const std::filesystem::path dir = file.parent_path();
     if (project_) {
@@ -623,17 +636,24 @@ std::string EditorApp::display_dir(const std::filesystem::path& file) const {
     }
     return fs::to_utf8(dir);
 }
+#endif
 
 void EditorApp::open_goto_file(std::string_view initial) {
+#if B3ED_WITH_TOOLS
     if (project_ && index_dirty_) {
         index_->rebuild(project_->root_path(), file_filter_from_settings(*settings_));
         index_dirty_ = false;
     }
+#endif
     ui::QuickPanelSpec spec;
     spec.name = "goto_file";
     spec.placeholder = "Go to file  (name:line — to a line,  :line — line in this file)";
     spec.initial_text = std::string(initial);
+#if B3ED_WITH_TOOLS
     spec.empty_text = index_->scanning() ? "Indexing files..." : "No matching files";
+#else
+    spec.empty_text = "No matching open files";
+#endif
     spec.items = [this](std::string_view query) { return goto_items(query); };
     spec.on_accept = [this](const ui::QuickItem* item, std::string_view query) {
         const std::optional<std::size_t> target_line = split_line_suffix(query).second;
@@ -698,6 +718,7 @@ std::vector<ui::QuickItem> EditorApp::goto_items(std::string_view query) const {
                   .hint = "open"},
                  rel, 2000);
     }
+#if B3ED_WITH_TOOLS
     if (project_) {
         const std::filesystem::path& root = index_->root();
         for (const std::string& rel : index_->files()) {
@@ -714,6 +735,7 @@ std::vector<ui::QuickItem> EditorApp::goto_items(std::string_view query) const {
             if (name_query.empty() && scored.size() >= kMaxGotoItems) break;
         }
     }
+#endif
     const std::size_t keep = std::min(scored.size(), kMaxGotoItems);
     std::partial_sort(scored.begin(), scored.begin() + static_cast<std::ptrdiff_t>(keep),
                       scored.end(), [](const Scored& a, const Scored& b) {

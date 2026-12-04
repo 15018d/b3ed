@@ -13,13 +13,19 @@ void EditorApp::build_widgets() {
     split_->on_group_created = [this](ui::EditorGroup& g) { configure_group(g); };
     group_ = split_->groups().front();
     configure_group(*group_);
+#if B3ED_WITH_TOOLS
     layout_->terminal().on_hide = [this] { terminal_hide(); };
     layout_->terminal().on_close = [this] { terminal_close(); };
     layout_->terminal().on_restart = [this] { terminal_close(); terminal_open(); };
+#endif
     layout_->status_bar().on_action = [this](ui::StatusBar::Action action) {
         switch (action) {
             case ui::StatusBar::Action::kLineEnding: open_set_line_ending(); break;
+#if B3ED_WITH_TOOLS
             case ui::StatusBar::Action::kSyntax: open_set_syntax(); break;
+#else
+            case ui::StatusBar::Action::kSyntax:
+#endif
             case ui::StatusBar::Action::kNone: break;
         }
     };
@@ -68,6 +74,7 @@ void EditorApp::build_widgets() {
         if (menu_open_ && *menu_open_ != index) open_menu(index, false);  // открытое меню следует за мышью
     };
 
+#if B3ED_WITH_TOOLS
     ui::TreeView& tree = layout_->sidebar();
     tree.on_toggle = [this](std::size_t i) { sidebar_toggle(i); };
     tree.on_activate = [this](std::size_t i) { sidebar_open(i); };
@@ -82,6 +89,7 @@ void EditorApp::build_widgets() {
         const auto target = tree_drop_row(x, y);
         if (target) pending_tree_drop_ = std::pair{row, *target};
     };
+#endif
 }
 
 // Новая группа (сплит): заголовки вкладок, закрытие по ×, подсказка пустой группы.
@@ -271,22 +279,20 @@ void EditorApp::register_contexts() {
         return json::Value(navigation_request_.has_value() || !opening_.empty() ||
                            !reloading_.empty() || disk_comparison_.has_value());
     });
+    state_context_.add("overlay_visible", [this] { return json::Value(!overlay_name().empty()); });
+    state_context_.add("overlay_name", [this] { return json::Value(overlay_name()); });
+    state_context_.add("completion_active", [this] { return json::Value(completion_.has_value()); });
+    state_context_.add("completion_visible", [this] { return json::Value(completion_visible()); });
+#if B3ED_WITH_TOOLS
     state_context_.add("terminal_has_focus", [this] { return json::Value(host_->focus() == &layout_->terminal() ||
             ((menu_open_ || context_menu_) && focus_before_menu_ == &layout_->terminal())); });
     state_context_.add("terminal_visible", [this] { return json::Value(layout_->terminal().visible()); });
-    state_context_.add("overlay_visible", [this] { return json::Value(!overlay_name().empty()); });
     state_context_.add("formatting_pending", [this] { return json::Value(static_cast<bool>(formatting_)); });
-    state_context_.add("completion_active",
-                       [this] { return json::Value(completion_.has_value()); });
-    state_context_.add("completion_visible", [this] { return json::Value(completion_visible()); });
-    state_context_.add("signature_help_visible",
-                       [this] { return json::Value(signature_visible()); });
-    state_context_.add("overlay_name", [this] { return json::Value(overlay_name()); });
-    state_context_.add("sidebar_visible",
-                       [this] { return json::Value(layout_->sidebar_visible()); });
-    state_context_.add("sidebar_has_focus",
-                       [this] { return json::Value(host_->focus() == &layout_->sidebar()); });
+    state_context_.add("signature_help_visible", [this] { return json::Value(signature_visible()); });
+    state_context_.add("sidebar_visible", [this] { return json::Value(layout_->sidebar_visible()); });
+    state_context_.add("sidebar_has_focus", [this] { return json::Value(host_->focus() == &layout_->sidebar()); });
     state_context_.add("folder_open", [this] { return json::Value(project_ != nullptr); });
+#endif
     state_context_.add("find_panel_visible",
                        [this] { return json::Value(layout_->find_panel().visible()); });
     state_context_.add("find_panel_has_focus",
@@ -316,6 +322,7 @@ void EditorApp::register_contexts() {
     });
     state_context_.add("find_whole_word",
                        [this] { return json::Value(layout_->find_panel().query().whole_word); });
+#if B3ED_WITH_TOOLS
     state_context_.add("replace_preview_active", [this] {
         return json::Value(replace_preview_.has_value() && !replace_preview_->applying &&
                            search_done_reported_ && !replace_preview_->finished);
@@ -325,6 +332,7 @@ void EditorApp::register_contexts() {
         const Buffer* b = buffer_of(w);
         return json::Value(b && b->id() == results_buffer_id_);
     });
+#endif
     const std::vector<std::string> registered = state_context_.keys();
     for (const std::string_view key : ui::kAppStateKeys)
         B3ED_VERIFY_MSG(std::ranges::find(registered, key) != registered.end(),
@@ -363,7 +371,9 @@ Buffer* EditorApp::buffer_of(const ui::EditorWidget* view) const {
 // Редактор, к которому применяются команды editor.*: в фокусе (вкладка или поле ввода
 // быстрой панели), иначе активная вкладка; nullptr — вкладок нет.
 ui::EditorController* EditorApp::active_editor() {
+#if B3ED_WITH_TOOLS
     if (host_->focus() == &layout_->terminal()) return nullptr;
+#endif
     if (auto* w = dynamic_cast<ui::EditorWidget*>(host_->focus())) return &w->controller();
     if (settings_dialog_->visible()) return nullptr;
     if (layout_->output_panel().form() && host_->focus() && host_->focus()->is_within(*layout_->output_panel().form())) return nullptr;
@@ -404,20 +414,24 @@ ui::EditorWidget& EditorApp::open_view(Buffer& b, std::optional<std::size_t> ind
         variables["TM_FILENAME_BASE"] = fs::to_utf8(fs::from_utf8(buffer->name()).stem());
         variables["TM_DIRECTORY"] = fs::to_utf8(path.parent_path());
         variables["TM_FILEPATH"] = fs::to_utf8(path);
+#if B3ED_WITH_TOOLS
         if (project_) {
             const auto root = project_->root_path();
             variables["WORKSPACE_FOLDER"] = fs::to_utf8(root);
             variables["WORKSPACE_NAME"] = fs::to_utf8(root.filename());
             variables["RELATIVE_FILEPATH"] = fs::to_utf8(path.lexically_relative(root));
         }
+#endif
         return variables;
     });
     editor->view().set_theme(theme_);
     ui::EditorWidget* view = editor.get();
+#if B3ED_WITH_TOOLS
     if (b.id() == results_buffer_id_) {
         view->on_double_click = [this] { pending_goto_result_ = true; };
         view->controller().set_highlights(results_highlights_);
     }
+#endif
     navigation_views_[view] = next_navigation_view_++;
     if (!navigation_connections_.contains(b.id()))
         navigation_connections_[b.id()] = b.document().on_change().connect(
@@ -431,11 +445,13 @@ ui::EditorWidget& EditorApp::open_view(Buffer& b, std::optional<std::size_t> ind
             [this, id = b.id()](const DocumentChange& change) { plugin_document_changed(id, change); });
     buffer_of_[view] = &b;  // до add: группа сразу спросит заголовок вкладки
     group_->add(std::move(editor), index, activate_now);
+#if B3ED_WITH_TOOLS
     attach_syntax(b);
     git_track(b);
     git_apply_changes(b);  // новый вид того же файла — сразу с отметками
     lsp_attach(b);
     lsp_apply_diagnostics(b);
+#endif
     view->controller().set_decorations(plugin_decorations_.snapshot(b.id()));
     if (first_view) plugin_event("document_opened", &b);
     return *view;
@@ -443,15 +459,19 @@ ui::EditorWidget& EditorApp::open_view(Buffer& b, std::optional<std::size_t> ind
 
 // Сохранён файл: settings.json и т. п. применяются сразу, дерево видит новые файлы.
 void EditorApp::on_saved(const std::filesystem::path& path) {
+#if B3ED_WITH_TOOLS
     if (path.filename() == ".gitignore") index_dirty_ = true;
+#endif
     for (const auto& buffer : workspace_.buffers())
         if (buffer->path() && *buffer->path() == path) plugin_event("document_saved", buffer.get());
+#if B3ED_WITH_TOOLS
     for (const auto& b : workspace_.buffers())
         if (b->path() && *b->path() == path)
             attach_syntax(*b);  // «Сохранить как» дало имя — язык мог появиться
     if (language_catalog_ && std::ranges::any_of(language_catalog_->packages, [&](const auto& package) {
         return std::ranges::any_of(package->files, [&](const auto& file) { return file.lexically_normal() == path.lexically_normal(); });
     })) reload_plugins();
+#endif
     const auto icons_path = icon_theme_path(settings_->get_string("icon_theme"),
         options_.settings_file ? options_.settings_file->parent_path() : std::filesystem::path{}, plugin_catalog_.get());
     const auto theme_path = color_theme_path(settings_->get_string("color_theme"),
@@ -470,15 +490,19 @@ void EditorApp::on_saved(const std::filesystem::path& path) {
         reload_config(true);
     if (const auto file = menu_file(); file && std::filesystem::equivalent(path, *file, ec))
         load_menu();
+#if B3ED_WITH_TOOLS
     if (const auto file = project_settings_file();
         file && std::filesystem::equivalent(path, *file, ec))
         reload_config(true);
     if (project_ && !project_->reveal(path)) project_->refresh();
     git_request_status();
+#endif
     for (const auto& b : workspace_.buffers())
         if (b->path() && *b->path() == path) {
             navigation_history_.set_path(b->id(), b->path());
+#if B3ED_WITH_TOOLS
             lsp_saved(*b);
+#endif
         }
 }
 
@@ -535,11 +559,15 @@ void EditorApp::close_view(ui::EditorWidget& view, bool force) {
         saved_connections_.erase(b->id());
         save_errors_.erase(b->id());
         plugin_changed_connections_.erase(b->id());
+#if B3ED_WITH_TOOLS
         highlighters_.erase(b->id());
+#endif
         syntax_override_.erase(b->id());
         languages_.erase(b->id());
+#if B3ED_WITH_TOOLS
         git_forget(b->id());
         lsp_detach(b->id());
+#endif
         plugin_decorations_.remove_buffer(b->id());
         workspace_.close(*b);
     }

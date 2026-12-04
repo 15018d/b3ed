@@ -39,7 +39,7 @@ void EditorApp::apply_plugin_completions(const plugins::Update& source, plugins:
     state.from_plugin = true;
     state.version = buffer->document().version(); state.word_start = spec.range.start; state.caret = caret; state.waiting = false;
     for (const auto& item : spec.items) {
-        lsp::CompletionItem entry; entry.label = item.label; entry.detail = item.detail; entry.kind = "ext";
+        completion::CompletionItem entry; entry.label = item.label; entry.detail = item.detail; entry.kind = "ext";
         entry.filter = item.label; entry.sort = item.label; entry.insert = item.text;
         entry.edit_start = spec.range.start; entry.edit_end = spec.range.finish;
         if (item.snippet) entry.snippet_source = item.text;

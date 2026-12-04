@@ -25,6 +25,8 @@ from plugin_packages import install_plugin
 
 HERE = Path(__file__).resolve().parent
 BINARY = Path(sys.argv[1] if len(sys.argv) > 1 else 'build/debug/src/app/b3ed').resolve()
+NATIVE_TOOLS = '"syntax_highlighting"' in subprocess.check_output(
+    [str(BINARY), '--print-default-settings'], text=True)
 
 
 def wait_for(predicate, description, timeout=10):
@@ -424,7 +426,8 @@ def run(suite):
                    'text:X', 'ctrl+s')
         c.expect('before X after')
         c.quit()
-    check('wayland_find_results_multiline', find_results)
+    if NATIVE_TOOLS:
+        check('wayland_find_results_multiline', find_results)
 
 
     def markdown_tree_preview():
@@ -433,22 +436,26 @@ def run(suite):
         markdown = c.file.with_suffix('.md')
         c.file.rename(markdown)
         c.file = markdown
-        c.start(folder=True)
-        suite.keys('ctrl+o', 'ctrl+a', 'text:' + str(markdown), 'Return', 'sleep:0.4',
-                   'ctrl+shift+e', 'shift+F10', 'Up', 'Return', 'sleep:0.5',
-                   'click:1300,650,1', 'ctrl+a', 'ctrl+c')
+        c.start(folder=NATIVE_TOOLS)
+        if NATIVE_TOOLS:
+            suite.keys('ctrl+o', 'ctrl+a', 'text:' + str(markdown), 'Return', 'sleep:0.4',
+                       'ctrl+shift+e', 'shift+F10', 'Up', 'Return', 'sleep:0.5')
+        else:
+            suite.keys('ctrl+shift+p', 'text:Markdown: Open Preview', 'Return', 'sleep:0.5')
+        suite.keys('click:1300,650,1', 'ctrl+a', 'ctrl+c')
         copied = suite.read_clipboard()
         assert copied == 'Native\n\nPreview.\n\n', (copied, c.log.read_text())
-        marker = c.directory / 'terminal-ready.txt'
-        suite.keys('ctrl+grave', 'sleep:0.3', 'text:printf ready > ' + str(marker), 'Return')
-        wait_for(lambda: marker.exists() and marker.read_text() == 'ready', 'terminal beside preview')
+        if NATIVE_TOOLS:
+            marker = c.directory / 'terminal-ready.txt'
+            suite.keys('ctrl+grave', 'sleep:0.3', 'text:printf ready > ' + str(marker), 'Return')
+            wait_for(lambda: marker.exists() and marker.read_text() == 'ready', 'terminal beside preview')
         with suite.clipboard('sentinel'):
             suite.keys('click:1300,300,1', 'ctrl+a', 'ctrl+c')
             assert suite.read_clipboard() == 'Native\n\nPreview.\n\n', c.log.read_text()
         assert markdown.read_text() == '# Native\n\n**Preview**.\n'
         suite.keys('ctrl+1')
         c.quit()
-    check('wayland_markdown_tree_preview', markdown_tree_preview)
+    check('wayland_markdown_tree_preview' if NATIVE_TOOLS else 'wayland_markdown_preview', markdown_tree_preview)
 
 
 def main():

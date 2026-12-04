@@ -16,7 +16,7 @@
 #include <vector>
 
 #include "ui/editor_group.hpp"
-#include "ui/tree_view.hpp"
+#include "ui/splitter.hpp"
 #include "ui/widget.hpp"
 
 namespace b3ed::ui {

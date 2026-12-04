@@ -111,6 +111,7 @@ TEST_CASE("document search: replacement and cancel return while the old worker i
     search.cancel();
     CHECK_FALSE(search.take());
 }
+#if B3ED_WITH_TOOLS
 TEST_CASE("project search: replacement and cancel return while the old worker is held") {
     const Document doc("first latest", LineEnding::LF);
     Gate gate;
@@ -144,6 +145,7 @@ TEST_CASE("project search: replacement and cancel return while the old worker is
     CHECK(stats.hits == 1);
     CHECK(stats.files_searched == 1);
 }
+#endif
 
 TEST_CASE("document search: replacement plans retain full regex context and commit in one undo") {
     Document doc("foobar foobar", LineEnding::LF);

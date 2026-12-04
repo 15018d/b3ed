@@ -212,7 +212,11 @@ TEST_CASE("keymap: default bindings use only known context keys; overlay and sid
     json::Object file_menu;
     file_menu.set("id", "file");
     CHECK(k.shortcut_for("app.open_menu", file_menu, &chain) == "alt+f");
+#if B3ED_WITH_TOOLS
     CHECK(k.shortcut_for("app.open_folder", {}, &chain) == "ctrl+k ctrl+o");
+#else
+    CHECK_FALSE(k.shortcut_for("app.open_folder", {}, &chain));
+#endif
 
     const auto command_for = [&](std::string_view chord) {
         const auto m = k.feed(key(chord), &chain);
@@ -220,11 +224,13 @@ TEST_CASE("keymap: default bindings use only known context keys; overlay and sid
         return m.binding->command;
     };
     CHECK(command_for("down") == "editor.cursor_down");
+#if B3ED_WITH_TOOLS
     state.sidebar_focus = true;
     CHECK(command_for("down") == "sidebar.select_next");
     CHECK(command_for("enter") == "sidebar.open");
     CHECK(command_for("left") == "sidebar.collapse");
     state.sidebar_focus = false;
+#endif
     state.overlay = "command_palette";
     CHECK(command_for("down") == "overlay.select_next");
     CHECK(command_for("enter") == "overlay.accept");
@@ -285,6 +291,7 @@ TEST_CASE("indent: detection") {
     CHECK(leading_whitespace(t, 1) == TextRange{5, 5});
 }
 
+#if B3ED_WITH_TOOLS
 TEST_CASE("keymap: terminal controls reach the shell and editor bindings return with focus") {
     const commands::CommandRegistry reg = full_registry();
     bool terminal = true;
@@ -300,6 +307,7 @@ TEST_CASE("keymap: terminal controls reach the shell and editor bindings return 
     terminal = false;
     CHECK(keymap.feed(key("ctrl+c"), &state).binding->command == "editor.copy");
 }
+#endif
 
 TEST_CASE("keymap: settings dialog owns navigation, apply and close shortcuts") {
     const commands::CommandRegistry reg = full_registry();

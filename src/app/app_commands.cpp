@@ -2,6 +2,7 @@
 // Copyright (C) 2026 The b3ed Authors
 
 #include "app/editor_app.hpp"
+#include "ui/file_icon_painter.hpp"
 
 namespace b3ed::app {
 
@@ -22,16 +23,20 @@ void EditorApp::add_command_with_args(std::string_view name, bool requires_args,
 }
 
 void EditorApp::register_app_commands() {
+#if B3ED_WITH_TOOLS
     register_terminal_commands();
+#endif
     register_find_commands();
     register_file_commands();
     register_view_commands();
     register_preference_commands();
     register_overlay_commands();
+#if B3ED_WITH_TOOLS
     register_sidebar_commands();
     register_file_ops_commands();
     register_git_commands();
     register_lsp_commands();
+#endif
     register_completion_commands();
     // Все имена из списка должны получить обработчик (проверка при старте).
 #define B3ED_CHECK(id, n, t) \
@@ -52,17 +57,23 @@ void EditorApp::register_file_commands() {
     add_command("welcome.activate", [this] { group_->accept_start_action(); });
     add_command("app.new_file", [this] { new_file(); });
     add_command("app.open_file", [this] { show_file_dialog(ui::PathPickerMode::kOpenFile); });
+#if B3ED_WITH_TOOLS
     add_command("app.open_folder", [this] { show_file_dialog(ui::PathPickerMode::kOpenFolder); });
     add_command("app.close_folder", [this] { close_folder(); });
+#endif
     add_command("app.goto_file", [this] { open_goto_file(""); });
     add_command("app.goto_line", [this] { open_goto_file(":"); });
+#if B3ED_WITH_TOOLS
     add_command("app.goto_symbol", [this] { open_goto_symbol(); });
+#endif
     add_command("app.navigate_back", [this] { navigate_history(false); });
     add_command("app.navigate_forward", [this] { navigate_history(true); });
     add_command("app.cancel_navigation", [this] { cancel_navigation(); });
     add_command("app.compare_with_disk", [this] { compare_with_disk(active_buffer()); });
     add_command("app.revert_file", [this] { revert_file(); });
+#if B3ED_WITH_TOOLS
     add_command("app.set_syntax", [this] { open_set_syntax(); });
+#endif
     add_command("app.set_line_ending", [this] { open_set_line_ending(); });
     add_command("app.save", [this] { save(); });
     add_command("app.save_as", [this] { save_as(); });
@@ -96,18 +107,22 @@ void EditorApp::register_file_commands() {
 void EditorApp::register_view_commands() {
     add_command("app.command_palette",
                 [this] { quick_->is_open() && quick_->name() != "plugin_quick_pick" ? close_overlay() : open_command_palette(); });
+#if B3ED_WITH_TOOLS
     add_command("app.toggle_sidebar", [this] {
         const bool show = !layout_->sidebar_visible();
         if (!show && host_->focus() == &layout_->sidebar()) host_->set_focus(group_->active());
         layout_->set_sidebar_visible(show);
     });
     add_command("app.focus_sidebar", [this] { focus_sidebar(); });
+#endif
     add_command("app.cancel_tab_drag", [this] { cancel_tab_drag(); });
+#if B3ED_WITH_TOOLS
     add_command("app.refresh_folder", [this] {
         if (project_) project_->refresh();
         index_dirty_ = true;
     });
     add_command("app.reveal_in_sidebar", [this] { reveal_in_sidebar(); });
+#endif
     add_command("app.split_right", [this] { split_active(ui::SplitDirection::kRight); });
     add_command("app.split_down", [this] { split_active(ui::SplitDirection::kDown); });
     add_command_with_args("app.focus_group", true, [this](const json::Object& args) -> Status {
@@ -236,6 +251,7 @@ void EditorApp::register_preference_commands() {
         open_config_file(options_.settings_file,
                          "// b3ed settings: see Preferences > Settings — Default.\n{\n}\n");
     });
+#if B3ED_WITH_TOOLS
     add_command("app.open_project_settings", [this] {
         if (!project_) {
             set_status(
@@ -250,6 +266,7 @@ void EditorApp::register_preference_commands() {
             "// Project settings: override your settings.json for this folder,\n"
             "// including language sections like \"[cpp]\": { \"tab_size\": 2 }.\n{\n}\n");
     });
+#endif
     add_command("app.open_default_settings", [this] {
         open_text_view("Default Settings", settings_->schema().default_settings_text());
     });
@@ -320,7 +337,9 @@ void EditorApp::close_overlay(bool user_cancel) {
         focus_before_menu_ = nullptr;
     }
     if (quick_->is_open()) {
+#if B3ED_WITH_TOOLS
         symbol_picker_.reset();
+#endif
         quick_->close();
         host_->hide_overlay();
         host_->set_focus(focus_after_quick_ ? focus_after_quick_ : group_->active());

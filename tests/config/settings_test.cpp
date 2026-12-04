@@ -180,9 +180,18 @@ TEST_CASE("settings: clean installation keeps automatic language and Git feature
     for (const auto* key : {"syntax_highlighting", "git", "lsp", "auto_complete", "signature_help",
                             "auto_match_enabled", "indent_brackets", "smart_indent"}) {
         CAPTURE(key);
+#if B3ED_WITH_TOOLS
         CHECK_FALSE(settings.get_bool(key));
         REQUIRE(settings.set(Layer::kUser, key, true));
         CHECK(settings.get_bool(key));
+#else
+        if (std::string_view(key) == "auto_complete") {
+            REQUIRE(settings.set(Layer::kUser, key, true));
+        } else {
+            CHECK_FALSE(builtin_schema().find(key));
+            CHECK_FALSE(settings.set(Layer::kUser, key, true));
+        }
+#endif
     }
     CHECK(settings.get_bool("auto_indent"));
     CHECK(settings.get_bool("hot_exit"));
@@ -315,6 +324,7 @@ TEST_CASE("settings: discovered languages revalidate stored sections without los
     CHECK_FALSE(has_diag(settings, "unknown language"));
 }
 
+#if B3ED_WITH_TOOLS
 TEST_CASE("settings: terminal programs are user-only and scrollback is bounded") {
     Settings settings(builtin_schema());
     REQUIRE(settings.set_layer_text(Layer::kProject, R"({"terminal_shell":["evil"]})", "project"));
@@ -325,6 +335,7 @@ TEST_CASE("settings: terminal programs are user-only and scrollback is bounded")
     CHECK(settings.get_int("terminal_scrollback") == 200);
     CHECK_FALSE(settings.set(Layer::kUser, "terminal_scrollback", 10001));
 }
+#endif
 TEST_CASE("settings: Lua activation and disabled plugins are user-only") {
     Settings settings(builtin_schema());
     REQUIRE(settings.set_layer_text(Layer::kUser, R"({"plugins":false,"disabled_plugins":["demo"]})", "user"));
@@ -362,10 +373,12 @@ TEST_CASE("settings: user preferences stay independent of project, language and 
     CHECK(settings.get_int("tab_size") == 8);
     CHECK(settings.get_int("tab_size", "cpp") == 3);
     CHECK(settings.user_value("font_size").as_number() == 15.0);
+#if B3ED_WITH_TOOLS
     CHECK_FALSE(settings.get_bool("lsp"));
     CHECK_FALSE(settings.get_bool("git_blame_status_bar"));
     REQUIRE(settings.set(Layer::kUser, "lsp", true));
     CHECK(settings.get_bool("lsp"));
+#endif
 }
 
 TEST_CASE("settings: icon theme overrides remain user-only") {

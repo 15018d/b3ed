@@ -38,6 +38,7 @@ int run_gui(const GuiOptions& options) {
     if (opts.text_contrast) cli("text_contrast", *opts.text_contrast);
     trace.mark("settings");
 
+#if B3ED_WITH_TOOLS
     // Запросы подсветки для файлов из командной строки компилируются в фоне, пока
     // создаются окно и GL-контекст (десятки миллисекунд каждое — параллельно, а не подряд).
     std::vector<std::string_view> warm_languages;
@@ -57,6 +58,7 @@ int run_gui(const GuiOptions& options) {
         });
     }
 
+#endif
     auto platform = platform::Platform::init();
     if (!platform) {
         B3ED_ERROR("{}", platform.error().message);

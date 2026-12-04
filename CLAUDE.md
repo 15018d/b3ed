@@ -8,8 +8,9 @@
 Расширяемый текстовый редактор C++20 для Linux (X11 и Wayland) и Windows 10 1809+, GPL-3.0-or-later.
 Сборка Windows — MinGW-w64 UCRT64 из MSYS2, инструкции и границы проверки —
 [WINDOWS.md](docs/WINDOWS.md).
-SDL3/OpenGL, FreeType/HarfBuzz, отдельные Lua-хосты. Текущая сборка также содержит
-tree-sitter и другие специализированные подсистемы, которые предстоит вынести.
+SDL3/OpenGL, FreeType/HarfBuzz, отдельные Lua-хосты. Стандартная сборка исключает tree-sitter, LSP, Git, терминал и проектные службы.
+Их прежняя реализация сохраняется для разработки с `B3ED_WITH_TOOLS=ON`
+(`cmake --preset tools-debug`); перенос в устанавливаемые плагины ещё предстоит.
 Принятое направление — [CONCEPT.md](docs/CONCEPT.md): из коробки удобный редактор
 обычного текста; подсветка, предпросмотр, дерево проекта, LSP, Git и терминал —
 отдельные явно устанавливаемые плагины. Концепция задаёт целевые границы базы;
@@ -121,8 +122,8 @@ Ninja по умолчанию использует все ядра; ограни
 | Команда приложения | X-макрос в `src/ui/app_commands.hpp` + обработчик в `EditorApp::register_*_commands` (`src/app/app_commands.cpp` и файлы подсистем); при старте проверяется, что у каждого имени есть обработчик |
 | Команда редактора | X-макрос в `src/ui/editor_commands.hpp` + `EditorController::execute` |
 | Настройка | схема в `src/config/builtin_settings.cpp` (ключ, умолчание, описание, ограничения; `per_language` — если относится к виду файла) + применение в `EditorApp::apply_settings`; параметры контроллера вида — `ui::EditorSettings` (ключ в `kKeys` и точечное применение в `apply`) |
-| Клавиша | `src/ui/default_keybindings.json` (позже — главнее; `"context"` — условия) |
-| Пункт меню | `src/ui/default_menu.json` (`"checkbox"` — те же условия, что `"context"`) |
+| Клавиша | `src/ui/default_keybindings.json`; для `tools-debug` — `development_default_keybindings.json` в том же каталоге (позже — главнее; `"context"` — условия) |
+| Пункт меню | `src/ui/default_menu.json`; для `tools-debug` — `development_default_menu.json` в том же каталоге (`"checkbox"` — те же условия, что `"context"`) |
 | Ключ контекста состояния окна | `kAppStateKeys` в `src/ui/app_commands.hpp` + `state_context_.add` в `EditorApp::register_contexts` |
 | Язык подсветки | описание в `resources/packages/*/package.json`; нативная грамматика — `b3ed_grammar(...)` с SHA-256, запросы — `src/syntax/CMakeLists.txt`, связи встроенных ресурсов — `src/syntax/builtin_resources.cpp`; общий формат и ограничения — `docs/LANGUAGE_PACKAGES.md` |
 | Lua-расширение | `<user-config>/plugins/<id>/plugin.json` + локальные `.lua`; API/границы — `docs/PLUGINS.md`, пример — `examples/plugins/text_tools`; изменения API — `src/plugins/`, UI-адаптер — `app_plugins.cpp` |

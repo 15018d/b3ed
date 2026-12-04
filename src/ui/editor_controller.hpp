@@ -27,9 +27,11 @@
 #include "core/document.hpp"
 #include "core/text_decoration.hpp"
 #include "core/indent.hpp"
+#if B3ED_WITH_TOOLS
 #include "core/syntax_indent.hpp"
 #include "core/xml_edit.hpp"
 #include "core/comment_style.hpp"
+#endif
 #include "core/snippet_session.hpp"
 #include "core/selection.hpp"
 #include "core/signal.hpp"
@@ -78,6 +80,7 @@ struct EditorOptions {
     WhitespaceMode draw_white_space = WhitespaceMode::None;
     // Встроенные поля ввода используют буквальный ввод; виды документов включают
     // эти опции из пользовательских/языковых настроек.
+#if B3ED_WITH_TOOLS
     bool auto_match_enabled = false;
     bool indent_brackets = false;
     bool smart_indent = true;
@@ -86,6 +89,7 @@ struct EditorOptions {
     std::string line_comment = {};  // маркер из данных языка, независимо от подсветки
     // NOLINTNEXTLINE(readability-redundant-member-init): агрегаты в GCC
     BlockComment block_comment = {};
+#endif
     friend bool operator==(const EditorOptions&, const EditorOptions&) = default;
 };
 
@@ -264,8 +268,10 @@ private:
     TextMeasurer* measurer_;
     Clipboard* clipboard_;
     EditorOptions options_;
+#if B3ED_WITH_TOOLS
     SyntaxIndent syntax_indent_;
     XmlEdit xml_edit_;
+#endif
     SnippetSession snippet_;
     std::function<SnippetVariables()> snippet_variables_;
     WrapMap wrap_;

@@ -4,6 +4,7 @@ add_executable(b3ed_tests
   commands/registry_test.cpp
   config/settings_file_test.cpp
   config/settings_test.cpp
+  core/completion_test.cpp
   core/document_test.cpp
   core/load_cancellation_test.cpp
   core/auto_pairs_test.cpp
@@ -81,8 +82,19 @@ add_executable(b3ed_tests
   workspace/git_test.cpp
   workspace/navigation_history_test.cpp
 )
-target_link_libraries(b3ed_tests PRIVATE b3ed_terminal b3ed_core b3ed_commands b3ed_platform b3ed_workspace b3ed_config b3ed_syntax b3ed_lsp b3ed_plugins b3ed_plugin_languages doctest::doctest)
-target_link_libraries(b3ed_tests PRIVATE tree_sitter)
+if(NOT B3ED_WITH_TOOLS)
+  get_target_property(_b3ed_base_test_sources b3ed_tests SOURCES)
+  list(FILTER _b3ed_base_test_sources EXCLUDE REGEX "^(lsp|syntax|terminal|packages)/")
+  list(REMOVE_ITEM _b3ed_base_test_sources
+    core/syntax_indent_test.cpp core/xml_edit_test.cpp plugins/languages_test.cpp
+    workspace/file_index_test.cpp workspace/ignore_files_test.cpp
+    workspace/project_search_test.cpp workspace/project_tree_test.cpp workspace/git_test.cpp)
+  set_property(TARGET b3ed_tests PROPERTY SOURCES "${_b3ed_base_test_sources}")
+endif()
+target_link_libraries(b3ed_tests PRIVATE b3ed_core b3ed_commands b3ed_platform b3ed_workspace b3ed_config b3ed_plugins doctest::doctest)
+if(B3ED_WITH_TOOLS)
+  target_link_libraries(b3ed_tests PRIVATE b3ed_terminal b3ed_syntax b3ed_lsp b3ed_plugin_languages tree_sitter)
+endif()
 b3ed_set_warnings(b3ed_tests)
 b3ed_link_sanitizer_support(b3ed_tests)
 add_test(NAME b3ed_tests COMMAND b3ed_tests)

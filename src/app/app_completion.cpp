@@ -17,10 +17,11 @@ namespace {
 // Начало слова, которое заканчивается в pos.
 std::size_t word_start(const TextSnapshot& text, std::size_t pos) {
     const std::size_t line_start = text.line_start(text.line_of_offset(pos));
-    while (pos > line_start && lsp::is_word_byte(text.at(pos - 1))) --pos;
+    while (pos > line_start && completion::is_word_byte(text.at(pos - 1))) --pos;
     return pos;
 }
 
+#if B3ED_WITH_TOOLS
 // Символы-триггеры сервера (completionProvider / signatureHelpProvider).
 std::vector<std::string> triggers(const lsp::Client& c, std::string_view provider,
                                   std::string_view field) {
@@ -44,6 +45,7 @@ std::string matched_trigger(const TextSnapshot& text, std::size_t caret,
     return best;
 }
 
+#endif
 }  // namespace
 
 bool EditorApp::completion_visible() const {
@@ -54,21 +56,27 @@ bool EditorApp::signature_visible() const {
 }
 
 void EditorApp::completion_close() {
+#if B3ED_WITH_TOOLS
     completion_request_.cancel();
+#endif
     completion_.reset();
     ++completion_generation_;
     if (completion_visible()) host_->remove_popup(*completion_popup_);
 }
 
 void EditorApp::signature_close() {
+#if B3ED_WITH_TOOLS
     signature_request_.cancel();
+#endif
     signature_open_ = false;
     ++signature_generation_;
     if (signature_visible()) host_->remove_popup(*signature_popup_);
 }
 
 void EditorApp::close_popups() {
+#if B3ED_WITH_TOOLS
     close_hover();
+#endif
     completion_close();
     signature_close();
 }
@@ -79,6 +87,7 @@ void EditorApp::completion_request(bool explicit_invoke, std::string_view trigge
         if (!explicit_invoke) return;
         editor->execute(ui::EditorCommand::SnippetCancel);
     }
+#if B3ED_WITH_TOOLS
     const auto t = lsp_target();  // и отправить серверу текущий текст
     if (!t || !t->server->client->has_capability("completionProvider")) {
         request_plugin_completions(explicit_invoke, trigger);
@@ -127,11 +136,14 @@ void EditorApp::completion_request(bool explicit_invoke, std::string_view trigge
                            completion_request(false, {});
                            return;
                        }
-                       lsp::rebase_completion(completion_->list, completion_->pending_changes);
+                       completion::rebase_completion(completion_->list, completion_->pending_changes);
                        completion_->pending_changes.clear();
                        completion_->waiting = false;
                        completion_show();
                    });
+#else
+    request_plugin_completions(explicit_invoke, trigger);
+#endif
 }
 
 void EditorApp::completion_show() {
@@ -146,7 +158,7 @@ void EditorApp::completion_show() {
     const TextSnapshot& text = b->document().text();
     const std::size_t caret = c.view->controller().selections().primary().head;
     c.prefix = text.substr(c.word_start, caret - c.word_start);
-    c.ranked = lsp::rank_completion(c.list.items, c.prefix);
+    c.ranked = completion::rank_completion(c.list.items, c.prefix);
     // Единственный вариант совпал с набранным полностью — показывать нечего.
     if (c.ranked.empty() ||
         (c.ranked.size() == 1 && c.list.items[c.ranked.front().index].insert == c.prefix)) {
@@ -157,8 +169,8 @@ void EditorApp::completion_show() {
     }
     std::vector<ui::CompletionRow> rows;
     rows.reserve(c.ranked.size());
-    for (const lsp::RankedItem& r : c.ranked) {
-        const lsp::CompletionItem& it = c.list.items[r.index];
+    for (const completion::RankedItem& r : c.ranked) {
+        const completion::CompletionItem& it = c.list.items[r.index];
         rows.push_back({.kind = it.kind, .label = it.label, .detail = it.detail, .match = r.match});
     }
     if (!completion_popup_) {
@@ -187,7 +199,7 @@ void EditorApp::completion_accept(std::size_t row) {
     if (c.from_plugin && (host_->focus() != c.view || b->document().version() != c.version ||
         c.view->controller().selections().size() != 1 || !c.view->controller().selections().primary().empty() ||
         c.view->controller().selections().primary().head != c.caret)) return;
-    const lsp::CompletionItem& item = c.list.items[c.ranked[row].index];
+    const completion::CompletionItem& item = c.list.items[c.ranked[row].index];
     ui::EditorController& ctl = c.view->controller();
     const std::size_t caret = ctl.selections().primary().head;
     const std::size_t start = std::min(item.edit_start.value_or(c.word_start), caret);
@@ -203,10 +215,10 @@ void EditorApp::completion_accept(std::size_t row) {
     const auto& inserted = expanded ? expanded->text : item.insert;
 
     // Правки по возрастанию, без пересечений с основной (иначе — только основная).
-    std::vector<lsp::CompletionItem::Edit> extra;
+    std::vector<completion::CompletionItem::Edit> extra;
     for (const auto& e : item.additional)
         if (e.end <= start || e.start >= end) extra.push_back(e);
-    std::ranges::sort(extra, {}, &lsp::CompletionItem::Edit::start);
+    std::ranges::sort(extra, {}, &completion::CompletionItem::Edit::start);
     std::vector<TextEdit> edits;
     std::size_t shift = 0;  // сдвиг начала основной правки вставками перед ней
     bool main_added = false;
@@ -238,9 +250,12 @@ void EditorApp::completion_accept(std::size_t row) {
         ctl.begin_snippet(std::move(placements));
     }
     ctl.reveal_primary();
+#if B3ED_WITH_TOOLS
     // Вставили вызов — подсказка параметров.
     if (item.insert.find('(') != std::string::npos && settings_->get_bool("signature_help"))
         signature_request();
+#endif
+
 }
 
 void EditorApp::completion_changed(std::uint64_t buffer, const DocumentChange& change) {
@@ -261,7 +276,7 @@ void EditorApp::completion_changed(std::uint64_t buffer, const DocumentChange& c
         completion_->pending_changes.insert(completion_->pending_changes.end(),
                                             change.changes.begin(), change.changes.end());
     } else {
-        lsp::rebase_completion(completion_->list, change.changes);
+        completion::rebase_completion(completion_->list, change.changes);
     }
 }
 
@@ -303,6 +318,7 @@ void EditorApp::completion_after_events() {
     }
     if (typed.empty() || typed.size() > 4) return;  // вставка из буфера — не повод
     const Buffer* b = active_buffer();
+#if B3ED_WITH_TOOLS
     const auto doc = b ? lsp_docs_.find(b->id()) : lsp_docs_.end();
     ui::EditorWidget* view = group_->active();
     if (!b || !view || host_->focus() != view) return;
@@ -325,12 +341,18 @@ void EditorApp::completion_after_events() {
     if (!trigger.empty()) {
         completion_close();
         completion_request(false, trigger);
-    } else if (!completion_ && lsp::is_word_byte(typed.back())) {
+    } else if (!completion_ && completion::is_word_byte(typed.back())) {
         completion_request(false, {});
     }
+#else
+    if (b && group_->active() && host_->focus() == group_->active() && settings_->get_bool("auto_complete"))
+        request_plugin_completions(false, typed);
+#endif
+
 }
 
 void EditorApp::signature_request() {
+#if B3ED_WITH_TOOLS
     const Buffer* b = active_buffer();
     const auto it = b ? lsp_docs_.find(b->id()) : lsp_docs_.end();
     if (it == lsp_docs_.end() ||
@@ -377,6 +399,8 @@ void EditorApp::signature_request() {
             signature_popup_->place(view->caret_rect(), host_->root().bounds(), true);
             host_->add_popup(*signature_popup_);
         });
+#endif
+
 }
 
 void EditorApp::register_completion_commands() {
@@ -401,8 +425,11 @@ void EditorApp::register_completion_commands() {
             completion_accept(completion_popup_->selected());
     });
     add_command("completion.close", [this] { completion_close(); });
+#if B3ED_WITH_TOOLS
     add_command("signature.show", [this] { signature_request(); });
     add_command("signature.close", [this] { signature_close(); });
+#endif
+
 }
 
 }  // namespace b3ed::app

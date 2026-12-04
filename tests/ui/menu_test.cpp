@@ -108,16 +108,20 @@ TEST_CASE("menu: compact bar hides optional sections without removing commands o
     std::vector<std::string> ids;
     for (const auto i : visible) ids.push_back(menus[i].id);
     CHECK(ids == std::vector<std::string>{"file", "edit", "find", "view", "preferences", "help"});
+#if B3ED_WITH_TOOLS
     REQUIRE(settings.set(config::Layer::kUser, "menu_git", true));
     REQUIRE(settings.set(config::Layer::kUser, "menu_project", true));
+#endif
     REQUIRE(settings.set(config::Layer::kUser, "menu_layout", true));
     REQUIRE(load_menu_json(R"([{"id":"custom","caption":"Custom","children":[{"command":"editor.undo"}]}])",
                            "user", &reg, nullptr, menus, diags));
     visible = menu_bar_indices(menus, settings);
     ids.clear();
     for (const auto i : visible) ids.push_back(menus[i].id);
+#if B3ED_WITH_TOOLS
     CHECK(std::ranges::find(ids, "git") != ids.end());
     CHECK(std::ranges::find(ids, "project") != ids.end());
+#endif
     CHECK(std::ranges::find(ids, "layout") != ids.end());
     CHECK(ids.back() == "custom");
     const auto selection = std::ranges::find(menus, "selection", &MenuItem::id);
@@ -151,10 +155,14 @@ TEST_CASE("menu: default visible menus cover text editing without project or lan
                                 "editor.toggle_line_comment"}) {
         CAPTURE(command);
         CHECK(std::ranges::find(commands, command) == commands.end());
+#if B3ED_WITH_TOOLS
         CHECK(reg.find(command));
         CHECK(std::ranges::any_of(menus, [&](const auto& menu) {
             return std::ranges::any_of(menu.children, [&](const auto& item) { return item.command == command; });
         }));
+#else
+        CHECK_FALSE(reg.find(command));
+#endif
     }
     for (const auto& command : commands) {
         CHECK_FALSE(command.starts_with("lsp."));

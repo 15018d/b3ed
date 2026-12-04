@@ -132,7 +132,15 @@ TEST_CASE("plugin features: all shipped examples declare supported requirements"
     for (const auto& entry : std::filesystem::directory_iterator(examples)) {
         if (!entry.is_directory()) continue;
         const auto text = read_resource(entry.path(), "plugin.json"); REQUIRE(text);
-        const auto manifest = parse_manifest(*text); REQUIRE_MESSAGE(manifest, fs::to_utf8(entry.path()));
+        const auto manifest = parse_manifest(*text);
+#if !B3ED_WITH_TOOLS
+        if (entry.path().filename() == "b3script") {
+            REQUIRE_FALSE(manifest);
+            CHECK(manifest.error().message.find("native tools") != std::string::npos);
+            continue;
+        }
+#endif
+        REQUIRE_MESSAGE(manifest, fs::to_utf8(entry.path()));
         CHECK_FALSE(manifest->requires_features.empty()); CHECK(check_required_features(manifest->requires_features));
     }
 }

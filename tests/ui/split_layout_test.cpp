@@ -12,7 +12,9 @@
 
 #include "render/text/font_set.hpp"
 #include "ui/tab_bar.hpp"
+#if B3ED_WITH_TOOLS
 #include "ui/tree_view.hpp"
+#endif
 
 using namespace b3ed;
 using namespace b3ed::ui;
@@ -301,6 +303,7 @@ TEST_CASE("tab bar: cancelling the host clears the gesture without a drop") {
     CHECK(drops == 0);
 }
 
+#if B3ED_WITH_TOOLS
 TEST_CASE("tree view: cancelling a press or drag never activates or moves a file") {
     auto fonts = system_fonts();
     REQUIRE(fonts);
@@ -334,6 +337,8 @@ TEST_CASE("tree view: cancelling a press or drag never activates or moves a file
                                    .down = false}));
     CHECK(actions == 0);
 }
+
+#endif
 
 TEST_CASE("splitters: cursor matches the resize direction in nested groups") {
     auto fonts = system_fonts();

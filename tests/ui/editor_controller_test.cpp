@@ -230,6 +230,7 @@ TEST_CASE("controller: multiline indentation touches shared lines once and exclu
     CHECK(f.ed->selections() == before);
 }
 
+#if B3ED_WITH_TOOLS
 TEST_CASE("controller brackets: generated closers skip without editing, including after redo") {
     for (const auto pair : {"()", "[]", "{}"}) {
         Fixture f("", {.auto_match_enabled = true});
@@ -454,6 +455,7 @@ TEST_CASE("controller syntax indent: strings and comments suppress structural pa
         auto expected = source; expected.insert(source.find('{') + 1, "\n"); CHECK(f.text() == expected);
     }
 }
+#endif
 
 TEST_CASE("controller: delete and duplicate lines") {
     Fixture f("a\nb\nc");
@@ -863,6 +865,7 @@ TEST_CASE("controller: the tab is drawn with the view's indent width") {
     CHECK(f.ed->primary_caret_rect().x == doctest::Approx(80));
 }
 
+#if B3ED_WITH_TOOLS
 TEST_CASE("controller comments: marker follows indentation, Unicode cursors and atomic undo") {
     Fixture f("  привет\n", {.line_comment = "//"}); f.caret(4);
     const auto original = f.ed->selections();
@@ -937,6 +940,7 @@ TEST_CASE("controller comments: other splits follow edits and undo in the same d
     REQUIRE(f.ed->execute(C::ToggleLineComment)); CHECK(other.selections().primary().head == 5);
     REQUIRE(f.ed->execute(C::Undo)); CHECK(other.selections().primary().head == 2); CHECK(f.head() == 1);
 }
+#endif
 
 TEST_CASE("controller graphemes: horizontal movement, Shift selection and deletion share boundaries") {
     Fixture f("Aé👩🏽‍💻🇷🇺Z");
@@ -1226,6 +1230,7 @@ TEST_CASE("snippets: a no-op backspace preserves empty nested fields") {
     CHECK(f.text() == "child!");
 }
 
+#if B3ED_WITH_TOOLS
 TEST_CASE("controller: Markdown lists continue, terminate and undo atomically") {
     const EditorOptions options{.indent = {.width = 2}, .indent_syntax = IndentSyntax::Markdown};
     for (const auto& [before, expected] : std::vector<std::pair<std::string, std::string>>{
@@ -1348,6 +1353,7 @@ TEST_CASE("controller: XML invalid comment selections never partially apply") {
     Fixture mixed("<ok/>\na--b", options); mixed.carets({0, 6}); mixed.ed->execute(C::ToggleLineComment);
     CHECK(mixed.text() == "<ok/>\na--b"); CHECK_FALSE(mixed.doc->can_undo());
 }
+#endif
 
 TEST_CASE("controller: Home and End follow wrapped rows") {
     Fixture f("abcdefghijklmnopqrstuvwx\n  tail\n\n", {.word_wrap = true});

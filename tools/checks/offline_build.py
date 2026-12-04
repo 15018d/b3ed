@@ -13,6 +13,7 @@ import subprocess
 import sys
 
 from installation import prepare_install, smoke_install
+from minimal_build import check as check_minimal
 
 
 def run(command, **options):
@@ -100,6 +101,7 @@ def main():
          "-DB3ED_BUILD_GUI=" + ("OFF" if args.headless else "ON")], env=environment, cwd=work)
     run([launcher, "cmake", "--build", build, "-j", args.jobs], env=environment, cwd=work)
     print("ok   offline_clean_configure_and_build", flush=True)
+    check_minimal(build)
     # Тестам HTTP нужны локальные серверы; запрет относится к конфигурации, сборке и установке.
     run(["ctest", "--test-dir", build, "--output-on-failure"], env=environment, cwd=work)
     installed = prepare_install(build, work / "installation", launcher=(launcher,), environment=environment)

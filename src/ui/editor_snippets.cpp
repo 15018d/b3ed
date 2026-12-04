@@ -28,7 +28,9 @@ Result<ExpandedSnippet> EditorController::prepare_snippet(std::string_view sourc
     variables["TM_LINE_NUMBER"] = std::to_string(line + 1);
     variables["CURSOR_INDEX"] = std::to_string(cursor_index);
     variables["CURSOR_NUMBER"] = std::to_string(cursor_index + 1);
+#if B3ED_WITH_TOOLS
     variables["LINE_COMMENT"] = options_.line_comment;
+#endif
     // Clipboard читается только если переменная действительно запрошена.
     if (source.find("CLIPBOARD") != std::string_view::npos)
         variables["CLIPBOARD"] = clipboard_->text();

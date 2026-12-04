@@ -19,7 +19,9 @@ void EditorApp::reload_themes() {
 void EditorApp::apply_color_theme(const ui::EditorTheme& colors) {
     theme_ = colors;
     for (auto* view : all_views()) view->view().set_theme(theme_);
+#if B3ED_WITH_TOOLS
     if (terminal_session_) terminal_session_->set_palette(theme_.terminal);
+#endif
     force_redraw_ = true;
 }
 

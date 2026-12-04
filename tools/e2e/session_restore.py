@@ -23,6 +23,8 @@ if not os.environ.get("B3ED_E2E_IN_XVFB"):
 os.environ.pop("WAYLAND_DISPLAY", None)
 os.environ["SDL_VIDEO_DRIVER"] = "x11"
 binary = Path(sys.argv[1] if len(sys.argv) > 1 else "build/debug/src/app/b3ed").resolve()
+native_tools = '"syntax_highlighting"' in subprocess.check_output(
+    [str(binary), "--print-default-settings"], text=True)
 
 
 def keys(*steps):
@@ -264,4 +266,5 @@ def switch_folder(root, source, canonical, original, release, restored, editor):
              for b in snapshot["buffers"] if "unsaved" in b]
     assert "restored" in texts and "draft" in texts
 
-run_case("session_async_folder_switch_waits_for_recovery", switch_folder)
+if native_tools:
+    run_case("session_async_folder_switch_waits_for_recovery", switch_folder)

@@ -14,9 +14,9 @@ import subprocess
 import sys
 import tempfile
 
-COMMON_LICENSES = {"LICENSE", "THIRD-PARTY-NOTICES.txt", "PCRE2.txt", "tree-sitter.txt",
-                   "tree-sitter-unicode.txt", "libvterm.txt", "Lua.txt", "curl.txt", "Unicode.txt"}
-COMMON_LICENSES.update(f"tree-sitter-{name}.txt" for name in
+COMMON_LICENSES = {"LICENSE", "THIRD-PARTY-NOTICES.txt", "PCRE2.txt", "Lua.txt", "curl.txt", "Unicode.txt"}
+TOOL_LICENSES = {"tree-sitter.txt", "tree-sitter-unicode.txt", "libvterm.txt"}
+TOOL_LICENSES.update(f"tree-sitter-{name}.txt" for name in
                        ("c", "cpp", "python", "json", "bash", "go", "make", "java", "markdown", "xml"))
 GUI_LICENSES = {"SDL3.txt", "SDL3-CREDITS.md", "SDL3-yuv2rgb.txt", "FreeType.txt", "FreeType-FTL.txt",
                 "FreeType-BDF.txt", "FreeType-PCF.txt", "HarfBuzz.txt", "HarfBuzz-Microsoft.txt", "Font-Awesome.txt",
@@ -99,7 +99,8 @@ def prepare_install(build, work, launcher=(), environment=None):
     # GNUInstallDirs допускает пустой кеш DATADIR: итог тогда равен DATAROOTDIR.
     data_dir = cache.get("CMAKE_INSTALL_DATADIR") or cache.get("CMAKE_INSTALL_DATAROOTDIR") or "share"
     bin_dir = cache.get("CMAKE_INSTALL_BINDIR") or "bin"
-    licenses = COMMON_LICENSES | (GUI_LICENSES if gui else set())
+    tools = cache.get("B3ED_WITH_TOOLS", "OFF").upper() in ("ON", "YES", "TRUE", "1")
+    licenses = COMMON_LICENSES | (GUI_LICENSES if gui else set()) | (TOOL_LICENSES if tools else set())
     for component in (None, "Runtime", "DesktopIntegration") if gui else (None, "Runtime"):
         stage = work / (component or "full")
         stage.mkdir()
@@ -201,7 +202,7 @@ def smoke_install(installation):
     if installation.gui:
         settings = Path(environment["XDG_CONFIG_HOME"]) / "b3ed"
         settings.mkdir(parents=True)
-        (settings / "settings.json").write_text(json.dumps({"hot_exit": False, "lsp": False, "git": False,
+        (settings / "settings.json").write_text(json.dumps({"hot_exit": False,
             "caret_blink": False, "font_face": "DejaVu Sans Mono"}))
         document = work / "installed.md"
         document.write_text("# Installed editor\n\n**Markdown** and `code`.\n")

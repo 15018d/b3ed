@@ -42,6 +42,7 @@ if(B3ED_BUILD_TESTS)
   add_library(doctest::doctest ALIAS doctest_headers)
 endif()
 
+if(B3ED_WITH_TOOLS)
 # ---------------------------------------------------------------- libvterm (MIT)
 # Парсер и экран VT. Релиз не имеет CMake;
 # генерируемые таблицы уже включены в официальный архив, Perl для сборки не нужен.
@@ -60,3 +61,5 @@ target_include_directories(b3ed_vterm PRIVATE ${vterm_SOURCE_DIR}/src)
 set_target_properties(b3ed_vterm PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
 
 b3ed_apply_sanitizers(b3ed_vterm)
+
+endif()

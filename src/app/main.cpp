@@ -115,7 +115,15 @@ int b3ed_main(int argc, char** argv) {
         } else if (a == "--exec" && has_value) {
             options.exec.emplace_back(args[++i]);
         } else if (!a.starts_with("--")) {
-            options.files.push_back(b3ed::fs::from_utf8(a));
+            const auto path = b3ed::fs::from_utf8(a);
+#if !B3ED_WITH_TOOLS
+            std::error_code ec;
+            if (std::filesystem::is_directory(path, ec)) {
+                std::fputs("b3ed: expected a text file, got a directory\n", stderr);
+                return 2;
+            }
+#endif
+            options.files.push_back(path);
         } else {
             std::fputs("b3ed: unknown option\n", stderr);
             print(stderr, kUsage);

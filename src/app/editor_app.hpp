@@ -25,6 +25,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include "core/completion.hpp"
 #include "app/find_session.hpp"
 #include "app/gui_app.hpp"
 #include "app/main_layout.hpp"
@@ -36,17 +37,21 @@
 #include "core/indent.hpp"
 #include "core/log.hpp"
 #include "core/utf8.hpp"
+#if B3ED_WITH_TOOLS
 #include "lsp/client.hpp"
 #include "lsp/completion.hpp"
 #include "lsp/locations.hpp"
 #include "lsp/servers.hpp"
 #include "lsp/workspace_edit.hpp"
+#endif
 #include "platform/file_watcher.hpp"
 #include "platform/fs.hpp"
 #include "platform/window/window.hpp"
 #include "plugins/completions.hpp"
 #include "plugins/decorations.hpp"
+#if B3ED_WITH_TOOLS
 #include "plugins/language_service.hpp"
+#endif
 #include "plugins/panels.hpp"
 #include "plugins/quick_pick.hpp"
 #include "plugins/service.hpp"
@@ -56,7 +61,9 @@
 #include "render/text/font.hpp"
 #include "render/text/font_set.hpp"
 #include "render/text/glyph_cache.hpp"
+#if B3ED_WITH_TOOLS
 #include "syntax/highlighter.hpp"
+#endif
 #include "ui/app_commands.hpp"
 #include "ui/completion_popup.hpp"
 #include "ui/contexts.hpp"
@@ -71,15 +78,21 @@
 #include "ui/quick_panel.hpp"
 #include "ui/settings_dialog.hpp"
 #include "ui/widget.hpp"
+#if B3ED_WITH_TOOLS
 #include "workspace/file_index.hpp"
+#endif
 #include "workspace/file_loader.hpp"
 #include "workspace/file_ops.hpp"
 #include "workspace/file_reader.hpp"
 #include "workspace/file_saver.hpp"
+#if B3ED_WITH_TOOLS
 #include "workspace/git.hpp"
+#endif
 #include "workspace/navigation_history.hpp"
+#if B3ED_WITH_TOOLS
 #include "workspace/project_search.hpp"
 #include "workspace/project_tree.hpp"
+#endif
 #include "workspace/session.hpp"
 #include "workspace/session_restorer.hpp"
 #include "workspace/workspace.hpp"
@@ -101,7 +114,9 @@ inline FileFilter file_filter_from_settings(const config::Settings& s) {
     return FileFilter{
         .folder_exclude = s.get_strings("folder_exclude_patterns"),
         .file_exclude = s.get_strings("file_exclude_patterns"),
+#if B3ED_WITH_TOOLS
         .respect_gitignore = s.get_bool("respect_gitignore"),
+#endif
     };
 }
 
@@ -224,6 +239,7 @@ private:
     std::optional<std::filesystem::path> project_settings_file() const;
     void set_project(const std::filesystem::path& path);
     void clear_project();
+#if B3ED_WITH_TOOLS
     ProjectTree::Node* sidebar_node(std::size_t row) const;
     void update_sidebar();
     void sidebar_toggle(std::size_t row);
@@ -231,6 +247,7 @@ private:
     void focus_sidebar();
     void reveal_in_sidebar();
 
+#endif
     // ================================================================ события
     void handle(const platform::Event& ev);
     void on_window_focus(bool gained);
@@ -294,7 +311,10 @@ private:
     void terminal_open();
     void terminal_hide();
     void terminal_close();
+#if B3ED_WITH_TOOLS
     void terminal_poll();
+
+#endif
     void register_file_commands();
     void register_view_commands();
     void register_preference_commands();
@@ -329,8 +349,10 @@ private:
     void drop_tree_row(std::size_t row, std::size_t dir_row);
     void register_file_ops_commands();
     void register_sidebar_commands();
+#if B3ED_WITH_TOOLS
     void sidebar_expand(ui::TreeView& t);
     void sidebar_collapse(ui::TreeView& t);
+#endif
 
     // ================================================================ оверлеи
     bool overlay_open() const;
@@ -347,19 +369,25 @@ private:
 
     static constexpr std::size_t kMaxHighlightSize = std::size_t{32}
                                                      << 20;  // больше — без подсветки
+#if B3ED_WITH_TOOLS
     std::optional<std::string_view> language_for(const Buffer& b) const;
     std::string language_id(const Buffer& b) const;
     const syntax::LanguageSpec* language_spec(const Buffer& b) const;
     std::optional<std::string_view> detect_language(const Buffer& b) const;
     void attach_syntax(Buffer& b);
     void open_set_syntax();
+#else
+    static std::string language_id(const Buffer& /*buffer*/) { return std::string("plain"); }
+#endif
     void open_set_line_ending();
     void reload_interface_font();
+#if B3ED_WITH_TOOLS
     syntax::SyntaxService& syntax_service();
     const syntax::Languages& syntax_languages() const;
     std::shared_ptr<const syntax::Language> compiled_language(std::string_view id) const;
     void poll_language_catalog();
 
+#endif
     // ================================================================ поиск в файле
 
     // Куда ведёт строка вкладки результатов Find in Files.
@@ -412,10 +440,19 @@ private:
     static constexpr std::size_t kMaxGotoItems = 500;
     static std::pair<std::string_view, std::optional<std::size_t>> split_line_suffix(
         std::string_view q);
+#if B3ED_WITH_TOOLS
     std::string display_dir(const std::filesystem::path& file) const;
+#else
+    static std::string display_dir(const std::filesystem::path& file) {
+        return fs::to_utf8(file.parent_path());
+    }
+#endif
     void open_goto_file(std::string_view initial);
     void open_goto_symbol();
+#if B3ED_WITH_TOOLS
     void symbols_poll();
+
+#endif
     std::vector<ui::QuickItem> goto_items(std::string_view query) const;
     void goto_line(std::size_t line);
     void process_file_changes();
@@ -532,13 +569,16 @@ private:
     // Отметки буфера, актуальные для текущего текста (досчитать сейчас, если устарели);
     // nullptr — файл не в git или исходник ещё не пришёл (сообщение — в строке состояния).
     std::string git_blame_text() const;  // для строки состояния
+#if B3ED_WITH_TOOLS
     ui::TreeDecoration git_decoration(const std::filesystem::path& path) const;
     std::vector<std::filesystem::path> git_watch_dirs() const;
     void git_blame_file();
     void git_open_blame_view(const Buffer& b);
     void register_git_commands();
 
+#endif
     // ================================================================ LSP (app_lsp.cpp)
+#if B3ED_WITH_TOOLS
     struct LspServer;
     struct LspDiagnostic {
         std::size_t start = 0;
@@ -569,6 +609,7 @@ private:
     void lsp_find_locations(bool references);
     void lsp_open_location(const lsp::Location& location, lsp::Encoding encoding, bool select,
                            NavigationPoint origin);
+#endif
     std::optional<NavigationPoint> navigation_point() const;
     void navigate_history(bool forward);
     void cancel_navigation();
@@ -577,8 +618,10 @@ private:
         NavigationPoint target;
         std::optional<NavigationPoint> origin;
         std::optional<NavigationPoint> guard;
+#if B3ED_WITH_TOOLS
         std::optional<lsp::Location> location;
         lsp::Encoding encoding = lsp::Encoding::kUtf16;
+#endif
         std::optional<std::size_t> history_index;
         bool forward = false;
         bool select = false;
@@ -590,6 +633,7 @@ private:
     bool navigation_current(const NavigationRequest& request) const;
     void finish_navigation(NavigationRequest request, Buffer& buffer);
     void navigation_failed(const NavigationRequest& request, const std::string& message);
+#if B3ED_WITH_TOOLS
     struct EditRevision {
         std::uint64_t text = 0;
         std::optional<std::int64_t> lsp;
@@ -640,6 +684,7 @@ private:
     void close_hover();
     void register_lsp_commands();
 
+#endif
     // ================================================================ автодополнение
     // (app_completion.cpp)
     void completion_changed(std::uint64_t buffer, const DocumentChange& change);
@@ -669,7 +714,7 @@ private:
     struct SidebarKey {
         std::uint64_t revision = 0;
         std::uint64_t git_revision = 0;
-        const ProjectTree* tree = nullptr;
+        const void* tree = nullptr;
         std::filesystem::path active;
         friend bool operator==(const SidebarKey&, const SidebarKey&) = default;
     };
@@ -759,13 +804,16 @@ private:
         std::function<void()> apply;
     };
     std::vector<DiskAction> disk_actions_;
+#if B3ED_WITH_TOOLS
     std::unique_ptr<terminal::Session> terminal_session_;
     std::vector<std::unique_ptr<terminal::Session>> retired_terminals_;
+#endif
     NavigationHistory navigation_history_;
     std::unordered_map<std::uint64_t, Connection> navigation_connections_;
     std::unordered_map<ui::EditorWidget*, std::uint64_t> navigation_views_;
     std::uint64_t next_navigation_view_ = 1;
     std::optional<NavigationRequest> navigation_request_;
+#if B3ED_WITH_TOOLS
     struct SymbolPicker {
         std::uint64_t buffer = 0;
         NavigationPoint origin;
@@ -774,19 +822,26 @@ private:
         std::uint64_t revision = 0;
         bool published = false;
     };
+#endif
     std::unique_ptr<FileLoader> navigation_loader_;
     std::unordered_map<std::uint64_t, Connection> saved_connections_;  // id буфера → on_saved
+#if B3ED_WITH_TOOLS
     std::unique_ptr<ProjectTree> project_;                             // открытая папка
     std::unique_ptr<FileIndex> index_;       // файлы папки для Ctrl+P (фоновый обход)
     std::unique_ptr<ProjectSearch> search_;  // Find in Files (фоновый поиск)
+#endif
     FindSession find_;
+#if B3ED_WITH_TOOLS
     // Подсветка синтаксиса: один поток разбора, подсветка на буфер (общая для его видов).
     std::unique_ptr<syntax::SyntaxService> syntax_;
     std::shared_ptr<SymbolPicker> symbol_picker_;
+#endif
     std::unique_ptr<plugins::Service> plugins_;
     std::shared_ptr<const plugins::Catalog> plugin_catalog_;
+#if B3ED_WITH_TOOLS
     std::unique_ptr<plugins::LanguageService> language_loader_;
     std::shared_ptr<const plugins::LanguageCatalog> language_catalog_;
+#endif
     std::uint64_t plugin_generation_ = 0;
     int plugin_depth_ = 0;
     std::shared_ptr<plugins::CancellationState> plugin_command_resource_;
@@ -834,7 +889,9 @@ private:
     PluginDock plugin_output_;
     PluginDock plugin_document_;
     std::string plugin_log_;
+#if B3ED_WITH_TOOLS
     std::unordered_map<std::uint64_t, std::unique_ptr<syntax::Highlighter>> highlighters_;
+#endif
     std::unordered_map<std::uint64_t, std::string>
         syntax_override_;  // Set Syntax: id языка или "plain"
     std::unordered_map<std::uint64_t, std::string>
@@ -869,7 +926,7 @@ private:
     std::unique_ptr<platform::FileWatcher> watcher_;
     // Что сейчас наблюдаем: набор пересчитывается, только когда дерево или файлы изменились.
     struct WatchKey {
-        const ProjectTree* tree = nullptr;
+        const void* tree = nullptr;
         std::uint64_t revision = 0;
         std::vector<std::filesystem::path> buffer_dirs;
         friend bool operator==(const WatchKey&, const WatchKey&) = default;
@@ -917,16 +974,21 @@ private:
         const auto* w = dynamic_cast<const ui::EditorWidget*>(host_->focus());
         if (!w) w = group_->active();
         if (!w) return std::nullopt;
+#if B3ED_WITH_TOOLS
         const Buffer* b = buffer_of(w);
         const syntax::LanguageSpec* spec = b ? language_spec(*b) : nullptr;
         if (!spec) return ui::LanguageContext::Info{};
         return ui::LanguageContext::Info{.id = std::string(spec->id),
                                          .scope = std::string(spec->scope)};
+#else
+        return ui::LanguageContext::Info{};
+#endif
     }};
     ui::SettingsContext settings_context_{*settings_};
     ui::StateContext state_context_;
     ui::ContextChain contexts_;
 
+#if B3ED_WITH_TOOLS
     // ---- git
     std::unique_ptr<git::GitService> git_;
     struct GitBuffer {
@@ -1005,6 +1067,7 @@ private:
     std::weak_ptr<CodeActions> executing_code_action_;
     std::optional<EditOperation> workspace_edit_;
     std::unique_ptr<FileLoader> workspace_edit_loader_;
+#endif
     // ---- автодополнение и подсказка параметров
     struct Completion {
         std::uint64_t buffer = 0;
@@ -1013,13 +1076,14 @@ private:
         bool from_plugin = false;
         std::uint64_t version = 0;
         std::size_t word_start = 0;  // начало дополняемого слова
-        lsp::CompletionList list;
-        std::vector<lsp::RankedItem> ranked;
+        completion::CompletionList list;
+        std::vector<completion::RankedItem> ranked;
         std::string prefix;
         std::size_t caret = 0;  // конец слова; правки за его пределами закрывают список
         std::vector<TextChange> pending_changes;  // перенос ответа, пока сервер занят
         bool waiting = true;                      // ответ сервера ещё не пришёл
     };
+#if B3ED_WITH_TOOLS
     struct PopupRequest {
         lsp::Client* client = nullptr;
         std::weak_ptr<bool> lifetime;
@@ -1033,6 +1097,7 @@ private:
     };
     PopupRequest completion_request_;
     PopupRequest signature_request_;
+#endif
     std::optional<Completion> completion_;  // открыто (или ждём ответ — тогда список пуст)
     std::unique_ptr<ui::CompletionPopup> completion_popup_;
     std::uint64_t completion_generation_ = 0;  // ответы на устаревшие запросы — не показывать

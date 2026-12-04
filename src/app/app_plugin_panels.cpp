@@ -75,15 +75,19 @@ void EditorApp::show_plugin_panel(const plugins::PanelStore::Key& key, bool focu
     const bool document = data->document_view.has_value();
     auto& dock = document ? plugin_document_ : plugin_output_;
     const auto& panel = document ? layout_->document_panel() : layout_->output_panel();
+#if B3ED_WITH_TOOLS
     if (!document && !focus && layout_->terminal().visible()) return;
+#endif
     if (!focus && host_->focus() && host_->focus()->is_within(panel) && dock.active != key) return;
     if (!document && dock.active != key) capture_plugin_form();
     dock.active = key;
+#if B3ED_WITH_TOOLS
     if (!document) {
         terminal_hide();
         for (auto** saved : {&focus_before_blur_, &focus_before_menu_, &focus_after_quick_})
             if (*saved == &layout_->terminal()) *saved = group_->active();
     }
+#endif
     refresh_plugin_panel();
     if (document)
         layout_->set_document_panel_visible(true);

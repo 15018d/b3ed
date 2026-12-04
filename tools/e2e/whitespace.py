@@ -17,6 +17,8 @@ if not os.environ.get("B3ED_E2E_IN_XVFB"):
 os.environ.pop("WAYLAND_DISPLAY", None)
 os.environ["SDL_VIDEO_DRIVER"] = "x11"
 binary = Path(sys.argv[1] if len(sys.argv) > 1 else "build/debug/src/app/b3ed").resolve()
+native_tools = '"syntax_highlighting"' in subprocess.check_output(
+    [str(binary), "--print-default-settings"], text=True)
 
 
 def keys(*steps):
@@ -93,11 +95,12 @@ with tempfile.TemporaryDirectory(prefix="b3ed-whitespace-") as temporary:
             configure(draw_white_space="none")
             keys("F5", "sleep:0.4")
             open_file("Makefile")
-            markers(4)
+            markers(4 if native_tools else 0)
             open_file("sample.txt")
             keys("ctrl+Home", "sleep:0.2")
             markers()
-            print("ok   whitespace_language_override", flush=True)
+            print("ok   whitespace_language_override" if native_tools else
+                  "ok   whitespace_named_format_stays_plain", flush=True)
 
             configure(draw_white_space="all", word_wrap=True)
             keys("F5", "sleep:0.4")
