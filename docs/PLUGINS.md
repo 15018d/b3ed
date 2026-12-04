@@ -193,7 +193,7 @@ local ids = api.features()
 ## Меню плагина
 
 `contributes.menus` добавляет до 32 пунктов в существующие меню по их `id`:
-`file`, `edit`, `find`, `view`, `code`, `preferences` и другие, в том числе меню
+`file`, `edit`, `find`, `view`, `project`, `code`, `preferences` и другие, в том числе меню
 из пользовательского `menu.json`. Контекстное меню дерева — `context.sidebar`.
 Другие `context.*` пока не поддерживаются. Объявляйте требование `ui.menus`.
 

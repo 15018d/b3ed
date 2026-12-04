@@ -199,7 +199,7 @@ const SettingsSchema& builtin_schema() {
         s.add({.key = "file_associations",
                .default_value = json::Object{},
                .description = "File name patterns to languages, e.g. { \"*.h\": \"cpp\", \"*.conf\": \"bash\" }.\n"
-                              "Language ids are declared by language packages (View > Set Syntax); \"plain\" — no highlighting.",});
+                              "Language ids are declared by language packages (Code > Set Syntax); \"plain\" — no highlighting.",});
 
         // ---- проект и интерфейс
         s.add({
@@ -230,6 +230,12 @@ const SettingsSchema& builtin_schema() {
         s.add({.key = "menu_layout", .title = "Show Layout menu", .category = "menu",
                .default_value = false,
                .description = "Show the Layout section in the top menu bar. Commands remain available in the command palette.",
+               .user_only = true,
+        });
+        s.add({.key = "menu_project", .title = "Show Project menu", .category = "menu",
+               .default_value = false,
+               .description = "Show folder, side bar and project search commands in the top menu bar.\n"
+                              "Commands remain available in the command palette and through key bindings.",
                .user_only = true,
         });
         s.add({.key = "menu_code", .title = "Show Code menu", .category = "menu",

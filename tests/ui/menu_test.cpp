@@ -109,6 +109,7 @@ TEST_CASE("menu: compact bar hides optional sections without removing commands o
     for (const auto i : visible) ids.push_back(menus[i].id);
     CHECK(ids == std::vector<std::string>{"file", "edit", "find", "view", "preferences", "help"});
     REQUIRE(settings.set(config::Layer::kUser, "menu_git", true));
+    REQUIRE(settings.set(config::Layer::kUser, "menu_project", true));
     REQUIRE(settings.set(config::Layer::kUser, "menu_layout", true));
     REQUIRE(load_menu_json(R"([{"id":"custom","caption":"Custom","children":[{"command":"editor.undo"}]}])",
                            "user", &reg, nullptr, menus, diags));
@@ -116,10 +117,63 @@ TEST_CASE("menu: compact bar hides optional sections without removing commands o
     ids.clear();
     for (const auto i : visible) ids.push_back(menus[i].id);
     CHECK(std::ranges::find(ids, "git") != ids.end());
+    CHECK(std::ranges::find(ids, "project") != ids.end());
     CHECK(std::ranges::find(ids, "layout") != ids.end());
     CHECK(ids.back() == "custom");
     const auto selection = std::ranges::find(menus, "selection", &MenuItem::id);
     REQUIRE(selection != menus.end());
     CHECK_FALSE(selection->children.empty());
     CHECK(reg.find(selection->children.front().command));
+}
+
+TEST_CASE("menu: default visible menus cover text editing without project or language tools") {
+    const commands::CommandRegistry reg = registry();
+    const config::Settings settings(config::builtin_schema());
+    std::vector<MenuItem> menus;
+    std::vector<std::string> diags;
+    REQUIRE(load_menu_json(default_menu_text(), "default", &reg, nullptr, menus, diags));
+    std::vector<std::string> commands;
+    for (const auto i : menu_bar_indices(menus, settings)) {
+        for (const auto& item : menus[i].children) {
+            if (!item.separator) commands.push_back(item.command);
+        }
+    }
+    for (const auto* command : {"app.open_file", "app.save", "app.close_file", "app.goto_file",
+                                "app.goto_line", "editor.undo", "find.show", "find.show_replace",
+                                "editor.indent", "app.open_settings", "app.select_color_theme"}) {
+        CAPTURE(command);
+        CHECK(std::ranges::find(commands, command) != commands.end());
+    }
+    for (const auto* command : {"app.open_folder", "app.close_folder", "app.open_project_settings",
+                                "app.toggle_sidebar", "app.reveal_in_sidebar", "app.refresh_folder",
+                                "find.show_in_files", "find.show_replace_in_files", "find.next_result",
+                                "find.previous_result", "app.set_syntax", "app.goto_symbol",
+                                "editor.toggle_line_comment"}) {
+        CAPTURE(command);
+        CHECK(std::ranges::find(commands, command) == commands.end());
+        CHECK(reg.find(command));
+        CHECK(std::ranges::any_of(menus, [&](const auto& menu) {
+            return std::ranges::any_of(menu.children, [&](const auto& item) { return item.command == command; });
+        }));
+    }
+    for (const auto& command : commands) {
+        CHECK_FALSE(command.starts_with("lsp."));
+        CHECK_FALSE(command.starts_with("git."));
+        CHECK_FALSE(command.starts_with("terminal."));
+    }
+}
+
+TEST_CASE("menu: built-in sections do not contain empty groups") {
+    const commands::CommandRegistry reg = registry();
+    std::vector<MenuItem> menus;
+    std::vector<std::string> diags;
+    REQUIRE(load_menu_json(default_menu_text(), "default", &reg, nullptr, menus, diags));
+    for (const auto& menu : menus) {
+        CAPTURE(menu.id);
+        REQUIRE_FALSE(menu.children.empty());
+        CHECK_FALSE(menu.children.front().separator);
+        CHECK_FALSE(menu.children.back().separator);
+        for (std::size_t i = 1; i < menu.children.size(); ++i)
+            CHECK_FALSE((menu.children[i - 1].separator && menu.children[i].separator));
+    }
 }

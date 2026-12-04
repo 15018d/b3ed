@@ -98,7 +98,7 @@ with tempfile.TemporaryDirectory(prefix="b3ed-settings-dialog-") as temporary:
             keys("drag:1000,220,1000,220")
             until(lambda: values() != before)
             changed = [key for key in values() if values().get(key) != before.get(key)]
-            assert len(changed) == 1 and changed[0] in {"menu_selection", "menu_layout", "menu_code"}
+            assert len(changed) == 1 and changed[0] in {"menu_selection", "menu_layout", "menu_project", "menu_code"}
             assert values()[changed[0]] is True
             keys("F9", "Escape")
             until(lambda: values()[changed[0]] is False)
@@ -161,7 +161,7 @@ with tempfile.TemporaryDirectory(prefix="b3ed-settings-dialog-") as temporary:
             until(lambda: values().get("menu_bar") is False)
             keys("Return")
             until(lambda: values().get("menu_bar") is True)
-            keys("Down", "Down", "Down", "Down", "Return")
+            keys("Down", "Down", "Down", "Down", "Down", "Return")
             until(lambda: values().get("menu_git") is True)
             keys("F9")
             until(lambda: values().get("menu_git") is False)

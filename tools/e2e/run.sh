@@ -248,7 +248,7 @@ tabs folder_tree '' '.' ctrl+shift+e Down Right Down Return text:C ctrl+s sleep:
 
 # Меню с клавиатуры: Alt+F, вниз до «Save» (разделители пропускаются), Enter. Набранная при
 # открытом меню буква в редактор не попадает.
-tabs menu_keys '' 'x.txt' text:X alt+f text:z Down Down Down Down Down sleep:0.2 Return sleep:0.3 &&
+tabs menu_keys '' 'x.txt' text:X alt+f text:z Down Down Down Down sleep:0.2 Return sleep:0.3 &&
     expect_tab menu_keys x.txt 'X' && finish menu_keys ctrl+q
 
 
@@ -446,6 +446,7 @@ python3 "$HERE/c_editing.py" "$B3ED" || failed=1
 bash "$HERE/symbols.sh" "$B3ED" || failed=1
 python3 "$HERE/service_startup.py" "$B3ED" || failed=1
 python3 "$HERE/plain_editor.py" "$B3ED" || failed=1
+python3 "$HERE/base_menus.py" "$B3ED" || failed=1
 bash "$HERE/snippets.sh" "$B3ED" || failed=1
 bash "$HERE/recovery.sh" "$B3ED" || failed=1
 bash "$HERE/find.sh" "$B3ED" || failed=1
