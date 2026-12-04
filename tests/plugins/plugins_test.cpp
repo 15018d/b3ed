@@ -10,6 +10,7 @@
 #include "plugins/effects.hpp"
 #include "platform/fs.hpp"
 #include "tests/temp_dir.hpp"
+#include "tests/plugin_package.hpp"
 
 using namespace b3ed;
 using namespace b3ed::plugins;
@@ -322,6 +323,39 @@ TEST_CASE("plugins: reload cancels a stuck process and drops stale generations")
     const auto ready = loader.wait(); REQUIRE(ready.size() == 1); CHECK(ready[0].generation == next); REQUIRE(ready[0].catalog);
     CHECK(ready[0].catalog->plugins.empty());
     CHECK(std::chrono::steady_clock::now() - started < 1s);
+}
+TEST_CASE("plugins: optional Markdown package uses normal host activation and reload") {
+    const test::TempDir dir;
+    Loader loader;
+    const auto reload = [&](const std::vector<std::string>& disabled) {
+        const auto generation = loader.service.reload(dir.path(), disabled);
+        auto ready = loader.wait(); REQUIRE(ready.size() == 1); REQUIRE(ready.front().catalog);
+        CHECK(ready.front().generation == generation);
+        return ready.front().catalog;
+    };
+    CHECK(reload({})->plugins.empty());
+    const auto root = dir.path() / "markdown";
+    std::filesystem::copy(test::plugin_package_path("markdown"), root, std::filesystem::copy_options::recursive);
+    REQUIRE(reload({})->plugins.size() == 1);
+    const PieceTree document("hello");
+    const SelectionSet selections({Selection::range(0, 5)}, 0);
+    const auto format = [&] {
+        Context context; context.text = document.snapshot();
+        auto& metadata = *context.metadata.as_object();
+        metadata.set("buffer", 1); metadata.set("version", 1); metadata.set("path", "notes.md");
+        metadata.set("language", "plain"); metadata.set("read_only", false);
+        set_selection_context(metadata, &selections);
+        REQUIRE(loader.service.command("markdown", "bold", std::move(context), json::Object{}));
+        const auto ready = loader.wait(2); REQUIRE(ready.size() == 2);
+        const auto plan = plan_document_effects(ready.back().result, ready.back().context); REQUIRE(plan);
+        REQUIRE(plan->edits.size() == 1); CHECK(plan->edits.front().text == "**hello**");
+    };
+    format();
+    CHECK(reload({"markdown"})->plugins.empty());
+    REQUIRE(reload({})->plugins.size() == 1);
+    format();
+    std::filesystem::remove_all(root);
+    CHECK(reload({})->plugins.empty());
 }
 TEST_CASE("plugins: JSON bridge rejects cycles, sparse arrays and amplified strings") {
     const test::TempDir dir;

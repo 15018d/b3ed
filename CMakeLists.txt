@@ -61,6 +61,7 @@ if(B3ED_BUILD_GUI)
 endif()
 add_subdirectory(src/app)
 include(cmake/Install.cmake)
+include(cmake/PackagePlugins.cmake)
 
 if(B3ED_BUILD_TESTS)
   enable_testing()

@@ -58,7 +58,6 @@ struct Manifest {
     bool deferred_activation() const noexcept { return activation_languages.has_value() || activation_extensions.has_value(); }
     std::filesystem::path root;
     std::string source;
-    bool builtin = false;
 };
 struct Catalog {
     std::vector<Manifest> plugins;  // зависимости раньше потребителей
@@ -71,7 +70,7 @@ Result<std::filesystem::path> resource_path(const std::filesystem::path& root, s
 Result<Manifest> parse_manifest(std::string_view text);
 Result<std::string> read_resource(const std::filesystem::path& root, std::string_view relative,
                                   std::size_t limit = std::size_t{256} * 1024);
-Catalog discover(const std::filesystem::path& root, const std::vector<std::string>& disabled, bool include_builtin = false);
+Catalog discover(const std::filesystem::path& root, const std::vector<std::string>& disabled);
 bool matches_activation(const Manifest& manifest, std::string_view language, std::string_view path);
 std::string command_id(const Manifest& manifest, std::string_view local);
 Result<std::vector<MenuContribution>> parse_menus(const json::Value& value,

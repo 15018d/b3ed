@@ -2,8 +2,8 @@
 // Copyright (C) 2026 The b3ed Authors
 #include <doctest/doctest.h>
 
-#include "plugins/builtin.hpp"
 #include "plugins/manifest.hpp"
+#include "tests/plugin_package.hpp"
 using namespace b3ed;
 using namespace b3ed::plugins;
 namespace {
@@ -73,7 +73,7 @@ TEST_CASE("plugin menus: empty extension filters match nothing and Markdown owns
         R"([{"menu":"context.sidebar","command":"inspect","when":{"extensions":[]}}])");
     REQUIRE(empty);
     CHECK_FALSE(matches_menu(empty->menus.front(), "context.sidebar", "notes.md", false));
-    const auto markdown = builtin_manifest("markdown");
+    const auto markdown = test::plugin_package("markdown");
     REQUIRE(markdown);
     REQUIRE(markdown->menus.size() == 1);
     const auto& item = markdown->menus.front();
@@ -83,6 +83,4 @@ TEST_CASE("plugin menus: empty extension filters match nothing and Markdown owns
         CHECK(matches_menu(item, "context.sidebar", path, false));
     CHECK_FALSE(matches_menu(item, "context.sidebar", "source.cpp", false));
     CHECK_FALSE(matches_menu(item, "context.sidebar", "folder.md", true));
-    const auto disabled = discover({}, {"markdown"}, true);
-    CHECK(disabled.plugins.empty());
 }

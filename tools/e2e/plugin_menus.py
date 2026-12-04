@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from plugin_packages import install_plugin
 
 here = Path(__file__).resolve().parent
 if not os.environ.get("B3ED_E2E_IN_XVFB"):
@@ -66,10 +67,11 @@ with tempfile.TemporaryDirectory(prefix="b3ed-plugin-menus-") as temporary:
         notes.write_text("# Title\n\nBody **bold**.\n")
         config = work / "config/b3ed"
         config.mkdir(parents=True)
+        if name == "markdown":
+            install_plugin(config, "markdown")
         settings = dict(hot_exit=False, git=False, lsp=False, caret_blink=False, auto_complete=False,
                         auto_save="off", file_dialogs="builtin", color_theme="dark", font_size=15, menu_bar=False)
         if name != "markdown":
-            settings["disabled_plugins"] = ["markdown"]
             (project / "folder.md").mkdir()
             plugin = config / "plugins/menus"
             plugin.mkdir(parents=True)
@@ -153,7 +155,7 @@ end)
                     select(2)
                     keys("shift+F10", "F9", "sleep:0.4", "Escape")
                     assert len(events()) == 3, "Reload ran a stale menu action"
-                    settings["disabled_plugins"].append("menus")
+                    settings["disabled_plugins"] = ["menus"]
                     settings_path.write_text(json.dumps(settings))
                     keys("F3", "sleep:0.4")
                     select(2)

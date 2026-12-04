@@ -86,6 +86,7 @@ class Installation:
     binary: Path
     gui: bool
     manifest: str
+    plugin: Path
     work: Path
 
 
@@ -142,7 +143,9 @@ def prepare_install(build, work, launcher=(), environment=None):
     binary = destination(relocated, prefix, bin_dir) / "b3ed"
     assert binary.is_file() and os.access(binary, os.X_OK)
     manifest = (source / "resources/plugins/markdown/plugin.json").read_text()
-    return Installation(binary, gui, manifest, work)
+    plugin = work / "optional plugins" / "markdown"
+    shutil.copytree(source / "resources/plugins/markdown", plugin)
+    return Installation(binary, gui, manifest, plugin, work)
 
 
 def smoke_install(installation):
@@ -178,17 +181,22 @@ def smoke_install(installation):
                 assert f"invalid {option}" in result.stderr, (option, value, result.stderr)
         print("ok   install_cli_rejects_nonfinite_numbers_without_display", flush=True)
 
-    # Корень встроенного плагина намеренно отсутствует: Lua-модули должны прийти из бинарника.
+    # Без установленного пакета тот же манифест не может загрузить код из бинарника.
     context = {"buffer": 1, "version": 1, "language": "markdown", "text": "word",
                "selections": [{"start": 0, "finish": 4}]}
-    requests = [{"wire_version": 1, "manifest": installation.manifest, "root": str(work / "missing builtin root"),
-                 "builtin": True, "method": "activate", "context": context, "args": {}},
+    activate = {"wire_version": 1, "manifest": installation.manifest, "root": str(work / "missing plugin root"),
+                "method": "activate", "context": context, "args": {}}
+    absent = invoke("--plugin-host", input=json.dumps(activate) + "\n")
+    assert json.loads(absent.stdout).get("ok") is False, absent.stdout
+    # Пакет находится вне установленного дерева редактора и переносится независимо.
+    activate["root"] = str(installation.plugin)
+    requests = [activate,
                 {"wire_version": 1, "method": "command", "name": "bold", "context": context, "args": {}}]
     response = invoke("--plugin-host", input="".join(json.dumps(request) + "\n" for request in requests))
     replies = [json.loads(line) for line in response.stdout.splitlines()]
     assert len(replies) == 2 and all(reply.get("ok") for reply in replies), replies
     assert replies[1]["effects"][0]["edits"][0]["text"] == "**word**", replies
-    print("ok   install_builtin_lua_plugin_and_module", flush=True)
+    print("ok   install_optional_lua_package_and_no_embedded_fallback", flush=True)
 
     if installation.gui:
         settings = Path(environment["XDG_CONFIG_HOME"]) / "b3ed"

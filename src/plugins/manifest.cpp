@@ -2,7 +2,6 @@
 // Copyright (C) 2026 The b3ed Authors
 
 #include "plugins/manifest.hpp"
-#include "plugins/builtin.hpp"
 #include "plugins/validation.hpp"
 
 #include <algorithm>
@@ -204,7 +203,7 @@ const Resource* Catalog::resource(std::string_view id, ResourceKind kind) const 
     return found == resources.end() ? nullptr : &*found;
 }
 
-Catalog discover(const std::filesystem::path& root, const std::vector<std::string>& disabled, bool include_builtin) {
+Catalog discover(const std::filesystem::path& root, const std::vector<std::string>& disabled) {
     Catalog result;
     std::error_code error;
     const bool exists = !root.empty() && std::filesystem::exists(root, error);
@@ -216,13 +215,6 @@ Catalog discover(const std::filesystem::path& root, const std::vector<std::strin
     if (error) result.diagnostics.push_back("Cannot enumerate plugins: " + error.message());
     std::ranges::sort(directories);
     std::map<std::string, Manifest, std::less<>> found;
-    if (include_builtin) {
-        auto bundled = builtin_manifest("markdown");
-        if (bundled && std::ranges::find(disabled, bundled->id) == disabled.end()) {
-            const auto id = bundled->id;
-            found.emplace(id, std::move(*bundled));
-        }
-    }
     std::set<std::string> duplicates;
     for (const auto& directory : directories) {
         if (!std::filesystem::is_directory(directory, error) || std::filesystem::is_symlink(directory, error)) continue;
@@ -234,9 +226,6 @@ Catalog discover(const std::filesystem::path& root, const std::vector<std::strin
         manifest->root = std::filesystem::canonical(directory, error);
         if (error) continue;
         const auto id = manifest->id;
-        if (const auto existing = found.find(id); existing != found.end() && existing->second.builtin) {
-            result.diagnostics.push_back("Reserved builtin plugin id: " + id); continue;
-        }
         if (found.contains(id)) duplicates.insert(id);
         else found.emplace(id, std::move(*manifest));
     }

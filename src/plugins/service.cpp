@@ -172,13 +172,13 @@ void Service::cancel_tasks() {
     for (const auto& update : ready_) if (update.task) update.task->cancelled = true;
     signal_locked();
 }
-std::uint64_t Service::reload(std::filesystem::path root, std::vector<std::string> disabled, bool include_builtin) {
+std::uint64_t Service::reload(std::filesystem::path root, std::vector<std::string> disabled) {
     const std::scoped_lock lock(mutex_);
     const auto generation = ++generation_;
     for (auto& [unused, state] : documents_) state->cancelled = true;
     documents_.clear(); pending_.clear(); replies_.clear(); closed_.clear(); changes_.clear(); tasks_.clear(); ready_.clear();
     if (active_task_) active_task_->cancelled = true;
-    Job job; job.generation = generation; job.method = "reload"; job.root = std::move(root); job.disabled = std::move(disabled); job.include_builtin = include_builtin;
+    Job job; job.generation = generation; job.method = "reload"; job.root = std::move(root); job.disabled = std::move(disabled);
     pending_.push_back(std::move(job)); signal_locked(); return generation;
 }
 Status Service::submit(Job job) {
@@ -333,7 +333,7 @@ Status Service::ensure(const Manifest& manifest, const Job& source, const std::s
     if (!executable) { session->disable(); return executable.error(); }
     auto started = session->start(*executable);
     if (!started) { session->disable(); return started; }
-    json::Object request; request.set("method", "activate"); request.set("manifest", manifest.source); request.set("root", fs::to_utf8(manifest.root)); request.set("builtin", manifest.builtin);
+    json::Object request; request.set("method", "activate"); request.set("manifest", manifest.source); request.set("root", fs::to_utf8(manifest.root));
     auto result = session->call(std::move(request), true, obsolete);
     if (!result || result->find("ok")->as_bool() != true) {
         const auto message = result ? result_error(*result) : result.error().message;
@@ -559,7 +559,7 @@ void Service::run(const std::stop_token& stop) {
     while (next_job(stop, job)) {
         if (stop.stop_requested() || job.generation != generation_) continue;
         if (job.method == "reload") {
-            sessions_.clear(); settings_diagnostics_.clear(); catalog_ = std::make_shared<const Catalog>(discover(job.root, job.disabled, job.include_builtin));
+            sessions_.clear(); settings_diagnostics_.clear(); catalog_ = std::make_shared<const Catalog>(discover(job.root, job.disabled));
             Update update; update.generation = job.generation; update.catalog = catalog_; publish(std::move(update));
         } else { process(std::move(job), stop); }
     }

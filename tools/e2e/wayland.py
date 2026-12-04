@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from plugin_packages import install_plugin
 
 HERE = Path(__file__).resolve().parent
 BINARY = Path(sys.argv[1] if len(sys.argv) > 1 else 'build/debug/src/app/b3ed').resolve()
@@ -418,6 +419,7 @@ def run(suite):
 
     def markdown_tree_preview():
         c = case('markdown-tree-preview', '# Native\n\n**Preview**.\n', terminal_shell=['/bin/sh'])
+        install_plugin(c.directory / 'config' / 'b3ed', 'markdown')
         markdown = c.file.with_suffix('.md')
         c.file.rename(markdown)
         c.file = markdown

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from plugin_packages import install_plugin
 
 here = Path(__file__).resolve().parent
 if not os.environ.get("B3ED_E2E_IN_XVFB"):
@@ -104,6 +105,7 @@ try:
         project, config = work / "project", work / "config/b3ed"
         project.mkdir()
         config.mkdir(parents=True)
+        install_plugin(config, "markdown")
         source = project / "notes.md"
         source.write_text("# Heading\n\nText for preview.\n")
         (config / "settings.json").write_text(json.dumps({"hot_exit": False, "caret_blink": False,

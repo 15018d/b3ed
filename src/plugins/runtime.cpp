@@ -2,7 +2,6 @@
 // Copyright (C) 2026 The b3ed Authors
 
 #include "plugins/runtime.hpp"
-#include "plugins/builtin.hpp"
 #include "plugins/completions.hpp"
 #include "plugins/validation.hpp"
 
@@ -676,8 +675,8 @@ struct Runtime::Impl {
         if (runtime.loading.contains(name)) return luaL_error(lua, "Cyclic require");
         std::string path = name;
         std::ranges::replace(path, '.', '/');
-        auto source = plugin_source(runtime.manifest, path + ".lua");
-        if (!source) source = plugin_source(runtime.manifest, path + "/init.lua");
+        auto source = read_resource(runtime.manifest.root, path + ".lua");
+        if (!source) source = read_resource(runtime.manifest.root, path + "/init.lua");
         if (!source) return luaL_error(lua, "%s", source.error().message.c_str());
         runtime.module_bytes += source->size();
         if (runtime.modules.size() + runtime.loading.size() >= 64 || runtime.module_bytes > 4 * kText) return luaL_error(lua, "Module resource budget exceeded");
@@ -788,7 +787,7 @@ struct Runtime::Impl {
             if (loaded) return failure("Plugin is already active");
             if (const auto supported = check_required_features(manifest.requires_features); !supported)
                 return failure(supported.error().message, true);
-            const auto source = plugin_source(manifest, manifest.entry);
+            const auto source = read_resource(manifest.root, manifest.entry);
             if (!source) return failure(source.error().message, true);
             activating = true;
             status = luaL_loadbufferx(state, source->data(), source->size(), manifest.entry.c_str(), "t");
@@ -868,11 +867,6 @@ int run_host() {
             auto manifest = parse_manifest(*source->as_string());
             if (!manifest) { response = failure(manifest.error().message, true); }
             else {
-                if (const auto* builtin = request->find("builtin"); builtin && builtin->as_bool() == true) {
-                    const auto bundled = builtin_manifest(manifest->id);
-                    if (!bundled || bundled->source != manifest->source) return 2;
-                    manifest->builtin = true;
-                }
                 manifest->root = fs::from_utf8(*root->as_string());
                 runtime = std::make_unique<Runtime>(std::move(*manifest));
             }

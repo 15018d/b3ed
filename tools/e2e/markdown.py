@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 from process_state import children
+from plugin_packages import install_plugin
 
 here = Path(__file__).resolve().parent
 if not os.environ.get("B3ED_E2E_IN_XVFB"):
@@ -35,7 +36,7 @@ def navigation(visible):
     subprocess.run(command, check=True)
 
 
-scenarios = ["markdown_docks", "markdown_snippet", "markdown_auto_completion", "markdown_tags", "markdown_edit_lists",
+scenarios = ["markdown_installation", "markdown_docks", "markdown_snippet", "markdown_auto_completion", "markdown_tags", "markdown_edit_lists",
              "markdown_large_selections", "markdown_preview_keyboard", "markdown_preview_copy",
              "markdown_preview", "markdown_lifecycle", "completion_escape", "completion_move"]
 with tempfile.TemporaryDirectory(prefix="b3ed-markdown-") as temporary:
@@ -48,6 +49,8 @@ with tempfile.TemporaryDirectory(prefix="b3ed-markdown-") as temporary:
         work = root / name
         cfg = work / "config/b3ed"
         cfg.mkdir(parents=True)
+        if name != "markdown_installation":
+            install_plugin(cfg, "markdown")
         settings = {"hot_exit": False, "caret_blink": False, "git": False, "lsp": False,
                     "auto_complete": False, "font_size": 15, "file_dialogs": "builtin"}
         if name == "markdown_auto_completion":
@@ -62,7 +65,9 @@ with tempfile.TemporaryDirectory(prefix="b3ed-markdown-") as temporary:
                     ("f11", "plugin.output_panel.summary")]
         (cfg / "keybindings.json").write_text(json.dumps([{"keys": [key], "command": command} for key, command in bindings]))
         source = "# First\n\nText **bold** with `code`.\n\n## Second\n\n#todo\n"
-        if name == "markdown_snippet":
+        if name == "markdown_installation":
+            source += "\nUnicode: é🙂\n"
+        elif name == "markdown_snippet":
             source = "/he"
         elif name == "markdown_auto_completion":
             source = ""
@@ -101,7 +106,29 @@ end)
                     keys("ctrl+s", "sleep:0.2")
                     assert path.read_text() == expected, (name, path.read_text(), expected)
 
-                if name == "markdown_docks":
+                if name == "markdown_installation":
+                    assert "Loaded 0 plugin manifests" in log_path.read_text(), log_path.read_text()
+                    assert not children(editor.pid), "Clean editor started a plugin host"
+                    keys("ctrl+End", "text:typed")
+                    saved(source + "typed")
+                    keys("ctrl+z")
+                    saved(source)
+                    keys("ctrl+shift+z")
+                    saved(source + "typed")
+                    keys("ctrl+End", "text: unsaved")
+                    install_plugin(cfg, "markdown")
+                    keys("F9", "sleep:0.6", "F6", "sleep:0.8")
+                    navigation(True)
+                    shutil.rmtree(cfg / "plugins/markdown")
+                    keys("F9", "sleep:0.6")
+                    navigation(False)
+                    assert not children(editor.pid), "Removed plugin retained its host"
+                    saved(source + "typed unsaved")
+                    install_plugin(cfg, "markdown")
+                    keys("F9", "sleep:0.6", "F6", "sleep:0.8")
+                    navigation(True)
+                    keys("ctrl+1")
+                elif name == "markdown_docks":
                     keys("F6", "sleep:0.6", "F10", "sleep:0.4")
                     navigation(True)
                     marker = work / "terminal.txt"

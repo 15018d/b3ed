@@ -117,6 +117,16 @@ jobs:
         run: |
           cmake --install build/offline-check/build --strip --prefix "$PWD/build/package/b3ed-linux-x86_64"
           tar -C build/package -czf build/b3ed-linux-x86_64.tar.gz b3ed-linux-x86_64
+      - name: Package optional plugins
+        run: cmake --build build/offline-check/build --target b3ed_plugin_markdown
+      - name: Markdown plugin
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: b3ed-plugin-markdown
+          path: build/offline-check/build/b3ed-plugin-markdown.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
       - name: Linux build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

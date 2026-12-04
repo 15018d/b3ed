@@ -35,7 +35,7 @@ Python-сценарии — `python3 tools/e2e/<имя>.py [бинарник]`.
 | Терминал и оформление | `terminal.sh`, `themes.sh`, `whitespace.py` (метки, выделения, языки, перенос и прокрутка), `file_icons.sh`, `icon_fonts.sh`, `font_fallback.py` (подстановка отсутствующих символов в надписях меню) |
 | Плагины и ресурсы | `plugins.sh`, `plugin_resources.sh`, `plugin_languages.sh`, `plugin_settings.sh` |
 | UI плагинов | `plugin_ui.sh`, `plugin_panels.sh`, `plugin_forms.py`, `plugin_decorations.sh` |
-| Markdown и дополнения плагинов | `markdown.py`: предпросмотр вместе с терминалом и выводом другого плагина, независимое скрытие, оглавление и копирование |
+| Markdown и дополнения плагинов | `markdown.py`: чистый каталог, установка/удаление/reload с несохранённым текстом, предпросмотр вместе с терминалом и выводом другого плагина, независимое скрытие, оглавление и копирование |
 | Меню плагинов | `plugin_menus.py`: правый щелчок, фильтры файлов/каталогов, обычные меню, несохранённый буфер, отключение/reload, задержка и отмена чтения |
 | Встроенная подсветка без плагинов/LSP | `syntax_languages.py` (Makefile, Markdown, Java, XML/XSD/SVG/FXML) |
 | Жизненный цикл | `plugin_lifecycle.sh`, `plugin_waits.sh` |

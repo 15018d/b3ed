@@ -61,7 +61,7 @@ void EditorApp::reload_plugins() {
     if (value.as_array()) for (const auto& id : *value.as_array()) if (id.as_string()) disabled.push_back(*id.as_string());
     const auto root = settings_->get_bool("plugins") && options_.settings_file
         ? options_.settings_file->parent_path() / "plugins" : std::filesystem::path{};
-    plugin_generation_ = plugins_->reload(root, std::move(disabled), settings_->get_bool("plugins"));
+    plugin_generation_ = plugins_->reload(root, std::move(disabled));
     force_redraw_ = true;
 }
 void EditorApp::plugin_log(std::string message, bool error) {
