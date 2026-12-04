@@ -27,6 +27,13 @@ bool CommandRegistry::remove(std::string_view name) {
     return true;
 }
 
+std::size_t CommandRegistry::remove_owner(std::string_view owner) {
+    if (owner.empty()) return 0;
+    // Аргумент может ссылаться на owner внутри удаляемого CommandInfo.
+    const std::string owned(owner);
+    return std::erase_if(entries_, [&](const auto& entry) { return entry.second.info.owner == owned; });
+}
+
 const CommandInfo* CommandRegistry::find(std::string_view name) const noexcept {
     const auto entry = entries_.find(name);
     return entry == entries_.end() ? nullptr : &entry->second.info;

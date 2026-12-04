@@ -28,6 +28,7 @@ struct CommandInfo {
     std::string name = {};   // "editor.cursor_left" — стабильный идентификатор
     std::string title = {};  // "Cursor Left" — для палитры команд
     bool requires_args = false;  // без аргументов не выполнить — в палитре не показывается
+    std::string owner = {};  // непустой id владельца для групповой очистки
 };
 // NOLINTEND(readability-redundant-member-init)
 
@@ -38,6 +39,9 @@ public:
     // Регистрация; повторное имя — ошибка (одна команда — один владелец).
     Status add(CommandInfo info, Handler handler);
     bool remove(std::string_view name);
+    // Удалить команды ровно одного владельца. Пустой id не снимает постоянные команды.
+    // Возвращает число удалённых команд; текущий вызов обработчика завершится нормально.
+    std::size_t remove_owner(std::string_view owner);
 
     const CommandInfo* find(std::string_view name) const noexcept;
     std::vector<const CommandInfo*> all() const;  // по имени, для палитры

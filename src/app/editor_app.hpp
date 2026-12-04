@@ -787,7 +787,6 @@ private:
     std::shared_ptr<const plugins::Catalog> plugin_catalog_;
     std::unique_ptr<plugins::LanguageService> language_loader_;
     std::shared_ptr<const plugins::LanguageCatalog> language_catalog_;
-    std::vector<std::string> plugin_commands_;
     std::uint64_t plugin_generation_ = 0;
     int plugin_depth_ = 0;
     std::shared_ptr<plugins::CancellationState> plugin_command_resource_;

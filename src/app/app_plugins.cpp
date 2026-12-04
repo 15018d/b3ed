@@ -51,8 +51,9 @@ void EditorApp::reload_plugins() {
     plugin_decorations_.clear();
     plugin_changes_.clear();
     plugin_reload_depth_ = plugin_depth_;
-    for (const auto& name : plugin_commands_) registry_.remove(name);
-    plugin_commands_.clear(); plugin_catalog_.reset();
+    if (plugin_catalog_)
+        for (const auto& plugin : plugin_catalog_->plugins) registry_.remove_owner("plugin:" + plugin.id);
+    plugin_catalog_.reset();
     std::erase_if(theme_choices_, [](const auto& choice) { return choice.id.starts_with("plugin:"); });
     std::erase_if(icon_theme_choices_, [](const auto& choice) { return choice.id.starts_with("plugin:"); });
     if (quick_->is_open() && (quick_->name() == "color_theme" || quick_->name() == "icon_theme")) quick_->refresh();
@@ -148,13 +149,12 @@ void EditorApp::poll_plugins() {
             for (const auto& plugin : plugin_catalog_->plugins) {
                 for (const auto& command : plugin.commands) {
                     const auto name = plugins::command_id(plugin, command.name);
-                    const auto status = registry_.add({name, plugin.name + ": " + command.title, false},
+                    const auto status = registry_.add({name, plugin.name + ": " + command.title, false, "plugin:" + plugin.id},
                         [this, id = plugin.id, local = command.name](const json::Object& args) {
                             auto context = plugin_context(); context.resource = plugin_command_resource_;
                             return plugins_->command(id, local, std::move(context), args, plugin_depth_);
                         });
-                    if (status) plugin_commands_.push_back(name);
-                    else plugin_log(status.error().message, true);
+                    if (!status) plugin_log(status.error().message, true);
                 }
             }
             if (quick_->is_open() && quick_->name() == "command_palette") quick_->refresh();

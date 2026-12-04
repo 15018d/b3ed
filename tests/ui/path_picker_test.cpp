@@ -48,14 +48,15 @@ struct Picker {
     }
     std::vector<QuickItem> items() const {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        auto result = spec.items(query);
+        (void)spec.items(query);  // отправить запрос, прежде чем проверять готовность
         while (spec.empty_message() == "Reading folder..." && std::chrono::steady_clock::now() < deadline) {
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
             (void)spec.poll();
-            result = spec.items(query);
         }
         REQUIRE(spec.empty_message() != "Reading folder...");
-        return result;
+        // Работник мог опубликовать результат между первым items и empty_message.
+        // Строим список после готовности, не возвращаем прежний пустой снимок.
+        return spec.items(query);
     }
     QuickAccept enter(std::size_t index = 0) {
         const auto list = items();

@@ -249,47 +249,6 @@ TEST_CASE("keymap: default bindings use only known context keys; overlay and sid
     CHECK_FALSE(k.shortcut_for("app.command_palette"));
 }
 
-TEST_CASE("commands: registry") {
-    commands::CommandRegistry r;
-    int calls = 0;
-    std::string seen;
-    REQUIRE(r.add({"test.inc", "Increment", false}, [&](const json::Object& args) -> Status {
-        calls += static_cast<int>(args.find("by") ? args.find("by")->as_integer().value_or(1) : 1);
-        return {};
-    }));
-    REQUIRE(r.add({"test.fail", "Fail", false}, [](const json::Object&) -> Status { return Error{0, "boom"}; }));
-    REQUIRE(r.add({"test.loop", "Loop", false}, [&](const json::Object&) { return r.execute("test.loop"); }));
-    CHECK_FALSE(r.add({"test.inc", "Dup", false}, [](const json::Object&) { return Status{}; }));
-    CHECK_FALSE(r.add({"", "Empty", false}, [](const json::Object&) { return Status{}; }));
-
-    Connection c = r.on_executed().connect([&](std::string_view name, const json::Object&) { seen = name; });
-    json::Object args;
-    args.set("by", 5);
-    REQUIRE(r.execute("test.inc", args));
-    REQUIRE(r.execute("test.inc"));
-    CHECK(calls == 6);
-    CHECK(seen == "test.inc");
-
-    const Status unknown = r.execute("test.icn");
-    REQUIRE_FALSE(unknown);
-    CHECK(unknown.error().message == R"(unknown command "test.icn" (did you mean "test.inc"?))");
-    CHECK_FALSE(r.execute("test.fail"));
-    CHECK(seen == "test.inc");  // неуспешная команда не попадает в журнал
-    const Status loop = r.execute("test.loop");  // защита от бесконечной рекурсии
-    REQUIRE_FALSE(loop);
-    CHECK(loop.error().message.find("recursion is too deep") != std::string::npos);
-
-    REQUIRE(r.all().size() == 3);
-    CHECK(r.all()[0]->name == "test.fail");  // по имени
-    CHECK(r.remove("test.fail"));
-    CHECK_FALSE(r.find("test.fail"));
-    REQUIRE(r.add({"test.remove", "Remove", false}, [&](const json::Object&) -> Status { r.remove("test.remove"); return {}; }));
-    const auto* entry = r.find("test.remove");
-    REQUIRE(entry);
-    REQUIRE(r.execute(entry->name));
-    CHECK(seen == "test.remove");
-}
-
 TEST_CASE("layout: carets, tabs and hit testing") {
     CellMeasurer m(10, 20, 4);
     const LineLayout& l = m.layout("a\tbЯ");
