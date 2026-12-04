@@ -164,26 +164,36 @@ void EditorApp::register_preference_commands() {
     add_command("plugins.cancel_tasks", [this] { cancel_plugin_form_actions(); if (plugins_) plugins_->cancel_tasks(); plugin_changes_.clear(); set_status("Plugin tasks cancelled", false); });
     add_command("plugins.show_log", [this] { show_plugin_log(); });
     add_command("plugins.show_panel", [this] { select_plugin_panel(); });
-    add_command("plugins.hide_panel", [this] { hide_plugin_panel(); });
-    add_command("plugins.close_panel", [this] { close_plugin_panel(); });
+    add_command("plugins.hide_panel", [this] {
+        hide_plugin_panel(document_panel_focused() || (!layout_->output_panel().visible() &&
+                                                       layout_->document_panel().visible()));
+    });
+    add_command("plugins.close_panel", [this] {
+        close_plugin_panel(document_panel_focused() || (!layout_->output_panel().visible() &&
+                                                        layout_->document_panel().visible()));
+    });
     add_command("plugins.form_next", [this] { if (auto* form = layout_->output_panel().form(); form && layout_->output_panel().visible() && !overlay_open()) form->move_focus(1); });
     add_command("plugins.form_previous", [this] { if (auto* form = layout_->output_panel().form(); form && layout_->output_panel().visible() && !overlay_open()) form->move_focus(-1); });
     add_command("plugins.form_accept", [this] { if (auto* form = layout_->output_panel().form(); form && layout_->output_panel().visible() && !overlay_open()) form->accept(); });
-    for (const auto& [name, action] : std::initializer_list<std::pair<std::string_view, ui::DocumentView::Action>>{
-        {"plugins.view_previous", ui::DocumentView::Action::Previous},
-        {"plugins.view_next", ui::DocumentView::Action::Next},
-        {"plugins.view_activate", ui::DocumentView::Action::Activate},
-        {"plugins.view_focus_next", ui::DocumentView::Action::FocusNext},
-        {"plugins.view_page_up", ui::DocumentView::Action::PageUp},
-        {"plugins.view_page_down", ui::DocumentView::Action::PageDown},
-        {"plugins.view_start", ui::DocumentView::Action::Start},
-        {"plugins.view_end", ui::DocumentView::Action::End},
-        {"plugins.view_copy", ui::DocumentView::Action::Copy},
-        {"plugins.view_select_all", ui::DocumentView::Action::SelectAll},
-    }) add_command(name, [this, action] {
-        auto* view = layout_->output_panel().document_view();
-        if (view && layout_->output_panel().visible() && !overlay_open() && host_->focus() == view) view->perform(action);
-    });
+    for (const auto& [name, action] :
+         std::initializer_list<std::pair<std::string_view, ui::DocumentView::Action>>{
+             {"plugins.view_previous", ui::DocumentView::Action::Previous},
+             {"plugins.view_next", ui::DocumentView::Action::Next},
+             {"plugins.view_activate", ui::DocumentView::Action::Activate},
+             {"plugins.view_focus_next", ui::DocumentView::Action::FocusNext},
+             {"plugins.view_page_up", ui::DocumentView::Action::PageUp},
+             {"plugins.view_page_down", ui::DocumentView::Action::PageDown},
+             {"plugins.view_start", ui::DocumentView::Action::Start},
+             {"plugins.view_end", ui::DocumentView::Action::End},
+             {"plugins.view_copy", ui::DocumentView::Action::Copy},
+             {"plugins.view_select_all", ui::DocumentView::Action::SelectAll},
+         })
+        add_command(name, [this, action] {
+            auto* view = layout_->document_panel().document_view();
+            if (view && layout_->document_panel().visible() && !overlay_open() &&
+                host_->focus() == view)
+                view->perform(action);
+        });
     add_command("plugins.form_editor", [this] { host_->set_focus(group_->active()); });
     add_command("app.select_icon_theme", [this] { select_icon_theme(); });
     add_command("app.open_icon_theme", [this] { open_icon_theme(); });

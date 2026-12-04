@@ -31,8 +31,10 @@ std::string EditorApp::plugin_focus_context() const {
 }
 std::string EditorApp::plugin_widget_focus_context(ui::Widget* focus) const {
     if (!focus) return "none";
-    if (focus->is_within(layout_->output_panel()) && active_plugin_panel_)
-        return "panel:" + active_plugin_panel_->first + "/" + active_plugin_panel_->second;
+    if (focus->is_within(layout_->output_panel()) && plugin_output_.active)
+        return "panel:" + plugin_output_.active->first + "/" + plugin_output_.active->second;
+    if (focus->is_within(layout_->document_panel()) && plugin_document_.active)
+        return "panel:" + plugin_document_.active->first + "/" + plugin_document_.active->second;
     if (auto* editor = dynamic_cast<ui::EditorWidget*>(focus)) {
         const auto view = navigation_views_.find(editor);
         if (view != navigation_views_.end()) return "view:" + std::to_string(view->second);

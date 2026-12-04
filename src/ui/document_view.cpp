@@ -93,6 +93,27 @@ void DocumentView::layout() {
     }
     clamp_scroll();
 }
+void DocumentView::toggle_navigation() {
+    layout();
+    const auto saved = anchor();
+    navigation_expanded_ = !navigation_visible();
+    rebuild();
+    restore_anchor(saved);
+    clamp_scroll();
+    ++revision_;
+    request_redraw();
+}
+const render::Font* DocumentView::scaled_font(const render::Font& font, float scale) {
+    if (scale == 1) return &font;
+    const auto size = static_cast<int>(std::lround(font.size() * scale * 64));
+    const auto key = std::pair{font.id(), size};
+    if (const auto found = scaled_fonts_.find(key); found != scaled_fonts_.end())
+        return &found->second;
+    if (scaled_fonts_.size() >= 64) return nullptr;
+    auto scaled = font.resized(static_cast<float>(size) / 64);
+    if (!scaled) return nullptr;
+    return &scaled_fonts_.emplace(key, std::move(*scaled)).first->second;
+}
 std::vector<DocumentView::Part> DocumentView::wrap(const std::vector<plugins::DocumentSpan>& spans,
                                                    float width, std::size_t offset, float x) {
     const auto text = plain(spans);
@@ -154,12 +175,16 @@ std::vector<DocumentView::Part> DocumentView::wrap(const std::vector<plugins::Do
 }
 void DocumentView::rebuild() {
     layout_width_ = bounds().w;
+    if (font_revision_ != measurer_->revision()) scaled_fonts_.clear();
     font_revision_ = measurer_->revision();
     rows_.clear();
     copy_text_.clear();
     const float cell = measurer_->cell_width();
     const float line = measurer_->line_height();
-    navigation_width_ = navigation_.empty() ? 0 : std::min(bounds().w * 0.35F, cell * 20);
+    const bool outline = navigation_expanded_.value_or(bounds().w >= cell * 60);
+    navigation_width_ =
+        navigation_.empty() || !outline ? 0 : std::min(bounds().w * 0.35F, cell * 20);
+    if (navigation_width_ == 0 && bounds().w > 0) navigation_focus_ = false;
     const float width = std::max(cell, bounds().w - navigation_width_ - (cell * 4));
     float y = line * 0.7F;
     for (std::size_t index = 0; index < spec_.blocks.size(); ++index) {
@@ -274,6 +299,10 @@ void DocumentView::perform(Action action) {
             break;
         case Action::FocusNext:
             navigation_focus_ = !navigation_focus_;
+            if (navigation_focus_ && has_navigation() && !navigation_visible()) {
+                navigation_expanded_ = true;
+                rebuild();
+            }
             break;
         case Action::PageUp:
             scroll_ -= bounds().h * 0.9F;
@@ -386,13 +415,17 @@ void DocumentView::paint(PaintContext& context) {
                     color = context.theme.tab_accent;
                 if (style == plugins::SpanStyle::Code) color = context.theme.icon_folder;
                 const auto& font = measurer_->fonts().font(glyph.font);
-                const auto& entry = context.glyphs.get(font, glyph.id, 0);
+                const auto* raster_font = scaled_font(font, row.scale);
+                const float bitmap_scale = raster_font ? 1 : row.scale;
+                const auto& entry =
+                    context.glyphs.get(raster_font ? *raster_font : font, glyph.id, 0);
                 if (entry.rect.w <= 0) continue;
                 const render::Rect dest{
-                    x + ((glyph.x + static_cast<float>(entry.left)) * row.scale),
-                    baseline - ((glyph.y_offset + static_cast<float>(entry.top)) * row.scale),
-                    static_cast<float>(entry.rect.w) * row.scale,
-                    static_cast<float>(entry.rect.h) * row.scale,
+                    x + (glyph.x * row.scale) + (static_cast<float>(entry.left) * bitmap_scale),
+                    baseline - (glyph.y_offset * row.scale) -
+                        (static_cast<float>(entry.top) * bitmap_scale),
+                    static_cast<float>(entry.rect.w) * bitmap_scale,
+                    static_cast<float>(entry.rect.h) * bitmap_scale,
                 };
                 context.renderer.draw_mask(dest, entry.rect, color);
                 if (style == plugins::SpanStyle::Strong ||

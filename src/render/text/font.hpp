@@ -57,6 +57,8 @@ public:
     // Байты уже прочитаны (например, встроенный ресурс). Принимает владение;
     // не выполняет файловый I/O и не требует установленного системного шрифта.
     static Result<Font> from_bytes(std::string bytes, int face_index, float size_px);
+    // Новый размер из тех же неизменяемых байтов, без файлового I/O.
+    Result<Font> resized(float size_px) const;
 
     Font(Font&&) noexcept;
     Font& operator=(Font&&) noexcept;
@@ -84,6 +86,8 @@ public:
     struct Impl;
 
 private:
+    static Result<Font> from_source(std::shared_ptr<const std::string> bytes, int face_index,
+                                    float size_px);
     explicit Font(std::unique_ptr<Impl> impl) noexcept;
     std::unique_ptr<Impl> impl_;
 };

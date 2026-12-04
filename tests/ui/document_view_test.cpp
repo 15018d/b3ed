@@ -112,3 +112,34 @@ TEST_CASE("document view: cancelling a mouse press does not navigate on a later 
     view.on_mouse_up(click);
     CHECK(navigations == 1);
 }
+
+TEST_CASE(
+    "document view: narrow previews keep reading space and outline can be opened explicitly") {
+    auto fonts = render::FontSet::load("monospace", 16);
+    REQUIRE(fonts);
+    FontMeasurer measurer(*fonts);
+    const auto data = spec(
+        R"({"blocks":[{"kind":"heading","spans":[{"text":"Title"}],"source":{"start":0,"finish":7}}],"navigation":[{"label":"Title","group":"Outline","source":{"start":0,"finish":7}}]})");
+    DocumentView view(data, measurer);
+    view.set_bounds({0, 0, 400, 200});
+    REQUIRE(view.has_navigation());
+    CHECK_FALSE(view.navigation_visible());
+    view.toggle_navigation();
+    CHECK(view.navigation_visible());
+    view.set_document(data, false);
+    CHECK(view.navigation_visible());
+    view.toggle_navigation();
+    CHECK_FALSE(view.navigation_visible());
+    view.perform(DocumentView::Action::FocusNext);
+    CHECK(view.navigation_visible());
+    std::optional<plugins::SourceRange> target;
+    view.on_navigate = [&](auto range) { target = range; };
+    view.perform(DocumentView::Action::Activate);
+    REQUIRE(target);
+    CHECK(target->finish == 7);
+    DocumentView wide(data, measurer);
+    wide.set_bounds({0, 0, 1000, 200});
+    CHECK(wide.navigation_visible());
+    wide.set_bounds({0, 0, 400, 200});
+    CHECK_FALSE(wide.navigation_visible());
+}

@@ -28,11 +28,14 @@ def keys(*steps):
 
 def navigation(visible):
     # Правая панель шириной 520 px: фон её оглавления отличается от редактора.
-    subprocess.run([sys.executable, str(here / "xpixels.py"), "count" if visible else "absent",
-                    "700", "80", "120", "180", "2B2D30", "5000"], check=True)
+    command = [sys.executable, str(here / "xpixels.py"), "count" if visible else "absent",
+               "700", "80", "120", "180", "2B2D30", "5000"]
+    if visible and subprocess.run(command, capture_output=True).returncode:
+        keys("click:1100,45,1")  # В узкой панели оглавление раскрывается явно.
+    subprocess.run(command, check=True)
 
 
-scenarios = ["markdown_snippet", "markdown_auto_completion", "markdown_tags", "markdown_edit_lists",
+scenarios = ["markdown_docks", "markdown_snippet", "markdown_auto_completion", "markdown_tags", "markdown_edit_lists",
              "markdown_large_selections", "markdown_preview_keyboard", "markdown_preview_copy",
              "markdown_preview", "markdown_lifecycle", "completion_escape", "completion_move"]
 with tempfile.TemporaryDirectory(prefix="b3ed-markdown-") as temporary:
@@ -50,8 +53,13 @@ with tempfile.TemporaryDirectory(prefix="b3ed-markdown-") as temporary:
         if name == "markdown_auto_completion":
             settings["auto_complete"] = True
         (cfg / "settings.json").write_text(json.dumps(settings))
+        if name == "markdown_docks":
+            settings["terminal_shell"] = ["/bin/sh"]
+            (cfg / "settings.json").write_text(json.dumps(settings))
+            shutil.copytree(here.parent.parent / "examples/plugins/output_panel", cfg / "plugins/output_panel")
         bindings = [("f3", "app.reload_config"), ("f6", "plugin.markdown.preview"), ("f7", "plugin.markdown.outline"),
-                    ("f8", "plugin.markdown.bold"), ("f9", "plugins.reload")]
+                    ("f8", "plugin.markdown.bold"), ("f9", "plugins.reload"), ("f10", "terminal.toggle"),
+                    ("f11", "plugin.output_panel.summary")]
         (cfg / "keybindings.json").write_text(json.dumps([{"keys": [key], "command": command} for key, command in bindings]))
         source = "# First\n\nText **bold** with `code`.\n\n## Second\n\n#todo\n"
         if name == "markdown_snippet":
@@ -93,7 +101,25 @@ end)
                     keys("ctrl+s", "sleep:0.2")
                     assert path.read_text() == expected, (name, path.read_text(), expected)
 
-                if name == "markdown_snippet":
+                if name == "markdown_docks":
+                    keys("F6", "sleep:0.6", "F10", "sleep:0.4")
+                    navigation(True)
+                    marker = work / "terminal.txt"
+                    keys("text:printf ready > " + str(marker), "Return", "sleep:0.3")
+                    assert marker.read_text() == "ready", "Terminal did not accept input beside preview"
+                    keys("F10", "F11", "sleep:0.4")
+                    navigation(True)
+                    keys("F10", "sleep:0.3")
+                    navigation(True)
+                    keys("click:1000,250,1", "ctrl+a", "ctrl+c", "ctrl+1", "ctrl+End", "ctrl+v")
+                    saved(source + "First\n\nText bold with code.\n\nSecond\n\n#todo\n\n")
+                    keys("click:1000,250,1", "Escape", "F10", "text:printf alive > " + str(marker), "Return", "sleep:0.3")
+                    assert marker.read_text() == "alive", "Hiding preview disrupted the terminal"
+                    keys("ctrl+1", "F6", "sleep:0.4")
+                    navigation(True)
+                    keys("ctrl+shift+p", "text:Plugins: Hide Panel", "Return", "sleep:0.3")
+                    navigation(False)
+                elif name == "markdown_snippet":
                     keys("ctrl+End", "ctrl+space", "sleep:0.8", "Return")
                     saved("## Title\n")
                     keys("ctrl+z")

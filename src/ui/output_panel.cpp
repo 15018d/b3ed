@@ -72,15 +72,29 @@ void OutputPanel::paint(PaintContext& context) {
     context.renderer.fill_rect({b.x, b.y, b.w, h}, context.theme.panel_background);
     const float pad = measurer_->cell_width();
     const float baseline = b.y + ((h - measurer_->line_height()) / 2) + measurer_->font().metrics().ascent;
-    measurer_->draw_text(context.glyphs, fit_text(*measurer_, title_, std::max(0.0F, b.w - (pad * 7))), b.x + pad, baseline, context.theme.text);
+    const bool outline = document_view_ && document_view_->has_navigation();
+    measurer_->draw_text(
+        context.glyphs,
+        fit_text(*measurer_, title_, std::max(0.0F, b.w - (pad * (outline ? 15.0F : 7.0F)))),
+        b.x + pad, baseline, context.theme.text);
+    if (outline)
+        measurer_->draw_text(context.glyphs, "Outline", b.right() - (pad * 12), baseline,
+                             document_view_->navigation_visible() ? context.theme.tab_accent
+                                                                  : context.theme.dim_text);
     measurer_->draw_text(context.glyphs, "x", b.right() - (pad * 2), baseline, context.theme.dim_text);
     if (editor_) editor_->view().set_theme(context.theme);
     paint_children(context);
 }
 bool OutputPanel::on_mouse_down(const platform::MouseButtonEvent& event) {
     if (event.button != platform::MouseButton::Left || event.y >= bounds().y + header_height()) return false;
-    if (event.x >= bounds().right() - (measurer_->cell_width() * 4)) { if (on_hide) on_hide(); }
-    else if (on_select) { on_select(); }
+    if (event.x >= bounds().right() - (measurer_->cell_width() * 4)) {
+        if (on_hide) on_hide();
+    } else if (document_view_ && document_view_->has_navigation() &&
+               event.x >= bounds().right() - (measurer_->cell_width() * 12)) {
+        document_view_->toggle_navigation();
+    } else if (on_select) {
+        on_select();
+    }
     return true;
 }
 }  // namespace b3ed::ui

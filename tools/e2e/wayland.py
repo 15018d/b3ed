@@ -417,7 +417,7 @@ def run(suite):
 
 
     def markdown_tree_preview():
-        c = case('markdown-tree-preview', '# Native\n\n**Preview**.\n')
+        c = case('markdown-tree-preview', '# Native\n\n**Preview**.\n', terminal_shell=['/bin/sh'])
         markdown = c.file.with_suffix('.md')
         c.file.rename(markdown)
         c.file = markdown
@@ -427,7 +427,14 @@ def run(suite):
                    'click:1300,650,1', 'ctrl+a', 'ctrl+c')
         copied = suite.read_clipboard()
         assert copied == 'Native\n\nPreview.\n\n', (copied, c.log.read_text())
+        marker = c.directory / 'terminal-ready.txt'
+        suite.keys('ctrl+grave', 'sleep:0.3', 'text:printf ready > ' + str(marker), 'Return')
+        wait_for(lambda: marker.exists() and marker.read_text() == 'ready', 'terminal beside preview')
+        with suite.clipboard('sentinel'):
+            suite.keys('click:1300,300,1', 'ctrl+a', 'ctrl+c')
+            assert suite.read_clipboard() == 'Native\n\nPreview.\n\n', c.log.read_text()
         assert markdown.read_text() == '# Native\n\n**Preview**.\n'
+        suite.keys('ctrl+1')
         c.quit()
     check('wayland_markdown_tree_preview', markdown_tree_preview)
 

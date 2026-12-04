@@ -41,8 +41,11 @@ def last_action():
 
 
 def navigation(visible):
-    subprocess.run([sys.executable, str(here / "xpixels.py"), "count" if visible else "absent",
-                    "700", "80", "120", "180", "2B2D30", "5000"], check=True)
+    command = [sys.executable, str(here / "xpixels.py"), "count" if visible else "absent",
+               "700", "80", "120", "180", "2B2D30", "5000"]
+    if visible and subprocess.run(command, capture_output=True).returncode:
+        keys("click:1100,15,1")
+    subprocess.run(command, check=True)
 
 
 with tempfile.TemporaryDirectory(prefix="b3ed-plugin-menus-") as temporary:

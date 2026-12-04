@@ -42,6 +42,8 @@ public:
     void set_terminal_height(float height);
     ui::OutputPanel& output_panel() noexcept { return *output_; }
     void set_output_panel_visible(bool visible);
+    ui::OutputPanel& document_panel() noexcept { return *document_; }
+    void set_document_panel_visible(bool visible);
 
     void set_menu_bar_visible(bool visible);
     void set_sidebar_visible(bool visible);
@@ -65,7 +67,9 @@ private:
     float terminal_height_ = 260;
     ui::OutputPanel* output_;
     float output_height_ = 260;
-    float preview_width_ = 520;
+    ui::Splitter* document_splitter_;
+    ui::OutputPanel* document_;
+    float document_width_cells_ = 58;
 };
 
 }  // namespace b3ed::app

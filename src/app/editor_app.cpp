@@ -50,6 +50,8 @@ EditorApp::EditorApp(platform::Platform& platform, platform::Window& window,
     layout_->terminal().set_caret_blink(settings_->get_bool("caret_blink"));
     layout_->output_panel().on_hide = [this] { if (layout_->output_panel().form()) close_plugin_panel(); else hide_plugin_panel(); };
     layout_->output_panel().on_select = [this] { select_plugin_panel(); };
+    layout_->document_panel().on_hide = [this] { hide_plugin_panel(true); };
+    layout_->document_panel().on_select = [this] { select_plugin_panel(); };
     layout_->set_menu_bar_visible(settings_->get_bool("menu_bar"));
     layout_->set_sidebar_width(static_cast<float>(settings_->get_int("sidebar_width")) *
                                window_->display_scale());

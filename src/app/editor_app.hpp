@@ -262,10 +262,11 @@ private:
     void apply_plugin_panels(const plugins::Update& source, std::span<const plugins::PanelOperation> operations);
     void refresh_plugin_panel();
     void show_plugin_panel(const plugins::PanelStore::Key& key, bool focus);
-    void hide_plugin_panel();
+    void hide_plugin_panel(bool document = false);
+    bool document_panel_focused() const;
     void clear_plugin_panels(std::string_view owner = {});
     void select_plugin_panel();
-    void close_plugin_panel();
+    void close_plugin_panel(bool document = false);
     void poll_plugin_forms();
     void cancel_plugin_form_actions();
     void finish_plugin_form(const plugins::Update& source, std::span<const plugins::TaskOperation> tasks,
@@ -815,7 +816,6 @@ private:
     std::optional<PendingViewNavigation> pending_view_navigation_;
     struct PendingFormAction { plugins::PanelStore::Key key; std::uint64_t revision; std::size_t index; };
     std::optional<PendingFormAction> pending_form_action_;
-    std::uint64_t displayed_form_revision_ = 0;
     plugins::DecorationStore plugin_decorations_;
     struct PluginChange {
         std::uint64_t previous = 0;
@@ -826,8 +826,13 @@ private:
     };
     std::map<std::uint64_t, PluginChange> plugin_changes_;
     std::map<std::uint64_t, Connection> plugin_changed_connections_;
-    std::optional<plugins::PanelStore::Key> active_plugin_panel_;
-    std::optional<plugins::PanelStore::Key> displayed_plugin_panel_;
+    struct PluginDock {
+        std::optional<plugins::PanelStore::Key> active;
+        std::optional<plugins::PanelStore::Key> displayed;
+        std::uint64_t revision = 0;
+    };
+    PluginDock plugin_output_;
+    PluginDock plugin_document_;
     std::string plugin_log_;
     std::unordered_map<std::uint64_t, std::unique_ptr<syntax::Highlighter>> highlighters_;
     std::unordered_map<std::uint64_t, std::string>

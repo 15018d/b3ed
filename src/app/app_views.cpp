@@ -254,10 +254,19 @@ void EditorApp::register_contexts() {
         const auto* view = dynamic_cast<const ui::EditorWidget*>(host_->focus());
         return json::Value(view && buffer_of(view));
     });
-    state_context_.add("plugin_panel_visible", [this] { return json::Value(layout_->output_panel().visible()); });
-    state_context_.add("plugin_panel_has_focus", [this] { return json::Value(layout_->output_panel().visible() && host_->focus() && host_->focus()->is_within(layout_->output_panel())); });
+    state_context_.add("plugin_panel_visible", [this] {
+        return json::Value(layout_->output_panel().visible() ||
+                           layout_->document_panel().visible());
+    });
+    state_context_.add("plugin_panel_has_focus", [this] {
+        return json::Value((layout_->output_panel().visible() && host_->focus() &&
+                            host_->focus()->is_within(layout_->output_panel())) ||
+                           (layout_->document_panel().visible() && document_panel_focused()));
+    });
     state_context_.add("plugin_form_has_focus", [this] { return json::Value(layout_->output_panel().visible() && layout_->output_panel().form() && host_->focus() && host_->focus()->is_within(*layout_->output_panel().form())); });
-    state_context_.add("plugin_document_view_has_focus", [this] { return json::Value(layout_->output_panel().visible() && layout_->output_panel().document_view() && host_->focus() == layout_->output_panel().document_view()); });
+    state_context_.add("plugin_document_view_has_focus", [this] {
+        return json::Value(layout_->document_panel().visible() && document_panel_focused());
+    });
     state_context_.add("navigation_pending", [this] {
         return json::Value(navigation_request_.has_value() || !opening_.empty() ||
                            !reloading_.empty() || disk_comparison_.has_value());
@@ -358,7 +367,7 @@ ui::EditorController* EditorApp::active_editor() {
     if (auto* w = dynamic_cast<ui::EditorWidget*>(host_->focus())) return &w->controller();
     if (settings_dialog_->visible()) return nullptr;
     if (layout_->output_panel().form() && host_->focus() && host_->focus()->is_within(*layout_->output_panel().form())) return nullptr;
-    if (layout_->output_panel().document_view() && host_->focus() && host_->focus()->is_within(*layout_->output_panel().document_view())) return nullptr;
+    if (document_panel_focused()) return nullptr;
     ui::EditorWidget* active = group_->active();
     return active ? &active->controller() : nullptr;
 }

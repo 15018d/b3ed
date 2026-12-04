@@ -19,13 +19,24 @@ MainLayout::MainLayout(ui::FontMeasurer& measurer, ui::FontMeasurer& ui_measurer
       find_(add_child(std::make_unique<ui::FindPanel>(measurer, glyphs, clipboard))),
       terminal_(add_child(std::make_unique<ui::TerminalView>(measurer, clipboard))),
       terminal_splitter_(add_child(std::make_unique<ui::Splitter>())),
-      output_(add_child(std::make_unique<ui::OutputPanel>(measurer, glyphs, clipboard))) {
+      output_(add_child(std::make_unique<ui::OutputPanel>(measurer, glyphs, clipboard))),
+      document_splitter_(add_child(std::make_unique<ui::Splitter>())),
+      document_(add_child(std::make_unique<ui::OutputPanel>(measurer, glyphs, clipboard))) {
     splitter_->on_drag = [this](float x, float /*y*/) { set_sidebar_width(x - bounds().x); };
     terminal_->set_visible(false); terminal_splitter_->set_visible(false);
-    terminal_splitter_->on_drag = [this](float x, float y) {
-        if (output_->visible() && output_->document_view()) { preview_width_ = output_->bounds().right() - x; layout(); return; }
-        if (output_->visible()) { output_height_ = output_->bounds().bottom() - y; layout(); }
-        else { set_terminal_height(terminal_->bounds().bottom() - y); }
+    terminal_splitter_->on_drag = [this](float /*x*/, float y) {
+        if (output_->visible()) {
+            output_height_ = output_->bounds().bottom() - y;
+            layout();
+        } else {
+            set_terminal_height(terminal_->bounds().bottom() - y);
+        }
+    };
+    document_splitter_->set_direction(ui::Splitter::Direction::Columns);
+    document_splitter_->set_visible(false);
+    document_splitter_->on_drag = [this](float x, float /*y*/) {
+        document_width_cells_ = (document_->bounds().right() - x) / measurer_->cell_width();
+        layout();
     };
     sidebar_->set_visible(false);
     splitter_->set_visible(false);
@@ -63,6 +74,11 @@ void MainLayout::set_output_panel_visible(bool visible) {
     if (visible) terminal_->set_visible(false);
     output_->set_visible(visible); terminal_splitter_->set_visible(visible || terminal_->visible()); layout();
 }
+void MainLayout::set_document_panel_visible(bool visible) {
+    document_->set_visible(visible);
+    document_splitter_->set_visible(visible);
+    layout();
+}
 
 void MainLayout::layout() {
     const render::Rect& b = bounds();
@@ -81,7 +97,9 @@ void MainLayout::layout() {
     float left = b.x;
     if (sidebar_->visible()) {
         // Ширина: не уже 10 ячеек и не шире, чем оставляет редактору 20 ячеек.
-        sidebar_width_ = std::round(std::clamp(sidebar_width_, cell * 10, std::max(cell * 10, b.w - (cell * 20))));
+        const float minimum_content = cell * (document_->visible() ? 44.0F : 20.0F);
+        sidebar_width_ = std::round(
+            std::clamp(sidebar_width_, cell * 10, std::max(cell * 10, b.w - minimum_content)));
         const float split = std::max(2.0F, std::round(cell * 0.35F));
         sidebar_->set_bounds({left, top, sidebar_width_, middle_h});
         splitter_->set_bounds({left + sidebar_width_, top, split, middle_h});
@@ -89,15 +107,7 @@ void MainLayout::layout() {
     }
     float editor_height = middle_h;
     float width = std::max(0.0F, b.right() - left);
-    if (output_->visible() && output_->document_view()) {
-        const float separator = std::max(3.0F, std::round(cell * 0.35F));
-        const float maximum = std::max(0.0F, width - (cell * 12) - separator);
-        const float preview = std::clamp(preview_width_, std::min(maximum, cell * 24), maximum);
-        width = std::max(0.0F, width - preview - separator);
-        terminal_splitter_->set_direction(ui::Splitter::Direction::Columns);
-        terminal_splitter_->set_bounds({left + width, top, separator, middle_h});
-        output_->set_bounds({left + width + separator, top, preview, middle_h});
-    } else if (terminal_->visible() || output_->visible()) {
+    if (terminal_->visible() || output_->visible()) {
         ui::Widget* dock = output_->visible() ? static_cast<ui::Widget*>(output_) : terminal_;
         const float separator = std::max(3.0F, std::round(measurer_->line_height() * 0.25F));
         const float maximum = std::max(0.0F, middle_h - (measurer_->line_height() * 3) - separator);
@@ -107,6 +117,15 @@ void MainLayout::layout() {
         terminal_splitter_->set_direction(ui::Splitter::Direction::Rows);
         terminal_splitter_->set_bounds({left, top + editor_height, width, separator});
         dock->set_bounds({left, top + editor_height + separator, width, height});
+    }
+    if (document_->visible()) {
+        const float separator = std::max(3.0F, std::round(cell * 0.35F));
+        const float maximum = std::max(0.0F, width - (cell * 20) - separator);
+        const float preview =
+            std::clamp(document_width_cells_ * cell, std::min(maximum, cell * 24), maximum);
+        width = std::max(0.0F, width - preview - separator);
+        document_splitter_->set_bounds({left + width, top, separator, editor_height});
+        document_->set_bounds({left + width + separator, top, preview, editor_height});
     }
     split_->set_bounds({left, top, width, editor_height});
 }

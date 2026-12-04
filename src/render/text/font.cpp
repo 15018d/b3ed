@@ -33,7 +33,8 @@ constexpr float from26_6(long v) noexcept { return static_cast<float>(v) / 64.0F
 }  // namespace
 
 struct Font::Impl {
-    std::string data;  // байты файла: живут, пока живы face и blob
+    std::shared_ptr<const std::string> data;  // размеры шрифта используют одни неизменяемые байты
+    int face_index = 0;
     FT_Library library = nullptr;
     FT_Face face = nullptr;
     hb_font_t* hb_font = nullptr;
@@ -73,22 +74,30 @@ Result<Font> Font::load(const std::filesystem::path& path, int face_index, float
     return result;
 }
 Result<Font> Font::from_bytes(std::string bytes, int face_index, float size_px) {
+    return from_source(std::make_shared<const std::string>(std::move(bytes)), face_index, size_px);
+}
+Result<Font> Font::resized(float size_px) const {
+    return from_source(impl_->data, impl_->face_index, size_px);
+}
+Result<Font> Font::from_source(std::shared_ptr<const std::string> bytes, int face_index,
+                               float size_px) {
     auto impl = std::make_unique<Impl>();
     impl->data = std::move(bytes);
+    impl->face_index = face_index;
     impl->size = size_px;
 
     // Своя FT_Library на шрифт: шрифты независимы и могут жить в разных потоках позже.
     if (const FT_Error err = FT_Init_FreeType(&impl->library))
         return Error{err, "cannot initialize FreeType: " + ft_error(err)};
-    if (const FT_Error err = FT_New_Memory_Face(
-            impl->library, reinterpret_cast<const FT_Byte*>(impl->data.data()),
-            static_cast<FT_Long>(impl->data.size()), face_index, &impl->face))
+    if (const FT_Error err =
+            FT_New_Memory_Face(impl->library, reinterpret_cast<const FT_Byte*>(impl->data->data()),
+                               static_cast<FT_Long>(impl->data->size()), face_index, &impl->face))
         return Error{err, "cannot load font data: " + ft_error(err)};
     if (const FT_Error err = FT_Set_Char_Size(impl->face, 0, std::lround(size_px * 64.0F), 72, 72))
         return Error{err, "cannot set font size: " + ft_error(err)};
 
     // HarfBuzz поверх тех же байт (без копии: blob ссылается на impl->data).
-    hb_blob_t* blob = hb_blob_create(impl->data.data(), static_cast<unsigned>(impl->data.size()),
+    hb_blob_t* blob = hb_blob_create(impl->data->data(), static_cast<unsigned>(impl->data->size()),
                                      HB_MEMORY_MODE_READONLY, nullptr, nullptr);
     hb_face_t* face = hb_face_create(blob, static_cast<unsigned>(face_index));
     hb_blob_destroy(blob);

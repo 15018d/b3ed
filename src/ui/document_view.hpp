@@ -2,6 +2,8 @@
 // Copyright (C) 2026 The b3ed Authors
 #pragma once
 // Нативное представление с таблицами, выделением, клавиатурой и привязкой прокрутки к блоку.
+#include <map>
+
 #include "plugins/document_view.hpp"
 #include "ui/font_measurer.hpp"
 #include "ui/widget.hpp"
@@ -25,6 +27,9 @@ public:
                  Clipboard* clipboard = nullptr);
     void set_document(const plugins::DocumentViewSpec& spec, bool reset_scroll);
     void perform(Action action);
+    bool has_navigation() const noexcept { return !spec_.navigation.empty(); }
+    bool navigation_visible() const noexcept { return navigation_width_ > 0; }
+    void toggle_navigation();
     bool focusable() const override { return true; }
     void layout() override;
     void paint(PaintContext& context) override;
@@ -68,6 +73,7 @@ private:
     void rebuild();
     void clamp_scroll();
     void navigate(std::size_t index);
+    const render::Font* scaled_font(const render::Font& font, float scale);
     std::size_t hit(float x, float y) const;
     FontMeasurer* measurer_;
     Clipboard* clipboard_;
@@ -81,6 +87,8 @@ private:
     std::size_t selected_navigation_ = 0;
     bool navigation_focus_ = true;
     float navigation_width_ = 0;
+    std::optional<bool> navigation_expanded_;
+    std::map<std::pair<std::uint32_t, int>, render::Font> scaled_fonts_;
     float content_height_ = 0;
     float scroll_ = 0;
     float navigation_scroll_ = 0;

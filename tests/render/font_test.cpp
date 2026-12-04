@@ -77,6 +77,34 @@ TEST_CASE("font: errors") {
     CHECK_FALSE(Font::load(__FILE__, 0, 12));  // не шрифт
 }
 
+TEST_CASE("font: resized faces preserve glyphs and outlive their source face") {
+    auto original = system_mono(16);
+    if (!original) {
+        MESSAGE("no monospace font installed — skipping");
+        return;
+    }
+    auto larger = original->resized(24);
+    REQUIRE(larger);
+    CHECK(larger->id() != original->id());
+    CHECK(larger->size() == 24);
+    std::vector<ShapedGlyph> small, large;
+    original->shape("Heading Заголовок", small);
+    larger->shape("Heading Заголовок", large);
+    REQUIRE(large.size() == small.size());
+    for (std::size_t i = 0; i < small.size(); ++i) {
+        CHECK(large[i].glyph == small[i].glyph);
+        CHECK(large[i].x_advance == doctest::Approx(small[i].x_advance * 1.5F).epsilon(0.002));
+    }
+    const auto raster = original->rasterize(small.front().glyph, 0);
+    original.reset();
+    const auto scaled = larger->rasterize(large.front().glyph, 0);
+    CHECK(scaled.height > raster.height);
+    CHECK(scaled.pixels.size() == static_cast<std::size_t>(scaled.width * scaled.height));
+    auto again = larger->resized(12);
+    REQUIRE(again);
+    CHECK(again->has_glyph(U'Я'));
+}
+
 TEST_CASE("font catalog: sorted unique families can be resolved") {
     const auto families = list_font_families();
     REQUIRE(families);
