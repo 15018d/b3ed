@@ -259,6 +259,8 @@ private:
     }
     void run_exec(std::string_view spec);
     void reload_plugins();
+    bool plugin_owner_active(std::uint64_t generation, std::string_view owner) const;
+    void release_plugin_contributions(std::string owner);
     void poll_plugins();
     void apply_plugin_edit_commands(const plugins::Update& update, plugins::Effects plan);
     void plugin_log(std::string message, bool error = false);
@@ -495,7 +497,8 @@ private:
     void configure_auto_save();
     void report_auto_save(const Buffer::AutoSaveOutcome& outcome);
     void auto_save_buffer(Buffer& buffer);
-    bool defer_disk_action(std::span<Buffer* const> buffers, std::function<void()> action);
+    bool defer_disk_action(std::span<Buffer* const> buffers, std::function<void()> action,
+                           std::string owner = {});
     void poll_disk_actions();
     bool write_setting(std::string_view key, const json::Value& value);
     void toggle_auto_save();
@@ -802,6 +805,7 @@ private:
     struct DiskAction {
         std::vector<std::shared_ptr<FileVerifier::Ticket>> tickets;
         std::function<void()> apply;
+        std::string owner;
     };
     std::vector<DiskAction> disk_actions_;
 #if B3ED_WITH_TOOLS
@@ -843,6 +847,7 @@ private:
     std::shared_ptr<const plugins::LanguageCatalog> language_catalog_;
 #endif
     std::uint64_t plugin_generation_ = 0;
+    std::set<std::string, std::less<>> plugin_owners_;
     int plugin_depth_ = 0;
     std::shared_ptr<plugins::CancellationState> plugin_command_resource_;
     int plugin_reload_depth_ = 0;

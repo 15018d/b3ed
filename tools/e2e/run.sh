@@ -451,6 +451,7 @@ python3 "$HERE/service_startup.py" "$B3ED" || failed=1
 python3 "$HERE/plain_editor.py" "$B3ED" || failed=1
 python3 "$HERE/base_menus.py" "$B3ED" || failed=1
 python3 "$HERE/command_owners.py" "$B3ED" || failed=1
+python3 "$HERE/plugin_owners.py" "$B3ED" || failed=1
 bash "$HERE/snippets.sh" "$B3ED" || failed=1
 bash "$HERE/recovery.sh" "$B3ED" || failed=1
 bash "$HERE/find.sh" "$B3ED" || failed=1

@@ -149,7 +149,6 @@ void EditorApp::apply_plugin_panels(const plugins::Update& source, std::span<con
         refresh_plugin_panel();
 }
 void EditorApp::clear_plugin_panels(std::string_view owner) {
-    if (completion_ && completion_->from_plugin && (owner.empty() || completion_->plugin.empty() || completion_->plugin == owner)) completion_close();
     std::erase_if(plugin_views_, [&](const auto& entry) { return owner.empty() || entry.first.first == owner; });
     std::erase_if(plugin_forms_, [&](const auto& entry) {
         if (!owner.empty() && entry.first.first != owner) return false;

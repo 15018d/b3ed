@@ -45,14 +45,9 @@ plugins::Context EditorApp::plugin_context(Buffer* buffer) {
 }
 void EditorApp::reload_plugins() {
     if (!plugins_) return;
-    if (menu_open_ || context_menu_) close_overlay();
-    cancel_plugin_pick("reload", false);
-    clear_plugin_panels();
-    plugin_decorations_.clear();
+    while (!plugin_owners_.empty()) release_plugin_contributions(*plugin_owners_.begin());
     plugin_changes_.clear();
     plugin_reload_depth_ = plugin_depth_;
-    if (plugin_catalog_)
-        for (const auto& plugin : plugin_catalog_->plugins) registry_.remove_owner("plugin:" + plugin.id);
     plugin_catalog_.reset();
     std::erase_if(theme_choices_, [](const auto& choice) { return choice.id.starts_with("plugin:"); });
     std::erase_if(icon_theme_choices_, [](const auto& choice) { return choice.id.starts_with("plugin:"); });
@@ -134,11 +129,18 @@ void EditorApp::poll_plugins() {
     poll_plugin_pick();
     for (const auto& update : plugins_->take()) {
         if (update.generation != plugin_generation_) continue;
+        if (!update.catalog && !plugin_owner_active(update.generation, update.plugin)) {
+            finish_plugin_form(update, {}, 0, "Plugin stopped", true);
+            continue;
+        }
         if (update.automatic && !update.stopped && ((update.document && update.document->cancelled) || (update.task && update.task->cancelled) || (update.resource && update.resource->cancelled))) continue;
         if (update.stopped) {
-            cancel_plugin_pick("stopped", false, false, update.plugin);
-            clear_plugin_panels(update.plugin);
-            plugin_decorations_.remove_owner(update.plugin);
+            release_plugin_contributions(update.plugin);
+            const auto* error = update.result.find("error");
+            const std::string message = error && error->as_string() ? *error->as_string() : "Plugin stopped";
+            finish_plugin_form(update, {}, 0, message, true);
+            plugin_log(update.plugin + ": " + message, true);
+            continue;
         }
         if (update.catalog) {
             plugin_catalog_ = update.catalog;
@@ -149,6 +151,7 @@ void EditorApp::poll_plugins() {
             reload_themes();
             for (const auto& diagnostic : plugin_catalog_->diagnostics) plugin_log(diagnostic, true);
             for (const auto& plugin : plugin_catalog_->plugins) {
+                plugin_owners_.insert(plugin.id);
                 for (const auto& command : plugin.commands) {
                     const auto name = plugins::command_id(plugin, command.name);
                     const auto status = registry_.add({name, plugin.name + ": " + command.title, false, "plugin:" + plugin.id},
@@ -212,7 +215,7 @@ void EditorApp::poll_plugins() {
     }
 }
 void EditorApp::apply_plugin_edit_commands(const plugins::Update& update, plugins::Effects plan) {
-    if (update.generation != plugin_generation_ ||
+    if (!plugin_owner_active(update.generation, update.plugin) ||
         (update.automatic && ((update.document && update.document->cancelled) ||
                               (update.task && update.task->cancelled) ||
                               (update.resource && update.resource->cancelled))))
@@ -261,10 +264,11 @@ void EditorApp::apply_plugin_edit_commands(const plugins::Update& update, plugin
         if (!status && status.error().code == kDiskVerificationPending) {
             plan.edits = std::move(edit.replacements);
             Buffer* target = buffer;
+            B3ED_DEBUG("plugin edit deferred: owner={}", update.plugin);
             (void)defer_disk_action(std::span(&target, 1),
                                     [this, update, plan = std::move(plan)]() mutable {
                                         apply_plugin_edit_commands(update, std::move(plan));
-                                    });
+                                    }, "plugin:" + update.plugin);
             return;
         }
         if (!status) { finish_plugin_form(update, {}, 0, status.error().message, true); plugin_log(update.plugin + ": " + status.error().message, true); return; }
@@ -274,7 +278,7 @@ void EditorApp::apply_plugin_edit_commands(const plugins::Update& update, plugin
     const auto depth = std::exchange(plugin_depth_, update.depth + 1);
     const auto resource = std::exchange(plugin_command_resource_, update.resource);
     for (const auto& command : plan.commands) {
-        if (update.generation != plugin_generation_) break;
+        if (!plugin_owner_active(update.generation, update.plugin)) break;
         // Предыдущая команда могла открыть overlay или переключить вкладку.
         if (update.focus != plugin_focus_context()) {
             finish_plugin_form(update, {}, 0, "Focus changed; remaining commands discarded", true);

@@ -11,7 +11,8 @@ void EditorApp::request_plugin_completions(bool explicit_invoke, std::string_vie
     const auto language = language_id(*buffer);
     const auto path = buffer->path() ? fs::to_utf8(*buffer->path()) : "";
     if (std::ranges::none_of(plugin_catalog_->plugins, [&](const auto& plugin) {
-        return plugins::matches_activation(plugin, language, path) && std::ranges::find(plugin.events, "completion_requested") != plugin.events.end();
+        return plugin_owner_active(plugin_generation_, plugin.id) && plugins::matches_activation(plugin, language, path) &&
+               std::ranges::find(plugin.events, "completion_requested") != plugin.events.end();
     })) return;
     // Новое поколение отменяет также ответ, пришедший после Escape или другого запроса.
     completion_close();

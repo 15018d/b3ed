@@ -36,7 +36,7 @@ scenarios = ["forms_create_save", "forms_load_undo", "forms_path_guard", "forms_
              "forms_preserve_input", "forms_button_focus", "forms_double_accept", "forms_close", "forms_replace",
              "forms_fanout", "forms_fanout_close", "forms_command_close", "forms_pick_close",
              "forms_edit_cancel", "forms_close_document", "forms_cancel_retry", "forms_reload", "forms_disable",
-             "forms_host_failure", "forms_quit"]
+             "forms_host_failure", "forms_foreign_host_failure", "forms_quit"]
 with tempfile.TemporaryDirectory(prefix="b3ed-forms-") as temporary:
     root = Path(temporary)
     binary = root / "b3ed"
@@ -65,10 +65,20 @@ with tempfile.TemporaryDirectory(prefix="b3ed-forms-") as temporary:
                     ("ctrl+alt+o", "plugin.notes.output"), ("ctrl+alt+h", "plugins.hide_panel"),
                     ("ctrl+alt+n", "plugins.form_next"), ("ctrl+alt+p", "plugins.form_previous"),
                     ("ctrl+alt+a", "plugins.form_accept")]
+        if name == "forms_foreign_host_failure":
+            bindings.append(("ctrl+alt+f", "plugin.notes.foreign_form"))
         (cfg / "keybindings.json").write_text(json.dumps([{"keys": [key], "command": command} for key, command in bindings]))
         manifest = json.loads((plugin / "plugin.json").read_text())
         for command in ("probe", "replace_form", "fail", "output", "fanout", "relay", "pick"):
             manifest["commands"].append({"name": command, "title": command})
+        if name == "forms_foreign_host_failure":
+            for command in ("foreign_form", "foreign_action"):
+                manifest["commands"].append({"name": command, "title": command})
+            broken = cfg / "plugins/broken"
+            broken.mkdir()
+            (broken / "plugin.json").write_text(json.dumps({"api_version": 1, "id": "broken",
+                "name": "Broken", "entry": "main.lua", "commands": [{"name": "fail", "title": "Fail"}]}))
+            (broken / "main.lua").write_text("b3ed.register_command('fail',function() while true do end end)")
         (plugin / "plugin.json").write_text(json.dumps(manifest))
         delayed = name in {"forms_focus", "forms_double_accept", "forms_close", "forms_replace", "forms_edit_cancel",
                            "forms_close_document", "forms_cancel_retry", "forms_reload", "forms_disable", "forms_host_failure", "forms_quit", "forms_command_close"}
@@ -108,6 +118,20 @@ api.register_command("replace_form",function(ctx)
             if name.startswith("forms_fanout") or name in {"forms_command_close", "forms_pick_close"}:
                 command = "fanout" if name.startswith("forms_fanout") else "relay" if name == "forms_command_close" else "pick"
                 script.write(f'form_action = "{command}"\n')
+            if name == "forms_foreign_host_failure":
+                script.write('''
+local attempts=0
+api.register_command("foreign_form",function()
+    api.show_form({id="foreign",title="Foreign owner",focus=true,
+        fields={{id="probe",label="Probe",text=""}},
+        actions={{id="run",label="Run",command="foreign_action"}}})
+end)
+api.register_command("foreign_action",function()
+    attempts=attempts+1
+    api.log("foreign attempt:"..attempts)
+    if attempts==1 then api.run_command("plugin.broken.fail") end
+end)
+''')
         environment = dict(os.environ, XDG_CONFIG_HOME=str(work / "config"), XDG_STATE_HOME=str(work / "state"), XDG_DATA_HOME=str(work / "data"))
         log_path = work / "editor.log"
         with log_path.open("w") as log:
@@ -132,7 +156,14 @@ api.register_command("replace_form",function(ctx)
                     keys("F7", "sleep:0.2")
 
                 keys("F6", "sleep:0.3")
-                if name.startswith("forms_fanout") or name in {"forms_command_close", "forms_pick_close"}:
+                if name == "forms_foreign_host_failure":
+                    keys("ctrl+alt+f", "Return")
+                    log_has("notes: foreign attempt:1")
+                    log_has("broken: Plugin exceeded")
+                    keys("Return")
+                    log_has("notes: foreign attempt:2")
+                    assert a.read_text() == "draft\n" and b.read_text() == "other\n"
+                elif name.startswith("forms_fanout") or name in {"forms_command_close", "forms_pick_close"}:
                     keys("F11", "sleep:0.2", "Return")
                     if name.startswith("forms_fanout"):
                         log_has("notes: first complete")

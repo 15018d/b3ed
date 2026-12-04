@@ -51,9 +51,9 @@ void EditorApp::append_plugin_menu(std::string_view menu, std::vector<ui::MenuRo
             menu_actions_.emplace_back([this, generation = plugin_generation_, id = plugin.id,
                                         local = item.command, args = item.args, target,
                                         open = item.open_document, path] {
-                if (generation != plugin_generation_) return;
+                if (!plugin_owner_active(generation, id)) return;
                 const auto invoke = [this, generation, id, local, args, target] {
-                    if (generation != plugin_generation_) return;
+                    if (!plugin_owner_active(generation, id)) return;
                     auto context = plugin_context();
                     if (!target.empty()) context.metadata.as_object()->set("target", target);
                     if (const auto status = plugins_->command(id, local, std::move(context), args);

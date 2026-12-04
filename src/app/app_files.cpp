@@ -76,7 +76,8 @@ void EditorApp::check_external_change(Buffer& b) {
                true);
 }
 
-bool EditorApp::defer_disk_action(std::span<Buffer* const> buffers, std::function<void()> action) {
+bool EditorApp::defer_disk_action(std::span<Buffer* const> buffers, std::function<void()> action,
+                                 std::string owner) {
     std::vector<std::shared_ptr<FileVerifier::Ticket>> tickets;
     for (const auto* buffer : buffers)
         if (auto ticket = buffer->disk_verification()) tickets.push_back(std::move(ticket));
@@ -85,7 +86,7 @@ bool EditorApp::defer_disk_action(std::span<Buffer* const> buffers, std::functio
         show_error("Too many pending file verifications");
         return true;
     }
-    disk_actions_.push_back({std::move(tickets), std::move(action)});
+    disk_actions_.push_back({std::move(tickets), std::move(action), std::move(owner)});
     platform_->wake();  // результат мог быть готов ещё до добавления callback
     return true;
 }

@@ -82,9 +82,10 @@ with tempfile.TemporaryDirectory(prefix="b3ed-plugin-menus-") as temporary:
                 dict(menu="view", command="inspect", args=dict(mode="view")),
             ]
             (plugin / "plugin.json").write_text(json.dumps(dict(api_version=1, id="menus", name="Menus", entry="main.lua",
-                activation_languages=[], requires_features=["ui.menus"], commands=[dict(name="inspect", title="Inspect")],
+                activation_languages=[], requires_features=["ui.menus"], commands=[dict(name="inspect", title="Inspect"), dict(name="crash", title="Crash")],
                 contributes=dict(menus=contributions))))
             (plugin / "main.lua").write_text('''local api=require("b3ed")
+api.register_command("crash",function() while true do end end)
 api.register_command("inspect",function(ctx,args)
     api.log("MENU "..api.json.encode({mode=args.mode,target=ctx.target,path=ctx.path or "",text=ctx.text or ""}))
 end)
@@ -93,7 +94,8 @@ end)
         settings_path.write_text(json.dumps(settings))
         (config / "keybindings.json").write_text(json.dumps([
             dict(keys=["f3"], command="app.reload_config"), dict(keys=["f9"], command="plugins.reload"),
-            dict(keys=["f8"], command="app.open_menu", args=dict(id="view"))]))
+            dict(keys=["f8"], command="app.open_menu", args=dict(id="view")),
+            dict(keys=["f10"], command="plugin.menus.crash")]))
         env = dict(os.environ, XDG_CONFIG_HOME=str(work / "config"), XDG_STATE_HOME=str(work / "state"),
                    XDG_DATA_HOME=str(work / "data"))
         held = entered = failed = None
@@ -162,7 +164,7 @@ end)
                     last_action()
                     assert len(events()) == 3, "Disabled plugin retained its menu"
                 else:
-                    for mode in ("navigate", "reload", "error", "success"):
+                    for mode in ("navigate", "reload", "stopped", "error", "success"):
                         entered.unlink(missing_ok=True)
                         failed.unlink(missing_ok=True)
                         held.touch()
@@ -173,14 +175,20 @@ end)
                             keys("ctrl+1", "ctrl+End", "text:!", "ctrl+s")
                         elif mode == "reload":
                             keys("F9", "sleep:0.3")
+                        elif mode == "stopped":
+                            keys("F10")
+                            until(lambda: "plugin owner released: menus" in log_path.read_text(),
+                                  "Stopped menu owner retained its contributions")
                         elif mode == "error":
                             failed.touch()
                         held.unlink()
                         time.sleep(.5)
                         if mode != "success":
                             assert not events(), "Cancelled or failed open invoked a plugin"
-                            if mode == "reload":
+                            if mode in {"reload", "stopped"}:
                                 keys("ctrl+w")
+                            if mode == "stopped":
+                                keys("F9", "sleep:0.3")
                         else:
                             until(lambda: len(events()) == 1, "Successful delayed open did not invoke the plugin")
                             assert events()[0]["path"] == str(notes)

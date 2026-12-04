@@ -52,18 +52,23 @@ with tempfile.TemporaryDirectory(prefix="b3ed-command-owners-") as temporary:
         {"keys": ["f6"], "command": "plugin.alpha.run"},
         {"keys": ["f7"], "command": "plugin.beta.run"},
         {"keys": ["f8"], "command": "plugins.reload"},
-        {"keys": ["f9"], "command": "app.reload_config"}]))
+        {"keys": ["f9"], "command": "app.reload_config"},
+        {"keys": ["f10"], "command": "plugin.alpha.crash"},
+        {"keys": ["f11"], "command": "plugin.alpha.soft"}]))
 
     def plugin(owner, local, title, text):
         root = config / "plugins" / owner
         root.mkdir(parents=True, exist_ok=True)
         (root / "plugin.json").write_text(json.dumps({"api_version": 1, "id": owner,
             "name": owner.title(), "entry": "main.lua", "requires_features": ["editor.commands"],
-            "commands": [{"name": local, "title": title}]}))
+            "commands": [{"name": local, "title": title},
+                         {"name": "crash", "title": "Crash"}, {"name": "soft", "title": "Soft Failure"}]}))
         (root / "main.lua").write_text(
             "b3ed.register_command(" + json.dumps(local) + ",function() "
             "b3ed.run_command('editor.insert',{text=" + json.dumps(text) + "});"
-            "b3ed.log(" + json.dumps("owned:" + local) + ") end)")
+            "b3ed.log(" + json.dumps("owned:" + local) + ") end)\n"
+            "b3ed.register_command('crash',function() while true do end end)\n"
+            "b3ed.register_command('soft',function() error('soft owner failure') end)")
 
     plugin("alpha", "run", "Probe", "A")
     plugin("beta", "run", "Probe", "B")
@@ -130,6 +135,40 @@ with tempfile.TemporaryDirectory(prefix="b3ed-command-owners-") as temporary:
             palette("Alpha: Replacement", True)
             invoke("alpha", "replacement", "BABR", "Return")
             print("ok   command_owner_disable_all_preserves_core_and_reload_recovers", flush=True)
+            palette("Alpha: Replacement", True)
+            before = log_path.read_text().count("soft owner failure")
+            keys("F11")
+            until(lambda: log_path.read_text().count("soft owner failure") > before)
+            matches(True)
+            print("ok   command_owner_recoverable_error_keeps_registrations", flush=True)
+            keys("F10")
+            matches(False)
+            invoke("beta", "run", "BABRB", "Escape", "F7")
+            keys("ctrl+z", "ctrl+s")
+            until(lambda: source.read_text() == "BABR")
+            print("ok   command_owner_crash_removes_palette_entry_and_preserves_sibling_and_undo", flush=True)
+            reload(2, "F8")
+            palette("Alpha: Replacement", True)
+            invoke("alpha", "replacement", "BABRR", "Return")
+            print("ok   command_owner_reload_recovers_crashed_owner", flush=True)
+            alpha_manifest = config / "plugins/alpha/plugin.json"
+            manifest = json.loads(alpha_manifest.read_text())
+            manifest["dependencies"] = ["beta"]
+            alpha_manifest.write_text(json.dumps(manifest))
+            (config / "plugins/beta/main.lua").write_text("error('dependency activation failed')")
+            reload(2, "F8")
+            before = log_path.read_text().count("plugin owner released: beta")
+            palette("Alpha: Replacement", True)
+            keys("Return")
+            until(lambda: log_path.read_text().count("plugin owner released: beta") > before)
+            palette("Alpha: Replacement", False)
+            keys("ctrl+a", "text:Beta: Probe")
+            matches(False)
+            keys("Escape", "ctrl+End", "text:!", "ctrl+s")
+            until(lambda: source.read_text() == "BABRR!")
+            keys("ctrl+z", "ctrl+s")
+            until(lambda: source.read_text() == "BABRR")
+            print("ok   command_owner_failed_dependency_releases_both_owners_and_preserves_core", flush=True)
             keys("ctrl+q")
             assert editor.wait(timeout=10) == 0, log_path.read_text()
             output = log_path.read_text()

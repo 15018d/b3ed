@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The b3ed Authors
 #include <doctest/doctest.h>
+#include <array>
 #include <chrono>
 #include <fstream>
 #include <condition_variable>
@@ -383,10 +384,39 @@ TEST_CASE("plugins: failed dependencies prevent activation of consumers") {
     file(dir.path() / "b", "main.lua", kScript);
     Loader loader; loader.service.reload(dir.path(), {}); REQUIRE(loader.wait().size() == 1);
     REQUIRE(loader.service.command("consumer", "hello", {}, json::Object{}));
-    const auto ready = loader.wait(); REQUIRE(ready.size() == 1);
-    CHECK(ready[0].plugin == "consumer");
-    CHECK(ready[0].result.find("ok")->as_bool() == false);
-    CHECK(ready[0].result.find("error")->as_string()->find("dependency failed") != std::string::npos);
+    const auto ready = loader.wait(2); REQUIRE(ready.size() == 2);
+    CHECK(ready[0].plugin == "base");
+    CHECK(ready[1].plugin == "consumer");
+    for (const auto& update : ready) {
+        CHECK(update.stopped);
+        CHECK(update.result.find("ok")->as_bool() == false);
+        CHECK(update.result.find("error")->as_string()->find("dependency failed") != std::string::npos);
+    }
+}
+TEST_CASE("plugins: failed nested activation reports every affected owner and preserves siblings") {
+    const test::TempDir dir;
+    file(dir.path() / "base", "plugin.json", manifest_text("base"));
+    file(dir.path() / "base", "main.lua", "error('nested dependency failed')");
+    for (const auto& [id, dependency] : {std::pair{"middle", "base"}, std::pair{"consumer", "middle"}}) {
+        auto value = json::parse(manifest_text(id)); REQUIRE(value);
+        value->as_object()->set("dependencies", json::Array{dependency});
+        file(dir.path() / id, "plugin.json", json::write(*value));
+        file(dir.path() / id, "main.lua", kScript);
+    }
+    file(dir.path() / "sibling", "plugin.json", manifest_text("sibling"));
+    file(dir.path() / "sibling", "main.lua", kScript);
+    Loader loader; loader.service.reload(dir.path(), {}); REQUIRE(loader.wait().size() == 1);
+    REQUIRE(loader.service.command("consumer", "hello", {}, json::Object{}));
+    const auto stopped = loader.wait(3); REQUIRE(stopped.size() == 3);
+    constexpr std::array expected{"base", "middle", "consumer"};
+    for (std::size_t i = 0; i < stopped.size(); ++i) {
+        CHECK(stopped[i].stopped);
+        CHECK(stopped[i].plugin == expected[i]);
+    }
+    REQUIRE(loader.service.command("sibling", "hello", {}, json::Object{}));
+    const auto ready = loader.wait(2); REQUIRE(ready.size() == 2);
+    for (const auto& update : ready) { CHECK(update.plugin == "sibling"); CHECK_FALSE(update.stopped); }
+    CHECK(ready.back().result.find("ok")->as_bool() == true);
 }
 TEST_CASE("plugins: code can depend on declarative packages without starting a data host") {
     const test::TempDir dir;

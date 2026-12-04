@@ -49,6 +49,7 @@ std::string EditorApp::plugin_widget_focus_context(ui::Widget* focus) const {
     return path;
 }
 std::string_view EditorApp::plugin_ui_context_error(const plugins::Update& source, bool allow_picker) const {
+    if (!plugin_owner_active(source.generation, source.plugin)) return "plugin stopped";
     const auto& context = source.context;
     const auto id = integer(context, "buffer");
     if (id != 0) {
@@ -69,7 +70,7 @@ std::string_view EditorApp::plugin_ui_context_error(const plugins::Update& sourc
     return {};
 }
 void EditorApp::reply_plugin_pick(const plugins::Update& source, std::int64_t token, json::Value answer, bool user, bool invoke) {
-    if (source.generation != plugin_generation_) return;
+    if (!plugin_owner_active(source.generation, source.plugin)) return;
     const auto status = plugins_->reply(source.plugin, source.generation, token, source.context,
         std::move(answer), user ? 0 : source.depth + 1, invoke, source.focus, source.document, source.resource);
     if (!status) plugin_log(source.plugin + ": " + status.error().message, true);
@@ -78,7 +79,7 @@ void EditorApp::reject_plugin_pick(const plugins::Update& source, std::int64_t t
     reply_plugin_pick(source, token, cancelled(std::move(reason)), false, invoke);
 }
 void EditorApp::show_plugin_pick(const plugins::Update& source, plugins::QuickPickRequest request) {
-    if (source.generation != plugin_generation_) return;
+    if (!plugin_owner_active(source.generation, source.plugin)) return;
     if (overlay_open()) { reject_plugin_pick(source, request.token, "busy"); return; }
     if (!plugin_ui_context_error(source).empty()) { reject_plugin_pick(source, request.token, "stale"); return; }
     auto state = std::make_shared<PluginPick>(); state->source = source; state->source.result = {};

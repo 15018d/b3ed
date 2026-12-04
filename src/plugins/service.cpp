@@ -327,7 +327,15 @@ Status Service::ensure(const Manifest& manifest, const Job& source, const std::s
     for (const auto& dependency : manifest.dependencies) {
         const auto item = std::ranges::find(catalog_->plugins, dependency, &Manifest::id);
         if (item == catalog_->plugins.end()) return Error{0, "Missing plugin dependency"};
-        const auto status = ensure(*item, source, stop); if (!status) return status;
+        const auto status = ensure(*item, source, stop);
+        if (!status) {
+            // UI должен освободить также вклады зависимости, чья активация сорвалась.
+            auto failed = update_for(source, dependency);
+            failed.stopped = true;
+            failed.result = error_result(status.error().message);
+            publish(std::move(failed));
+            return status;
+        }
     }
     session = std::make_unique<HostSession>();
     if (manifest.entry.empty()) { session->active = true; return {}; }
