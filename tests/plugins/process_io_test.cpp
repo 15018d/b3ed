@@ -56,7 +56,10 @@ b3ed.register_command('test',function(ctx,args)
         local result=b3ed.run_process(args.options)
         if args.twice then result=b3ed.run_process(args.options) end
         if args.sleep then b3ed.task_sleep(1) end
-        if args.size and result.ok then return {ok=true,size=#result.stdout+#result.stderr} end
+        if args.size and result.ok then
+            assert(result.stdout==args.options.stdin and result.stderr=='')
+            return {ok=true,size=#result.stdout+#result.stderr}
+        end
         return result
     end,function(original,result)
         assert(result.ok,result.error)

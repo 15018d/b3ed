@@ -40,9 +40,11 @@ public:
                 if (channel->done || channel->bytes.size() + bytes.size() > kWireLimit) { channel->error = "Plugin protocol output exceeded its limit"; }
                 else {
                     channel->bytes += bytes;
-                    if (const auto end = channel->bytes.find('\n'); end != std::string::npos) {
+                    // Предыдущие блоки уже проверены: повторный поиск по всей
+                    // строке превращает приём большого ответа в квадратичный.
+                    if (const auto end = bytes.find('\n'); end != std::string_view::npos) {
                         channel->done = true;
-                        if (end + 1 != channel->bytes.size()) channel->error = "Unexpected plugin protocol output";
+                        if (end + 1 != bytes.size()) channel->error = "Unexpected plugin protocol output";
                     }
                 }
                 channel->condition.notify_all();

@@ -4,6 +4,7 @@
 #include "core/json.hpp"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <format>
@@ -307,15 +308,29 @@ private:
 
     bool parse_hex4(std::uint32_t& out) {
         if (pos_ + 4 > s_.size()) return fail("incomplete \\u escape");
-        out = 0;
-        for (int i = 0; i < 4; ++i) {
-            const char c = s_[pos_++];
-            out <<= 4U;
-            if (c >= '0' && c <= '9') out |= static_cast<std::uint32_t>(c - '0');
-            else if (c >= 'a' && c <= 'f') out |= static_cast<std::uint32_t>(c - 'a' + 10);
-            else if (c >= 'A' && c <= 'F') out |= static_cast<std::uint32_t>(c - 'A' + 10);
-            else return fail("invalid hex digit in \\u escape");
+        // Таблица и один разбор четырёх цифр вместо ветвления на каждый байт:
+        // в IPC строка может содержать миллион escape-последовательностей.
+        static constexpr auto kHex = [] {
+            std::array<std::uint32_t, 256> values{};
+            values.fill(256);
+            for (std::size_t i = 0; i < 10; ++i) values['0' + i] = static_cast<std::uint32_t>(i);
+            for (std::size_t i = 0; i < 6; ++i) {
+                values['a' + i] = static_cast<std::uint32_t>(i + 10);
+                values['A' + i] = static_cast<std::uint32_t>(i + 10);
+            }
+            return values;
+        }();
+        const auto a = kHex[static_cast<unsigned char>(s_[pos_])];
+        const auto b = kHex[static_cast<unsigned char>(s_[pos_ + 1])];
+        const auto c = kHex[static_cast<unsigned char>(s_[pos_ + 2])];
+        const auto d = kHex[static_cast<unsigned char>(s_[pos_ + 3])];
+        if (((a | b | c | d) & 256U) != 0) {
+            // Сохраняем позицию ошибки на первой неверной цифре.
+            while (kHex[static_cast<unsigned char>(s_[pos_++])] != 256) {}
+            return fail("invalid hex digit in \\u escape");
         }
+        pos_ += 4;
+        out = (a << 12U) | (b << 8U) | (c << 4U) | d;
         return true;
     }
 
@@ -365,7 +380,8 @@ private:
                     } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
                         return fail("unpaired surrogate in \\u escape");
                     }
-                    utf8::append(out, cp);
+                    if (cp < 0x80) out.push_back(static_cast<char>(cp));
+                    else utf8::append(out, cp);
                     break;
                 }
                 default: return fail(std::format("invalid escape '\\{}'", describe(e)));
@@ -457,9 +473,8 @@ void write_string(std::string& out, std::string_view s) {
                     // Управляющие байты часто встречаются в файловом IPC (NUL).
                     // Не запускаем общий форматтер для каждого байта большого текста.
                     static constexpr std::string_view kHex = "0123456789abcdef";
-                    out += "\\u00";
-                    out.push_back(kHex[c >> 4U]);
-                    out.push_back(kHex[c & 0xFU]);
+                    const std::array escape{'\\', 'u', '0', '0', kHex[c >> 4U], kHex[c & 0xFU]};
+                    out.append(escape.data(), escape.size());
                 } else {
                     out.push_back(ch);  // UTF-8 как есть
                 }

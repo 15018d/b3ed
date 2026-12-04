@@ -5,8 +5,10 @@
 
 #include <random>
 #include <string>
+#include <string_view>
 
 #include "core/json.hpp"
+#include "core/utf8.hpp"
 
 using namespace b3ed;
 using json::Value;
@@ -78,6 +80,40 @@ TEST_CASE("json: unicode") {
     CHECK(parse_error(R"("\ud83d")").find("unpaired surrogate") != std::string::npos);
     CHECK(parse_error(R"("\ude00")").find("unpaired surrogate") != std::string::npos);
     CHECK(parse_error("\"bad \xFF utf8\"").find("invalid UTF-8") != std::string::npos);
+}
+
+TEST_CASE("json: four-digit escapes preserve every non-surrogate BMP code point") {
+    std::string encoded = "\"";
+    std::string expected;
+    constexpr std::string_view kHex = "0123456789aBcDeF";
+    for (std::uint32_t cp = 0; cp <= 0xFFFF; ++cp) {
+        if (cp >= 0xD800 && cp <= 0xDFFF) continue;
+        encoded += "\\u";
+        for (const auto shift : {12U, 8U, 4U, 0U}) encoded += kHex[(cp >> shift) & 0xFU];
+        utf8::append(expected, cp);
+    }
+    encoded += '"';
+    const auto parsed = json::parse(encoded);
+    REQUIRE(parsed);
+    REQUIRE(parsed->as_string());
+    CHECK(*parsed->as_string() == expected);
+    CHECK(parse_ok(json::write(*parsed, {.indent = 0})) == *parsed);
+}
+
+TEST_CASE("json: four-digit escapes reject invalid bytes at every digit position") {
+    for (unsigned byte = 0; byte <= 255; ++byte) {
+        if ((byte >= '0' && byte <= '9') || (byte >= 'a' && byte <= 'f') || (byte >= 'A' && byte <= 'F')) continue;
+        for (std::size_t digit = 0; digit < 4; ++digit) {
+            CAPTURE(byte);
+            CAPTURE(digit);
+            std::string encoded = R"("\u0000")";
+            encoded[3 + digit] = static_cast<char>(byte);
+            const auto position = byte == '\n' ? "2:1" : "1:" + std::to_string(5 + digit);
+            CHECK(parse_error(encoded) == position + ": invalid hex digit in \\u escape");
+        }
+    }
+    for (const auto* encoded : {R"("\u)", R"("\u0)", R"("\u00)", R"("\u000)"})
+        CHECK(parse_error(encoded).find("incomplete \\u escape") != std::string::npos);
 }
 
 TEST_CASE("json: JSONC — comments and trailing commas") {
